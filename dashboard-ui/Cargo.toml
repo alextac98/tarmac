@@ -1,7 +1,9 @@
 [package]
-name = "carfluxoid-dashboard-ui"
+name = "tarmac-dashboard-ui"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/alextac98/tarmac"
 
 [features]
 default = []

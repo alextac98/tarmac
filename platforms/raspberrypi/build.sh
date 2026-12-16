@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build CarFluxoid ARM64 binaries and OTA update bundle inside an ARM64 Linux container.
+# Build Tarmac ARM64 binaries and OTA update bundle inside an ARM64 Linux container.
 set -eu
 [ "$(uname -m)" = aarch64 ] || { echo 'ARM64 Linux build environment required' >&2; exit 1; }
 
@@ -45,7 +45,7 @@ CARFLUXOID_VERSION=$(tr -d '\r\n' < /input/VERSION 2>/dev/null || echo dev)
 git_rev=$(git -c safe.directory=/input -C /input rev-parse --short HEAD 2>/dev/null || echo local)
 CARFLUXOID_BUILD="$(date -u +%Y%m%d-%H%M)-${git_rev}"
 export CARFLUXOID_VERSION CARFLUXOID_BUILD
-echo "Building CarFluxoid v${CARFLUXOID_VERSION} (build ${CARFLUXOID_BUILD})"
+echo "Building Tarmac v${CARFLUXOID_VERSION} (build ${CARFLUXOID_BUILD})"
 cargo build --release --locked --manifest-path /input/bridge-aa/carplay-rx/Cargo.toml
 cp "$CARGO_TARGET_DIR/release/catplay-aa-rx" "$out/catplay-aa-rx"
 strip "$out/aa-phone" "$out/catplay-aa-rx"

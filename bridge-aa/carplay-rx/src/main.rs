@@ -303,7 +303,7 @@ fn configure_oem_icon(info:&mut InfoMessageResponse,options:&web::Options){
  let icons=web::projection_icons(&logo);
  let mut revision=std::collections::hash_map::DefaultHasher::new();
  name.hash(&mut revision);icons.hash(&mut revision);format!("{options:?}").hash(&mut revision);
- info.firmware_revision=format!("CarFluxoid-{:016x}",revision.finish());
+ info.firmware_revision=format!("Tarmac-{:016x}",revision.finish());
  let digest=openssl::sha::sha256(&logo);
  let fingerprint=digest[..8].iter().map(|byte|format!("{byte:02x}")).collect::<String>();
  eprintln!("CP_OEM_ARTWORK source={source} label={name:?} sha256_prefix={fingerprint} visible={} sizes={:?}",
@@ -537,7 +537,7 @@ impl AirPlayReceiverSink for Receiver {
    eprintln!("AIRPLAY_INFO name={name:?} display={w}x{h} fps=30");
    return;
   }
-  info.manufacturer="CarFluxoid".into();info.model="CarFluxoid".into();
+  info.manufacturer="Tarmac".into();info.model="Tarmac".into();
   info.right_hand_drive=(options.sidebar==web::BarPosition::Right).into();
   info.night_mode=effective_night_mode(&options.theme,car_night_mode(&self.socket)).map(Into::into);
   if let Some(mac)=car_bluetooth_mac(&self.socket) {
@@ -600,7 +600,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  eprintln!("CP_BOOT 1: executable entered");
  if std::env::args().nth(1).as_deref()==Some("--web"){web::serve()?;return Ok(());}
  if std::env::args().nth(1).as_deref()==Some("--dashboard"){
-  let mut paths=carfluxoid_dashboard_ui::state::Paths::default();
+  let mut paths=tarmac_dashboard_ui::state::Paths::default();
   let args:Vec<String>=std::env::args().skip(2).collect();
   let mut i=0;
   while i<args.len(){
@@ -612,7 +612,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     _=>{i+=1;}
    }
   }
-  carfluxoid_dashboard_ui::run_daemon(paths).map_err(|e|std::io::Error::other(e))?;
+  tarmac_dashboard_ui::run_daemon(paths).map_err(|e|std::io::Error::other(e))?;
   return Ok(());
  }
  if std::env::args().nth(1).as_deref()==Some("--oem-info"){
@@ -680,7 +680,7 @@ async fn run()->Result<(),Box<dyn std::error::Error>>{
  eprintln!("CP_BOOT 4: logger ready");
  let args:Vec<_>=std::env::args().collect();
  if args.get(1).map(String::as_str)==Some("--self-test"){
-  carfluxoid_dashboard_ui::self_test().map_err(|e|std::io::Error::other(e))?;
+  tarmac_dashboard_ui::self_test().map_err(|e|std::io::Error::other(e))?;
   eprintln!("CP_SELF_TEST_OK");
   return Ok(());
  }

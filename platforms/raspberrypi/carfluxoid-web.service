@@ -1,5 +1,5 @@
 [Unit]
-Description=CarFluxoid settings
+Description=Tarmac settings
 After=network.target
 [Service]
 Environment=AA_SETTINGS_DIR=/var/lib/carfluxoid/settings

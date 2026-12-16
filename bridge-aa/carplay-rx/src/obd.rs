@@ -591,7 +591,7 @@ pub fn parse_dtcs(raw: &str, mode_reply: u8, pending: bool) -> Vec<DtcCode> {
         if seen.insert(code.clone()) {
             let (desc, sev) = describe_dtc_fr(&code);
             out.push(DtcCode {
-                description_en: carfluxoid_dashboard_ui::state::describe_dtc(&code).into(),
+                description_en: tarmac_dashboard_ui::state::describe_dtc(&code).into(),
                 code,
                 pending,
                 description_fr: desc.to_string(),
@@ -668,7 +668,7 @@ pub fn parse_uds_1902(raw: &str) -> Vec<DtcCode> {
         if seen.insert(code.clone()) {
             let (desc, sev) = describe_dtc_fr(&code);
             out.push(DtcCode {
-                description_en: carfluxoid_dashboard_ui::state::describe_dtc(&code).into(),
+                description_en: tarmac_dashboard_ui::state::describe_dtc(&code).into(),
                 code,
                 pending: !confirmed,
                 description_fr: desc.to_string(),
@@ -1301,7 +1301,7 @@ pub fn trip_to_gpx(id: &str) -> Option<String> {
     let rec: TripRecord = serde_json::from_str(&text).ok()?;
     let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <gpx version=\"1.1\" creator=\"CarFluxoid\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n\
+         <gpx version=\"1.1\" creator=\"Tarmac\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n\
          <trk><name>",
     );
     out.push_str(&rec.summary.id);
@@ -1457,7 +1457,7 @@ pub fn apply_simulated_json(body: &[u8]) -> Result<String, String> {
     live.error = None;
     live.adapter_name = Some("Simulateur OBD-II".into());
     live.transport = "sim".into();
-    live.elm_version = Some("CarFluxoid Virtual ELM327".into());
+    live.elm_version = Some("Tarmac Virtual ELM327".into());
     live.protocol = Some("AUTO, ISO 15765-4 (SIM)".into());
     if sim.rpm.is_some() { live.rpm = sim.rpm; }
     if sim.speed_kmh.is_some() { live.speed_kmh = sim.speed_kmh; }

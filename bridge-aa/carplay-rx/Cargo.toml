@@ -2,9 +2,11 @@
 name="catplay-aa-rx"
 version="0.1.0"
 edition="2024"
+license="GPL-3.0-or-later"
+repository="https://github.com/alextac98/tarmac"
 [dependencies]
 image={version="0.25.10",default-features=false,features=["png"]}
-carfluxoid-dashboard-ui={path="../../dashboard-ui"}
+tarmac-dashboard-ui={path="../../dashboard-ui"}
 catplay_carplay={path="../../catplay/carplay/catplay_carplay",default-features=false}
 catplay_carplay_rx_gadget={path="../../catplay/catplay_carplay_rx_gadget"}
 catplay_hap={path="../../catplay/core/catplay_hap"}

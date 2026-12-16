@@ -32,6 +32,7 @@ def test_oem_info(command):
  assert current['oemIconLabel']=='Peugeot'
  assert current['oemIconVisible'] is True
  assert 'oemIcon' not in current
+ assert current['firmwareRevision'].startswith('Tarmac-')
  assert current['firmwareRevision']!=previous['firmwareRevision']
  assert [(i['widthPixels'],i['heightPixels']) for i in current['oemIcons']]==[(120,120),(180,180),(256,256)]
  for icon, old in zip(current['oemIcons'],previous['oemIcons'],strict=True):
@@ -61,8 +62,10 @@ try:
  assert req('GET','/name')==(200,b'Peugeot')
  st,page=req('GET','/')
  assert st==200 and b'lang="en-US"' in page and b'Display and controls' in page
+ assert b'<h1>Tarmac</h1>' in page
+ assert req('GET','/health')==(200,b'Tarmac settings ready')
  assert b'Live status' in page and b'Vehicle logs' in page
- assert b'Live OBD-II Simulator' in req('GET','/sim')[1]
+ assert 'Tarmac · Live OBD-II Simulator'.encode() in req('GET','/sim')[1]
  defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True}
  assert json.loads(req('GET','/options')[1])==defaults
  profile=Path(__file__).resolve().parents[2]/'profiles/subaru-impreza-rs/options.txt'

@@ -1,4 +1,4 @@
-//! CarFluxoid pro automotive HMI powered by Rust + Slint.
+//! Tarmac projected dashboard, built with Rust and Slint.
 //!
 //! Runs either:
 //! - headless on Raspberry Pi Zero 2 W (`run_daemon`) using Slint's zero-GPU
@@ -171,7 +171,7 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
 fn refresh_qr_codes(ui: &DashboardWindow, ctrl: &DashboardController) {
     // Never read live hotspot credentials in desktop previews or PNGs.
     let wifi_payload = if ctrl.dry_run {
-        "CarFluxoid Wi-Fi preview".to_string()
+        "Tarmac Wi-Fi preview".to_string()
     } else {
         ctrl.wifi_qr_payload()
     };
@@ -873,7 +873,7 @@ fn init_headless_window() -> Result<Rc<MinimalSoftwareWindow>, String> {
     Ok(window)
 }
 
-/// Run headless CarFluxoid projected dashboard daemon on Raspberry Pi.
+/// Run headless Tarmac projected dashboard daemon on Raspberry Pi.
 pub fn run_daemon(paths: Paths) -> Result<(), String> {
     let window = init_headless_window()?;
     fs::create_dir_all(&paths.runtime).map_err(|e| format!("mkdir runtime: {e}"))?;
@@ -1136,11 +1136,11 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
 }
 
 /// Interactive 800x480 native desktop preview window (macOS / Linux desktop).
-/// Polls `/tmp/carfluxoid-preview-settings/obd.json` & `video.sock.display` at 10 Hz
+/// Polls `/tmp/tarmac-preview-settings/obd.json` & `video.sock.display` at 10 Hz
 /// so `scripts/obd-sim.py` can drive the real Uconnect OBD Sport screen interactively.
 #[cfg(feature = "preview")]
 pub fn run_preview(logo_path: Option<&Path>) -> Result<(), String> {
-    let tmp = std::env::temp_dir().join("carfluxoid-preview-settings");
+    let tmp = std::env::temp_dir().join("tarmac-preview-settings");
     let _ = fs::create_dir_all(&tmp);
     let disp_path = tmp.join("video.sock.display");
     if !disp_path.exists() {

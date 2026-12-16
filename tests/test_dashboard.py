@@ -98,6 +98,10 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.actions, [8])
 
     def test_radio_name_validation(self):
+        self.assertEqual(self.ui.radio_name("bluetooth"), "Tarmac")
+        self.assertEqual(self.ui.radio_name("wifi"), "CarFluxoid-Pi_AP")
+        (self.settings / "bluetooth-name.txt").write_text("MyCar")
+        self.assertEqual(self.ui.radio_name("bluetooth"), "MyCar")
         self.ui.choose("wifi")
         self.ui.draft = "   "
         self.ui.choose("save")

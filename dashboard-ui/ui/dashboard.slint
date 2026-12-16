@@ -349,7 +349,7 @@ export component DashboardWindow inherits Window {
     preferred-width: 800px;
     preferred-height: 480px;
     default-font-family: "Inter";
-    title: "CarFluxoid";
+    title: "Tarmac";
     background: (root.safe-inset-x > 0px || root.safe-inset-y > 0px) ? #000000 : Palette.bg;
 
     // Active surface & navigation
@@ -380,7 +380,7 @@ export component DashboardWindow inherits Window {
     in property <string> fps: "30";           // 10 | 15 | 20 | 30
     in property <string> scale-percent: "85"; // 75 | 85 | 100 | 115 | 125
     in property <string> wifi-name: "CarFluxoid-Pi_AP";
-    in property <string> bluetooth-name: "CarFluxoid";
+    in property <string> bluetooth-name: "Tarmac";
 
     // Keyboard state
     in property <string> edit-target: "wifi"; // wifi | bluetooth
@@ -790,7 +790,7 @@ export component DashboardWindow inherits Window {
                     alignment: start;
 
                     Text {
-                        text: root.active-page == "home" ? "CarFluxoid"
+                        text: root.active-page == "home" ? "Tarmac"
                             : root.active-page == "perf" ? "Performance"
                             : root.active-page == "settings" ? "CarPlay Settings"
                             : root.active-page == "network" ? "Wi-Fi & Bluetooth"
@@ -2647,7 +2647,7 @@ export component DashboardWindow inherits Window {
 
                     TelemetryCard {
                         horizontal-stretch: 1;
-                        label: "CARFLUXOID VERSION";
+                        label: "TARMAC VERSION";
                         value: root.version-text;
                         hint: "Build " + root.build-text;
                         accent-color: Palette.accent;

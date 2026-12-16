@@ -133,7 +133,7 @@ class Dashboard:
                 self.carplay_job = subprocess.Popen(command, stdin=subprocess.DEVNULL)
         except OSError as error:
             print(f"DASHBOARD_CARPLAY_START_FAILED {error}", flush=True)
-            self.notice = "Impossible de lancer le Wi-Fi CarFluxoid."
+            self.notice = "Impossible de lancer le Wi-Fi Tarmac."
             return
         self.page = "home"
         self.shell_action(7 if restart else 5)
@@ -234,7 +234,7 @@ class Dashboard:
             self.draft += action[4:]
 
     def radio_name(self, kind):
-        default = "CarFluxoid-Pi_AP" if kind == "wifi" else "CarFluxoid"
+        default = "CarFluxoid-Pi_AP" if kind == "wifi" else "Tarmac"
         return read(self.settings / f"{kind}-name.txt", default)
 
     def render(self, waiting=False):
@@ -295,7 +295,7 @@ class Dashboard:
                 text((x1+x2)/2,(y1+y2)/2,label,19,bold=True,anchor="mm")
             buttons.append((box,action))
 
-        title = {"home":"CarFluxoid","settings":"Réglages CarPlay","network":"Wi-Fi et Bluetooth",
+        title = {"home":"Tarmac","settings":"Réglages CarPlay","network":"Wi-Fi et Bluetooth",
                  "wifi":"Nom du Wi-Fi","bluetooth":"Nom Bluetooth","waiting":"Démarrer CarPlay"}[page]
         text(28,25,title,34,bold=True)
         draw.line(rect((28,83,772,83)),fill="#2c3b51",width=max(1,round(sy)))

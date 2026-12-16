@@ -783,7 +783,7 @@ mod tests {
 
     #[test]
     fn builds_wireless_iap2_identification_with_location_component() {
-        let id = GpsIap2Session::build_identification("CarFluxoid");
+        let id = GpsIap2Session::build_identification("Tarmac");
         let loc = id.location_information_component.expect("location component");
         assert_eq!(loc.global_positioning_system_fix_data, CsmFlag::Yes);
         assert_eq!(loc.recommended_minimum_specific_gps_transit_data, CsmFlag::Yes);

@@ -556,20 +556,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "carfluxoid-dashboard-ui"
-version = "0.1.0"
-dependencies = [
- "image",
- "slint",
- "slint-build",
-]
-
-[[package]]
 name = "catplay-aa-rx"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "carfluxoid-dashboard-ui",
  "catplay_bt",
  "catplay_carplay",
  "catplay_carplay_rx_gadget",
@@ -588,6 +578,7 @@ dependencies = [
  "openssl",
  "serde",
  "serde_json",
+ "tarmac-dashboard-ui",
  "tokio",
 ]
 
@@ -5274,6 +5265,15 @@ dependencies = [
  "filetime",
  "libc",
  "xattr",
+]
+
+[[package]]
+name = "tarmac-dashboard-ui"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "slint",
+ "slint-build",
 ]
 
 [[package]]

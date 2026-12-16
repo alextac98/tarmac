@@ -1,6 +1,6 @@
 # Architecture
 
-CarFluxoid splits responsibilities cleanly across four isolated components communicating over Unix domain sockets in `/run/carfluxoid` (preserved across restarts via `RuntimeDirectoryPreserve=yes`).
+Tarmac inherits four components from CarFluxoid. They communicate over Unix domain sockets in `/run/carfluxoid` (preserved across restarts via `RuntimeDirectoryPreserve=yes`).
 
 ---
 

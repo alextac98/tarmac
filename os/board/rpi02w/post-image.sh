@@ -1,5 +1,5 @@
 #!/bin/sh
-# Buildroot post-image hook: assemble 3-partition CarFluxoidOS SD image (boot + RO SquashFS + /data ext4).
+# Buildroot post-image hook: assemble 3-partition Tarmac SD image (boot + RO SquashFS + /data ext4).
 set -eu
 
 BOARD_DIR="$BR2_EXTERNAL_CARFLUXOID_PATH/board/rpi02w"
@@ -20,4 +20,4 @@ genimage \
  --outputpath "$BINARIES_DIR" \
  --config "$BOARD_DIR/genimage.cfg"
 
-echo "CarFluxoidOS SD image built: $BINARIES_DIR/carfluxoid-os.img"
+echo "Tarmac SD image built: $BINARIES_DIR/carfluxoid-os.img"

@@ -1,5 +1,5 @@
 [Unit]
-Description=CarFluxoid persistent vehicle diagnostic snapshots (Raspberry Pi)
+Description=Tarmac persistent vehicle diagnostic snapshots (Raspberry Pi)
 After=carfluxoid-aa.service carfluxoid-radio.service
 
 [Service]

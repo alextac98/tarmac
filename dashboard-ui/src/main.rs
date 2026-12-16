@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use carfluxoid_dashboard_ui::{render_screenshots, run_daemon, state::Paths};
+use tarmac_dashboard_ui::{render_screenshots, run_daemon, state::Paths};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -58,7 +58,7 @@ fn main() {
     if preview {
         #[cfg(feature = "preview")]
         {
-            if let Err(err) = carfluxoid_dashboard_ui::run_preview(logo_path.as_deref()) {
+            if let Err(err) = tarmac_dashboard_ui::run_preview(logo_path.as_deref()) {
                 eprintln!("Preview failed: {err}");
                 std::process::exit(1);
             }
@@ -72,7 +72,7 @@ fn main() {
     }
 
     if let Err(err) = run_daemon(paths) {
-        eprintln!("CarFluxoid dashboard error: {err}");
+        eprintln!("Tarmac dashboard error: {err}");
         std::process::exit(1);
     }
 }

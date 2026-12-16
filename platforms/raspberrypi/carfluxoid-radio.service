@@ -1,5 +1,5 @@
 [Unit]
-Description=CarFluxoid wireless CarPlay receiver (Raspberry Pi)
+Description=Tarmac wireless CarPlay receiver (Raspberry Pi)
 Wants=bluetooth.service network-online.target
 After=bluetooth.service network-online.target carfluxoid-aa.service
 ConditionPathExists=/var/lib/carfluxoid/identity/certificate.p7b

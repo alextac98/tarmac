@@ -1,5 +1,5 @@
 [Unit]
-Description=CarFluxoid Android Auto transport (Raspberry Pi)
+Description=Tarmac Android Auto transport (Raspberry Pi)
 After=systemd-modules-load.service
 StartLimitIntervalSec=0
 

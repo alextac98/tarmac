@@ -362,7 +362,7 @@ static size_t media_logged_meta_len;
 static void send_default_media_meta(void){
  if(media_status_channel<=0||!media_status_ready||media_meta_len)return;
  unsigned char msg[64];size_t pos=0;
- const char *song="CarPlay",*artist="CarFluxoid";
+ const char *song="CarPlay",*artist="Tarmac";
  if(pb_put_field_bytes(msg,sizeof msg,&pos,1,(const unsigned char*)song,strlen(song)))return;
  if(pb_put_field_bytes(msg,sizeof msg,&pos,2,(const unsigned char*)artist,strlen(artist)))return;
  send_msg(media_status_channel,11,0x8003,msg,pos);

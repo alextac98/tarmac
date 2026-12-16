@@ -10,7 +10,7 @@ fn diag_dir()->PathBuf{std::env::var_os("AA_DIAG_DIR").map(PathBuf::from).unwrap
 fn bridge_dir()->PathBuf{std::env::var_os("AA_BRIDGE_DIR").map(PathBuf::from).unwrap_or_else(||"/run/carfluxoid".into())}
 pub fn bluetooth_name()->String{
  std::fs::read_to_string(dir().join("bluetooth-name.txt")).ok()
-  .map(|s|s.trim().to_owned()).filter(|s|valid_name(s)).unwrap_or_else(||"CarFluxoid".into())
+  .map(|s|s.trim().to_owned()).filter(|s|valid_name(s)).unwrap_or_else(||"Tarmac".into())
 }
 pub fn oem_name()->String{
  std::fs::read_to_string(dir().join("name.txt")).ok().map(|s|s.trim().to_owned())
@@ -194,7 +194,7 @@ fn validate_tar_entries(listing:&str)->Result<(),&'static str>{
 }
 fn handle_ota(body:&[u8])->Result<String,String>{
  if body.len()<32||body[0]!=0x1f||body[1]!=0x8b{
-  return Err("Choose a valid CarFluxoid .tar.gz archive.".into());
+  return Err("Choose a valid Tarmac .tar.gz archive.".into());
  }
  let stamp=SystemTime::now().duration_since(UNIX_EPOCH).map(|d|d.as_millis()).unwrap_or(0);
  let stage=PathBuf::from(format!("/tmp/carfluxoid-ota-{}-{stamp}",std::process::id()));
@@ -277,7 +277,7 @@ fn handle(mut s:TcpStream)->std::io::Result<()>{
  while data.len()-end<size{let n=s.read(&mut block)?;if n==0{return Ok(());}data.extend_from_slice(&block[..n]);}
  let body=&data[end..end+size];
  match(method,path){
-  ("GET","/health")=>reply(&mut s,"200 OK","text/plain",b"CarFluxoid settings ready"),
+  ("GET","/health")=>reply(&mut s,"200 OK","text/plain",b"Tarmac settings ready"),
   ("GET","/")=>reply(&mut s,"200 OK","text/html; charset=utf-8",HTML.as_bytes()),
   ("GET","/sim")=>reply(&mut s,"200 OK","text/html; charset=utf-8",SIM_HTML.as_bytes()),
   ("GET","/name")=>reply(&mut s,"200 OK","text/plain; charset=utf-8",oem_name().as_bytes()),

@@ -496,7 +496,7 @@ impl DashboardController {
             return ObdHud {
                 connected: false,
                 dpf_regen: false,
-                status: "Pair in the CarFluxoid app".into(),
+                status: "Pair in Tarmac settings".into(),
                 rpm: "—".into(),
                 rpm_ratio: 0.0,
                 speed: "—".into(),
@@ -526,7 +526,7 @@ impl DashboardController {
         } else if state == "connecting" || state == "reconnecting" {
             "Connecting to OBD…".into()
         } else {
-            "Pair in the CarFluxoid app".into()
+            "Pair in Tarmac settings".into()
         };
         let rpm_val = json_num(&raw, "rpm");
         let speed_val = json_num(&raw, "speed_kmh");
@@ -1171,7 +1171,7 @@ impl DashboardController {
         let default = if kind == "wifi" {
             "CarFluxoid-Pi_AP"
         } else {
-            "CarFluxoid"
+            "Tarmac"
         };
         Self::read_trimmed(&self.paths.settings.join(format!("{kind}-name.txt")))
             .unwrap_or_else(|| default.into())
@@ -1222,7 +1222,7 @@ impl DashboardController {
     pub fn telemetry(&self) -> Telemetry {
         let version = option_env!("CARFLUXOID_VERSION")
             .map(|v| format!("v{v}"))
-            .unwrap_or_else(|| "v1.0.2".into());
+            .unwrap_or_else(|| "dev".into());
         let build = option_env!("CARFLUXOID_BUILD")
             .unwrap_or("local")
             .to_string();
@@ -1333,7 +1333,7 @@ impl DashboardController {
                 Ok(child) => self.carplay_job = Some(child),
                 Err(err) => {
                     eprintln!("DASHBOARD_CARPLAY_START_FAILED {err}");
-                    self.notice = "Could not start CarFluxoid Wi-Fi.".into();
+                    self.notice = "Could not start Tarmac Wi-Fi.".into();
                     return;
                 }
             }

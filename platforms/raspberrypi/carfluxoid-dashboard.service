@@ -1,5 +1,5 @@
 [Unit]
-Description=CarFluxoid projected dashboard
+Description=Tarmac projected dashboard
 After=carfluxoid-aa.service
 
 [Service]

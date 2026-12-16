@@ -9,7 +9,7 @@ BR2_TOOLCHAIN_BUILDROOT_CXX=y
 
 # System configuration
 BR2_TARGET_GENERIC_HOSTNAME="carfluxoid"
-BR2_TARGET_GENERIC_ISSUE="Welcome to CarFluxoidOS (Raspberry Pi Zero 2 W)"
+BR2_TARGET_GENERIC_ISSUE="Welcome to Tarmac (Raspberry Pi Zero 2 W)"
 BR2_TARGET_GENERIC_ROOT_PASSWD="c@rfluxoid"
 BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV=y
 BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW=n
@@ -17,7 +17,7 @@ BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_CARFLUXOID_PATH)/board/rpi02w/rootfs-overlay"
 BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_CARFLUXOID_PATH)/board/rpi02w/post-build.sh"
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_CARFLUXOID_PATH)/board/rpi02w/post-image.sh"
 
-# Linux kernel (official Raspberry Pi 6.6 tree from Buildroot 2025.02 LTS + CarFluxoidOS fragment)
+# Linux kernel (official Raspberry Pi 6.6 tree from Buildroot 2025.02 LTS + Tarmac fragment)
 BR2_LINUX_KERNEL=y
 BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
 BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="$(call github,raspberrypi,linux,576cc10e1ed50a9eacffc7a05c796051d7343ea4)/linux-576cc10e1ed50a9eacffc7a05c796051d7343ea4.tar.gz"

@@ -489,15 +489,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "carfluxoid-dashboard-ui"
-version = "0.1.0"
-dependencies = [
- "image",
- "slint",
- "slint-build",
-]
-
-[[package]]
 name = "cc"
 version = "1.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4057,6 +4048,15 @@ dependencies = [
  "filetime",
  "libc",
  "xattr",
+]
+
+[[package]]
+name = "tarmac-dashboard-ui"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "slint",
+ "slint-build",
 ]
 
 [[package]]

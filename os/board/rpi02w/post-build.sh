@@ -1,5 +1,5 @@
 #!/bin/sh
-# Buildroot post-build hook for CarFluxoidOS (Raspberry Pi Zero 2 W).
+# Buildroot post-build hook for Tarmac (Raspberry Pi Zero 2 W).
 set -eu
 
 TARGET_DIR=$1
@@ -74,4 +74,4 @@ if find "$TARGET_DIR/lib/modules" -name '*.ko.xz' | grep -q .; then
  fi
 fi
 
-echo "CarFluxoidOS post-build verified: all shared libraries and kmod XZ support present."
+echo "Tarmac post-build verified: all shared libraries and kmod XZ support present."

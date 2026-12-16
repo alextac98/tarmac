@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-CarFluxoid Interactive Virtual OBD-II Simulator (Fiat Tipo MultiJet)
+Tarmac Interactive Virtual OBD-II Simulator (Fiat Tipo MultiJet)
 --------------------------------------------------------------------
 Zero external dependencies (works with any Python 3.9+ — no tkinter/pygame needed!).
 Launches:
-  1. The real native 800x480 CarFluxoid Uconnect Slint preview window (`dashboard-ui --preview`)
+  1. The real native 800x480 Tarmac Uconnect Slint preview window (`dashboard-ui --preview`)
   2. A sleek interactive Web Driving Console at http://127.0.0.1:8088 (opens in your browser)
-  3. A CarFluxoid-compatible HTTP API on http://0.0.0.0:8088/api/obd/live (testable from iPhone!)
+  3. A Tarmac-compatible HTTP API on http://0.0.0.0:8088/api/obd/live (testable from iPhone!)
 """
 
 import http.server
@@ -23,7 +23,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-PREVIEW_DIR = Path(tempfile.gettempdir()) / "carfluxoid-preview-settings"
+PREVIEW_DIR = Path(tempfile.gettempdir()) / "tarmac-preview-settings"
 OBD_JSON = PREVIEW_DIR / "obd.json"
 DISPLAY_FILE = PREVIEW_DIR / "video.sock.display"
 HTTP_PORT = 8088
@@ -42,7 +42,7 @@ CONSOLE_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CarFluxoid — Simulateur OBD-II Fiat Tipo MultiJet</title>
+<title>Tarmac — Simulateur OBD-II Fiat Tipo MultiJet</title>
 <style>
   :root {
     --bg: #080d16; --surface: #121c2e; --alt: #172338; --border: rgba(255,255,255,0.09);
@@ -93,7 +93,7 @@ CONSOLE_HTML = r"""<!DOCTYPE html>
 </style>
 </head>
 <body>
-  <h1>CarFluxoid · Simulateur Fiat Tipo MultiJet</h1>
+  <h1>Tarmac · Simulateur Fiat Tipo MultiJet</h1>
   <div class="sub">Pilote la fenêtre Uconnect 800×480 en direct · API iPhone : <code id="apiUrl"></code></div>
 
   <div class="card">
@@ -616,7 +616,7 @@ def main():
                 "--features", "preview",
                 "--", "--preview",
             ]
-            print("Lancement de la fenêtre CarFluxoid Uconnect 800x480 (Slint)… (Ctrl+C pour quitter)")
+            print("Lancement de la fenêtre Tarmac Uconnect 800x480 (Slint)… (Ctrl+C pour quitter)")
             ui_proc = subprocess.Popen(cmd, cwd=str(repo_root))
             ui_proc.wait()
         else:
