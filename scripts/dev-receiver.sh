@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # Test the receiver on the host architecture, isolated from devices and host services.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,7 +27,7 @@ git ls-files -z --cached --others --exclude-standard -- \
     'bridge-aa/carplay-rx/*.rs' 'bridge-aa/carplay-rx/Cargo.*' 'bridge-aa/carplay-rx/assets/*.html' \
     'bridge-aa/carplay-rx/assets/*.png' bridge-aa/tests/test_web.py profiles/subaru-impreza-rs/options.txt |
     tar --null -T - -cf - | tar -C "$src" -xf -
-image=carfluxoid-impreza-receiver:dev
+image=tarmac-receiver:dev
 docker build -q -t "$image" - < tooling/receiver.Dockerfile
 run=(docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL
      --security-opt no-new-privileges --read-only --tmpfs /tmp:exec

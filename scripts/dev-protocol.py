@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Build and test the Android Auto bridge locally without the Pi, USB or keys."""
 
 from concurrent.futures import ThreadPoolExecutor

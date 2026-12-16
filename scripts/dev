@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # Local Linux development only. No release build, credentials or device access.
 set -euo pipefail
 cd "$(dirname "$0")/.."

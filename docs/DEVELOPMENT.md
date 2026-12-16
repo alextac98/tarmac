@@ -1,6 +1,6 @@
-# Local Impreza development
+# Tarmac development
 
-Use a Linux checkout of this branch. All commands below run from its root.
+Use a Linux checkout of Tarmac. All commands below run from its root.
 They are independent of the upstream release Makefile, Pi, SD card, Apple
 credentials, USB gadget and Android Auto certificate. No hardware setup is needed.
 
@@ -66,8 +66,20 @@ GPL-2.0 tags on the Linux module and AOA header. Upstream specifies GPL-3.0-or-l
 for the main project. [CatPlay](https://github.com/catplay-labs/catplay) is a
 separate submodule at `471b0114ad2344cca9cb1d775e318a6ab175547a`. Its assembly
 includes Cryptogams and OpenSSL notices. No repository-wide CatPlay license
-file was apparent at that pin. Preserve those notices and resolve redistribution
-rights, including third-party fonts and dependencies, before any publication.
+file was apparent at that pin. This repository references the upstream commit
+and retains the original CarFluxoid patch. Verify redistribution rights for
+CatPlay and other dependencies before distributing a combined build. See the
+[license summary](../README.md#credits-and-licensing) for the four MIT-licensed
+tools and the Inter font license.
+
+## Compatibility
+
+Tarmac uses its own development version and defaults to `Tarmac` for the
+Bluetooth display name. Saved names still take precedence. The hotspot SSID,
+USB and MTP descriptors, local paths, service names and build variables retain
+their CarFluxoid identifiers for compatibility. The older installation notes,
+Makefile and hardware scripts describe upstream release procedures. They are
+outside the Tarmac development loop.
 
 ## Verification on Fedora x86_64
 
