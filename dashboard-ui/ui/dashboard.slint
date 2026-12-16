@@ -361,13 +361,13 @@ export component DashboardWindow inherits Window {
     in property <length> safe-inset-y: 0px;
 
     // Live telemetry & branding
-    in property <string> oem-name: "Autoradio";
+    in property <string> oem-name: "Radio";
     in property <image> car-logo;
     in property <bool> has-car-logo: false;
     in property <string> version-text: "v1.0.2";
     in property <string> build-text: "local";
-    in property <string> cpu-temp: "42.0 °C";
-    in property <string> gps-status: "En attente";
+    in property <string> cpu-temp: "108 °F";
+    in property <string> gps-status: "Waiting";
     in property <string> night-status: "Auto";
     in property <string> display-status: "800 × 480";
     in property <string> web-url: "192.168.50.2";
@@ -390,7 +390,7 @@ export component DashboardWindow inherits Window {
     // Live OBD-II telemetry (populated dynamically from /run/carfluxoid/obd.json)
     in property <bool> obd-connected: false;
     in property <bool> obd-dpf-regen: false;
-    in property <string> obd-status: "Non connecté";
+    in property <string> obd-status: "Disconnected";
     in property <string> obd-rpm: "—";
     in property <float> obd-rpm-ratio: 0.0;
     in property <string> obd-speed: "—";
@@ -405,50 +405,50 @@ export component DashboardWindow inherits Window {
     in property <string> obd-battery: "—";
     in property <string> obd-consumption: "—";
     in property <string> obd-rail-egr: "—";
-    in property <string> obd-dtc-summary: "Aucun défaut";
+    in property <string> obd-dtc-summary: "No codes";
 
     // Live Perf / Motorsport screen properties
-    in property <string> perf-fuel-type: "diesel"; // "diesel" | "petrol"
+    in property <string> perf-fuel-type: "petrol"; // "diesel" | "petrol"
     in property <string> perf-rpm-num: "—";
     in property <float> perf-rpm-ratio: 0.0;
     in property <bool> perf-shift-urgent: false;
     in property <string> perf-shift-reason: "";
     in property <string> perf-speed-num: "—";
-    in property <string> perf-power-hp: "— ch";
-    in property <string> perf-torque-nm: "— Nm";
+    in property <string> perf-power-hp: "— hp";
+    in property <string> perf-torque-lb-ft: "— lb-ft";
     in property <string> perf-pedal-pct: "—";
     in property <float> perf-pedal-ratio: 0.0;
     in property <string> perf-coolant-state: ""; // "cold" | "ready" | "hot" | ""
-    in property <string> perf-coolant-label: "Eau —";
+    in property <string> perf-coolant-label: "Coolant —";
     in property <float> perf-g-lon: 0.0;
     in property <float> perf-g-lat: 0.0;
     in property <float> perf-g-total: 0.0;
     in property <string> perf-g-total-text: "0.00 G";
     in property <string> perf-g-peak-text: "0.00 G";
     in property <string> perf-g-axes-text: "Lon +0.00 · Lat +0.00";
-    in property <string> perf-t-0-50: "Prêt";
-    in property <string> perf-t-0-100: "Prêt";
+    in property <string> perf-t-0-50: "Ready";
+    in property <string> perf-t-0-100: "Ready";
     in property <string> perf-t-80-120: "Auto";
     in property <bool> perf-t-0-50-live: false;
     in property <bool> perf-t-0-100-live: false;
     in property <bool> perf-t-80-120-live: false;
     in property <string> perf-vmax: "—";
     in property <string> perf-tab: "corsa"; // "corsa" | "voyage" | "sante"
-    in property <string> perf-instant-l100: "—";
-    in property <string> perf-avg-l100: "—";
-    in property <string> perf-range-km: "—";
+    in property <string> perf-instant-mpg: "—";
+    in property <string> perf-avg-mpg: "—";
+    in property <string> perf-range-miles: "—";
     in property <string> perf-eco-score: "—";
     in property <bool> perf-trip-active: false;
-    in property <string> perf-trip-dist: "0.0 km";
+    in property <string> perf-trip-dist: "0.0 mi";
     in property <string> perf-trip-dur: "0 min";
     in property <string> perf-dpf-soot: "—";
     in property <string> perf-dpf-temp: "—";
-    in property <string> perf-rail-bar: "—";
+    in property <string> perf-rail-psi: "—";
     in property <string> perf-egr-pct: "—";
     in property <string> perf-lambda-val: "—";
     in property <string> perf-oil-temp: "—";
     in property <int> perf-dtc-count: 0;
-    in property <string> perf-dtc-list: "Aucun code défaut enregistré · Moteur sain";
+    in property <string> perf-dtc-list: "No trouble codes reported";
     in property <bool> dtc-clear-armed: false;
     in property <string> diag-feedback: "";
     in property <string> clock-time: "--:--";
@@ -565,7 +565,7 @@ export component DashboardWindow inherits Window {
                     horizontal-stretch: 1;
 
                     Text {
-                        text: "DÉMARRAGE CARPLAY";
+                        text: "STARTING CARPLAY";
                         font-size: 12px;
                         font-weight: 700;
                         letter-spacing: 1.6px;
@@ -573,14 +573,14 @@ export component DashboardWindow inherits Window {
                     }
 
                     Text {
-                        text: "Connectez votre iPhone";
+                        text: "Connect your iPhone";
                         font-size: 32px;
                         font-weight: 700;
                         color: #f8fafc;
                     }
 
                     Text {
-                        text: "Ouvrez Réglages › Bluetooth sur l’iPhone et choisissez :";
+                        text: "On your iPhone, open Settings › Bluetooth and select";
                         font-size: 15px;
                         color: #94a3b8;
                     }
@@ -619,7 +619,7 @@ export component DashboardWindow inherits Window {
                     }
 
                     Text {
-                        text: "Acceptez ensuite l’invitation CarPlay sans fil sur votre iPhone.";
+                        text: "Accept the wireless CarPlay prompt on your iPhone.";
                         font-size: 13px;
                         color: #7c92ae;
                     }
@@ -659,7 +659,7 @@ export component DashboardWindow inherits Window {
                 }
 
                 Text {
-                    text: "Retour au menu";
+                    text: "Back to menu";
                     font-size: 17px;
                     font-weight: 700;
                     color: #f4f7fc;
@@ -676,7 +676,7 @@ export component DashboardWindow inherits Window {
             x: (parent.width - 800px) / 2 + 320px;
             y: (parent.height - 480px) / 2 + 405px;
             width: 436px;
-            text: "Portail web : " + root.web-url + "  ·  " + root.version-text;
+            text: "Web settings · " + root.web-url + "  ·  " + root.version-text;
             font-size: 13px;
             color: #647896;
             horizontal-alignment: right;
@@ -722,7 +722,7 @@ export component DashboardWindow inherits Window {
                 spacing: 6px;
 
                 NavRailButton {
-                    label: "Accueil";
+                    label: "Home";
                     active: root.active-page == "home";
                     icon-commands: "M 3 10.5 L 12 3 L 21 10.5 M 5 9.5 L 5 20 L 19 20 L 19 9.5";
                     clicked => { root.navigate("home"); }
@@ -736,21 +736,21 @@ export component DashboardWindow inherits Window {
                 }
 
                 NavRailButton {
-                    label: "Réglages";
+                    label: "Settings";
                     active: root.active-page == "settings";
                     icon-commands: "M 4 7 L 20 7 M 9 4 L 9 10 M 4 17 L 20 17 M 15 14 L 15 20";
                     clicked => { root.navigate("settings"); }
                 }
 
                 NavRailButton {
-                    label: "Réseau";
+                    label: "Network";
                     active: root.active-page == "network" || root.active-page == "keyboard";
                     icon-commands: "M 5 12.5 C 8.9 9 15.1 9 19 12.5 M 8.5 16 C 10.5 14.2 13.5 14.2 15.5 16 M 2 9 C 7.6 4 16.4 4 22 9 M 12 19.5 L 12.01 19.5";
                     clicked => { root.navigate("network"); }
                 }
 
                 NavRailButton {
-                    label: "Système";
+                    label: "System";
                     active: root.active-page == "system";
                     icon-commands: "M 4 14 L 8 14 L 10.5 7 L 13.5 17 L 16 12 L 20 12";
                     clicked => { root.navigate("system"); }
@@ -791,12 +791,12 @@ export component DashboardWindow inherits Window {
 
                     Text {
                         text: root.active-page == "home" ? "CarFluxoid"
-                            : root.active-page == "perf" ? "Perf · Sport & G-Force"
-                            : root.active-page == "settings" ? "Réglages CarPlay"
+                            : root.active-page == "perf" ? "Performance"
+                            : root.active-page == "settings" ? "CarPlay Settings"
                             : root.active-page == "network" ? "Wi-Fi & Bluetooth"
-                            : root.active-page == "system" ? "Système & Capteurs"
-                            : root.edit-target == "wifi" ? "Nom du Wi-Fi"
-                            : "Nom Bluetooth";
+                            : root.active-page == "system" ? "System & Sensors"
+                            : root.edit-target == "wifi" ? "Wi-Fi name"
+                            : "Bluetooth name";
                         font-size: 24px;
                         font-weight: 700;
                         color: Palette.ink;
@@ -849,13 +849,16 @@ export component DashboardWindow inherits Window {
                 vertical-stretch: 1;
                 spacing: 10px;
 
-                HorizontalLayout {
+                body := Rectangle {
                     vertical-stretch: 1;
-                    spacing: 12px;
+                    // The Impreza's 1080p offer leaves a tall central viewport.
+                    property <bool> stacked: self.height > self.width;
 
-                    // LEFT: HERO CARPLAY + DIGITAL CLOCK
-                    Rectangle {
-                        horizontal-stretch: 11;
+                    hero := Rectangle {
+                        x: 0;
+                        y: 0;
+                        width: body.stacked ? body.width : (body.width - 12px) * 0.52;
+                        height: body.stacked ? (body.height - 12px) * 0.47 : body.height;
                         border-radius: 20px;
                         background: root.day-mode
                             ? @linear-gradient(145deg, #0d3b3e 0%, #0a2533 100%)
@@ -894,7 +897,7 @@ export component DashboardWindow inherits Window {
                                                 background: #22e3c3;
                                             }
                                             Text {
-                                                text: "CARPLAY PRÊT";
+                                                text: "WIRELESS";
                                                 font-size: 10px; font-weight: 700; color: #6ff7df;
                                                 vertical-alignment: center;
                                             }
@@ -930,8 +933,8 @@ export component DashboardWindow inherits Window {
                                 }
                                 Text {
                                     text: root.auto-start
-                                        ? "Lancement automatique actif · GPS voiture relié"
-                                        : "Touchez ci-dessous pour démarrer sans fil";
+                                        ? "Auto-start enabled"
+                                        : "Tap Start to connect wirelessly";
                                     font-size: 12px;
                                     color: #93afc4;
                                     overflow: elide;
@@ -954,7 +957,7 @@ export component DashboardWindow inherits Window {
                                         padding-right: 16px;
                                         alignment: space-between;
                                         Text {
-                                            text: "Démarrer CarPlay";
+                                            text: "Start CarPlay";
                                             font-size: 17px;
                                             font-weight: 700;
                                             color: #041d1c;
@@ -993,14 +996,17 @@ export component DashboardWindow inherits Window {
                         }
                     }
 
-                    // RIGHT COLUMN: LIVE VEHICLE CARD + ACTIVE TRIP + QUICK ACTIONS
+                    // Vehicle data, trip summary and shortcuts
                     VerticalLayout {
-                        horizontal-stretch: 11;
+                        x: body.stacked ? 0px : hero.width + 12px;
+                        y: body.stacked ? hero.height + 12px : 0px;
+                        width: body.width - self.x;
+                        height: body.height - self.y;
                         spacing: 10px;
 
                         // LIVE VEHICLE STATUS CARD (Fuel + Range + Battery + Engine Temp)
                         Rectangle {
-                            height: 148px;
+                            height: max(148px, parent.height * 0.39);
                             border-radius: 18px;
                             background: Palette.surface;
                             border-width: 1px;
@@ -1014,15 +1020,15 @@ export component DashboardWindow inherits Window {
                                 HorizontalLayout {
                                     alignment: space-between;
                                     Text {
-                                        text: "MA FIAT TIPO · EN DIRECT";
+                                        text: "VEHICLE DATA";
                                         font-size: 11px;
                                         font-weight: 700;
                                         color: Palette.muted;
                                     }
                                     Text {
-                                        text: root.obd-dpf-regen ? "🔥 FAP ACTIF"
-                                            : root.obd-connected ? "● Vgate OK"
-                                            : "○ Vgate en attente";
+                                        text: root.obd-dpf-regen ? "DPF ACTIVE"
+                                            : root.obd-connected ? "● OBD online"
+                                            : "○ OBD offline";
                                         font-size: 11px;
                                         font-weight: 700;
                                         color: root.obd-dpf-regen ? Palette.amber
@@ -1037,13 +1043,13 @@ export component DashboardWindow inherits Window {
                                     HorizontalLayout {
                                         alignment: space-between;
                                         Text {
-                                            text: "Carburant  " + root.obd-fuel;
+                                            text: "Fuel  " + root.obd-fuel;
                                             font-size: 15px;
                                             font-weight: 700;
                                             color: Palette.ink;
                                         }
                                         Text {
-                                            text: root.perf-range-km;
+                                            text: root.perf-range-miles;
                                             font-size: 14px;
                                             font-weight: 700;
                                             color: Palette.accent;
@@ -1077,7 +1083,7 @@ export component DashboardWindow inherits Window {
                                         background: Palette.surface-alt;
                                         VerticalLayout {
                                             padding: 6px; alignment: center;
-                                            Text { text: "EAU"; font-size: 9px; font-weight: 700; color: Palette.muted; horizontal-alignment: center; }
+                                            Text { text: "COOLANT"; font-size: 9px; font-weight: 700; color: Palette.muted; horizontal-alignment: center; }
                                             Text { text: root.obd-coolant; font-size: 14px; font-weight: 700; color: Palette.blue; horizontal-alignment: center; }
                                         }
                                     }
@@ -1088,7 +1094,7 @@ export component DashboardWindow inherits Window {
                                         background: Palette.surface-alt;
                                         VerticalLayout {
                                             padding: 6px; alignment: center;
-                                            Text { text: "BATTERIE"; font-size: 9px; font-weight: 700; color: Palette.muted; horizontal-alignment: center; }
+                                            Text { text: "BATTERY"; font-size: 9px; font-weight: 700; color: Palette.muted; horizontal-alignment: center; }
                                             Text { text: root.obd-battery; font-size: 14px; font-weight: 700; color: Palette.accent; horizontal-alignment: center; }
                                         }
                                     }
@@ -1099,7 +1105,7 @@ export component DashboardWindow inherits Window {
                                         background: Palette.surface-alt;
                                         VerticalLayout {
                                             padding: 6px; alignment: center;
-                                            Text { text: "CONSO"; font-size: 9px; font-weight: 700; color: Palette.muted; horizontal-alignment: center; }
+                                            Text { text: "MPG"; font-size: 9px; font-weight: 700; color: Palette.muted; horizontal-alignment: center; }
                                             Text { text: root.obd-consumption; font-size: 13px; font-weight: 700; color: Palette.ink; horizontal-alignment: center; overflow: elide; }
                                         }
                                     }
@@ -1111,7 +1117,7 @@ export component DashboardWindow inherits Window {
 
                         // ACTIVE TRIP LIVE CARD
                         Rectangle {
-                            height: 102px;
+                            height: max(102px, parent.height * 0.30);
                             border-radius: 16px;
                             background: Palette.surface;
                             border-width: 1px;
@@ -1125,13 +1131,13 @@ export component DashboardWindow inherits Window {
                                 HorizontalLayout {
                                     alignment: space-between;
                                     Text {
-                                        text: root.perf-trip-active ? "● TRAJET EN COURS" : "TRAJET & ÉCO";
+                                        text: root.perf-trip-active ? "● TRIP ACTIVE" : "TRIP & ECONOMY";
                                         font-size: 11px;
                                         font-weight: 700;
                                         color: root.perf-trip-active ? Palette.accent : Palette.muted;
                                     }
                                     Text {
-                                        text: "Éco " + root.perf-eco-score;
+                                        text: "Eco " + root.perf-eco-score;
                                         font-size: 11px;
                                         font-weight: 700;
                                         color: Palette.blue;
@@ -1148,11 +1154,11 @@ export component DashboardWindow inherits Window {
                                     }
                                     VerticalLayout {
                                         Text { text: root.perf-trip-dur; font-size: 22px; font-weight: 700; color: Palette.ink; }
-                                        Text { text: "Durée"; font-size: 10px; color: Palette.muted; }
+                                        Text { text: "Time"; font-size: 10px; color: Palette.muted; }
                                     }
                                     VerticalLayout {
-                                        Text { text: root.perf-avg-l100; font-size: 20px; font-weight: 700; color: Palette.accent; horizontal-alignment: right; }
-                                        Text { text: "Moyenne"; font-size: 10px; color: Palette.muted; horizontal-alignment: right; }
+                                        Text { text: root.perf-avg-mpg; font-size: 20px; font-weight: 700; color: Palette.accent; horizontal-alignment: right; }
+                                        Text { text: "Average"; font-size: 10px; color: Palette.muted; horizontal-alignment: right; }
                                     }
                                 }
                             }
@@ -1179,7 +1185,7 @@ export component DashboardWindow inherits Window {
 
                                 HorizontalLayout {
                                     padding-left: 14px; padding-right: 14px; alignment: space-between;
-                                    Text { text: "🏁 Cockpit Perf"; font-size: 14px; font-weight: 700; color: #ff4d6a; vertical-alignment: center; }
+                                    Text { text: "Performance"; font-size: 14px; font-weight: 700; color: #ff4d6a; vertical-alignment: center; }
                                     Text { text: "›"; font-size: 18px; font-weight: 700; color: #ff4d6a; vertical-alignment: center; }
                                 }
                                 p_go := TouchArea {
@@ -1198,7 +1204,7 @@ export component DashboardWindow inherits Window {
                                 border-color: Palette.border;
 
                                 Text {
-                                    text: "⚡ Test Alerte";
+                                    text: "Test alert";
                                     font-size: 13px;
                                     font-weight: 700;
                                     color: Palette.amber;
@@ -1222,7 +1228,7 @@ export component DashboardWindow inherits Window {
                     HorizontalLayout {
                         padding-left: 12px; padding-right: 12px; alignment: space-between;
                         Text {
-                            text: root.notice != "" ? root.notice : "Portail web : http://" + root.web-url + "  ·  Simulateur : /sim";
+                            text: root.notice != "" ? root.notice : "Web settings · http://" + root.web-url + "  ·  Simulator · /sim";
                             font-size: 12px;
                             font-weight: root.notice != "" ? 600 : 400;
                             color: root.notice != "" ? Palette.accent : Palette.muted;
@@ -1230,7 +1236,7 @@ export component DashboardWindow inherits Window {
                             overflow: elide;
                         }
                         Text {
-                            text: "GPS : " + root.gps-status;
+                            text: root.gps-status;
                             font-size: 11px;
                             font-weight: 600;
                             color: Palette.subtle;
@@ -1263,8 +1269,8 @@ export component DashboardWindow inherits Window {
                         VerticalLayout {
                             alignment: center;
                             spacing: 2px;
-                            Text { text: "Démarrage automatique CarPlay"; font-size: 15px; font-weight: 700; color: Palette.ink; }
-                            Text { text: "Lance CarPlay 2 s après la connexion autoradio"; font-size: 12px; color: Palette.muted; }
+                            Text { text: "Start CarPlay automatically"; font-size: 15px; font-weight: 700; color: Palette.ink; }
+                            Text { text: "Starts 2 seconds after the radio connects"; font-size: 12px; color: Palette.muted; }
                         }
 
                         ToggleSwitch {
@@ -1288,7 +1294,7 @@ export component DashboardWindow inherits Window {
                         padding-right: 12px;
                         alignment: space-between;
 
-                        Text { text: "Barre CarPlay"; font-size: 15px; font-weight: 700; color: Palette.ink; vertical-alignment: center; }
+                        Text { text: "CarPlay sidebar"; font-size: 15px; font-weight: 700; color: Palette.ink; vertical-alignment: center; }
 
                         Rectangle {
                             height: 44px;
@@ -1301,9 +1307,9 @@ export component DashboardWindow inherits Window {
                             HorizontalLayout {
                                 padding: 4px;
                                 spacing: 4px;
-                                SegmentOption { label: "Gauche"; min-width: 82px; selected: root.sidebar == "left"; clicked => { root.set-sidebar("left"); } }
-                                SegmentOption { label: "Droite"; min-width: 82px; selected: root.sidebar == "right"; clicked => { root.set-sidebar("right"); } }
-                                SegmentOption { label: "Bas"; min-width: 72px; selected: root.sidebar == "bottom"; clicked => { root.set-sidebar("bottom"); } }
+                                SegmentOption { label: "Left"; min-width: 82px; selected: root.sidebar == "left"; clicked => { root.set-sidebar("left"); } }
+                                SegmentOption { label: "Right"; min-width: 82px; selected: root.sidebar == "right"; clicked => { root.set-sidebar("right"); } }
+                                SegmentOption { label: "Bottom"; min-width: 72px; selected: root.sidebar == "bottom"; clicked => { root.set-sidebar("bottom"); } }
                             }
                         }
                     }
@@ -1322,7 +1328,7 @@ export component DashboardWindow inherits Window {
                         padding-right: 12px;
                         alignment: space-between;
 
-                        Text { text: "Apparence"; font-size: 15px; font-weight: 700; color: Palette.ink; vertical-alignment: center; }
+                        Text { text: "Theme"; font-size: 15px; font-weight: 700; color: Palette.ink; vertical-alignment: center; }
 
                         Rectangle {
                             height: 44px;
@@ -1336,8 +1342,8 @@ export component DashboardWindow inherits Window {
                                 padding: 4px;
                                 spacing: 4px;
                                 SegmentOption { label: "Auto"; min-width: 78px; selected: root.theme == "auto"; clicked => { root.set-theme("auto"); } }
-                                SegmentOption { label: "Jour"; min-width: 78px; selected: root.theme == "day"; clicked => { root.set-theme("day"); } }
-                                SegmentOption { label: "Nuit"; min-width: 78px; selected: root.theme == "night"; clicked => { root.set-theme("night"); } }
+                                SegmentOption { label: "Day"; min-width: 78px; selected: root.theme == "day"; clicked => { root.set-theme("day"); } }
+                                SegmentOption { label: "Night"; min-width: 78px; selected: root.theme == "night"; clicked => { root.set-theme("night"); } }
                             }
                         }
                     }
@@ -1356,7 +1362,7 @@ export component DashboardWindow inherits Window {
                         padding-right: 12px;
                         alignment: space-between;
 
-                        Text { text: "Images / seconde"; font-size: 15px; font-weight: 700; color: Palette.ink; vertical-alignment: center; }
+                        Text { text: "Frames per second"; font-size: 15px; font-weight: 700; color: Palette.ink; vertical-alignment: center; }
 
                         Rectangle {
                             height: 44px;
@@ -1391,7 +1397,7 @@ export component DashboardWindow inherits Window {
                         padding-right: 12px;
                         alignment: space-between;
 
-                        Text { text: "Échelle CarPlay"; font-size: 15px; font-weight: 700; color: Palette.ink; vertical-alignment: center; }
+                        Text { text: "CarPlay scale"; font-size: 15px; font-weight: 700; color: Palette.ink; vertical-alignment: center; }
 
                         Rectangle {
                             height: 44px;
@@ -1421,7 +1427,7 @@ export component DashboardWindow inherits Window {
 
                     Text {
                         horizontal-stretch: 1;
-                        text: root.notice != "" ? root.notice : "Reconnectez CarPlay pour appliquer les réglages.";
+                        text: root.notice != "" ? root.notice : "Reconnect CarPlay to apply changes.";
                         font-size: 13px;
                         font-weight: 600;
                         color: root.notice != "" ? Palette.accent : Palette.muted;
@@ -1435,7 +1441,7 @@ export component DashboardWindow inherits Window {
                         background: rs_ta.pressed ? Palette.accent-dark : Palette.accent;
 
                         Text {
-                            text: "Redémarrer CarPlay";
+                            text: "Restart CarPlay";
                             font-size: 14px;
                             font-weight: 700;
                             color: Palette.accent-ink;
@@ -1497,7 +1503,7 @@ export component DashboardWindow inherits Window {
                             border-color: root.perf-tab == "corsa" ? #ff3b5c : #3b1c26;
 
                             Text {
-                                text: "🏁 CORSA";
+                                text: "SPORT";
                                 font-size: 12px; font-weight: 700;
                                 color: root.perf-tab == "corsa" ? #ffffff : #b57b8a;
                                 horizontal-alignment: center; vertical-alignment: center;
@@ -1515,7 +1521,7 @@ export component DashboardWindow inherits Window {
                             border-color: root.perf-tab == "voyage" ? #2dd4bf : #223b47;
 
                             Text {
-                                text: "🌿 VOYAGE & ÉCO";
+                                text: "TRIP & ECONOMY";
                                 font-size: 12px; font-weight: 700;
                                 color: root.perf-tab == "voyage" ? #041d1c : #82b0b5;
                                 horizontal-alignment: center; vertical-alignment: center;
@@ -1533,7 +1539,7 @@ export component DashboardWindow inherits Window {
                             border-color: root.perf-tab == "sante" ? #7dd3fc : #253652;
 
                             Text {
-                                text: root.perf-dtc-count > 0 ? "🔧 SANTÉ · " + root.perf-dtc-count + " DTC" : "🔧 SANTÉ & DIAG";
+                                text: root.perf-dtc-count > 0 ? "DIAGNOSTICS · " + root.perf-dtc-count + " DTC" : "DIAGNOSTICS";
                                 font-size: 12px; font-weight: 700;
                                 color: root.perf-tab == "sante" ? #041524 : (root.perf-dtc-count > 0 ? #f87171 : #8fa8cc);
                                 horizontal-alignment: center; vertical-alignment: center;
@@ -1550,7 +1556,7 @@ export component DashboardWindow inherits Window {
                         border-color: #ff6b2b;
 
                         Text {
-                            text: "🔥 RÉGÉNÉRATION FAP EN COURS — NE COUPEZ PAS LE MOTEUR";
+                            text: "DIESEL PARTICULATE FILTER REGENERATION IN PROGRESS";
                             font-size: 11px; font-weight: 700; color: #fde047;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
@@ -1620,7 +1626,7 @@ export component DashboardWindow inherits Window {
                                     horizontal-alignment: right;
                                 }
                                 Text {
-                                    text: root.perf-fuel-type == "diesel" ? "TR/MIN · DIESEL" : "TR/MIN · ESSENCE";
+                                    text: root.perf-fuel-type == "diesel" ? "RPM · DIESEL" : "RPM · GAS";
                                     font-size: 9px;
                                     font-weight: 700;
                                     color: #b86c80;
@@ -1728,10 +1734,10 @@ export component DashboardWindow inherits Window {
                                         Rectangle { x: 82.5px; y: 8px; width: 1px; height: 150px; background: #4a1826; }
 
                                         // Axis labels with real scales (±0.60G vertical, ±0.35G lateral)
-                                        Text { x: 0; y: 4px; width: parent.width; text: "FREIN 0.6"; font-size: 8px; font-weight: 700; color: #ff2a4b; horizontal-alignment: center; }
-                                        Text { x: 0; y: 151px; width: parent.width; text: "ACCÉL 0.6"; font-size: 8px; font-weight: 700; color: #ff8c38; horizontal-alignment: center; }
-                                        Text { x: 5px; y: 76px; text: "G .35"; font-size: 8px; font-weight: 700; color: #b8788a; }
-                                        Text { x: 136px; y: 76px; text: ".35 D"; font-size: 8px; font-weight: 700; color: #b8788a; }
+                                        Text { x: 0; y: 4px; width: parent.width; text: "BRAKE 0.6"; font-size: 8px; font-weight: 700; color: #ff2a4b; horizontal-alignment: center; }
+                                        Text { x: 0; y: 151px; width: parent.width; text: "ACCEL 0.6"; font-size: 8px; font-weight: 700; color: #ff8c38; horizontal-alignment: center; }
+                                        Text { x: 5px; y: 76px; text: "L .35"; font-size: 8px; font-weight: 700; color: #b8788a; }
+                                        Text { x: 136px; y: 76px; text: ".35 R"; font-size: 8px; font-weight: 700; color: #b8788a; }
 
                                         // Glowing 2D G-Ball: full travel at ±0.60 G lon (accel/brake) and ±0.35 G lat (left/right)
                                         property <float> clat: max(-1.0, min(1.0, root.perf-g-lat / 0.35));
@@ -1774,7 +1780,7 @@ export component DashboardWindow inherits Window {
                                 HorizontalLayout {
                                     alignment: space-between;
                                     Text { text: root.perf-g-axes-text; font-size: 10px; font-weight: 600; color: #a87584; }
-                                    Text { text: "PIC " + root.perf-g-peak-text; font-size: 10px; font-weight: 700; color: #ff6b2b; }
+                                    Text { text: "PEAK " + root.perf-g-peak-text; font-size: 10px; font-weight: 700; color: #ff6b2b; }
                                 }
                             }
                         }
@@ -1819,7 +1825,7 @@ export component DashboardWindow inherits Window {
                                             Text {
                                                 text: root.perf-shift-reason != ""
                                                     ? (root.obd-shift-hint == "up" ? "▲ " : "▼ ") + root.perf-shift-reason
-                                                    : (root.perf-fuel-type == "diesel" ? "MULTIJET CORSA" : "ESSENCE CORSA");
+                                                    : (root.perf-fuel-type == "diesel" ? "DIESEL" : "GASOLINE");
                                                 font-size: 10px;
                                                 font-weight: 700;
                                                 color: root.perf-shift-urgent ? #ff4d6a
@@ -1924,7 +1930,7 @@ export component DashboardWindow inherits Window {
                                             vertical-alignment: bottom;
                                         }
                                         Text {
-                                            text: "km/h";
+                                            text: "mph";
                                             font-size: 13px;
                                             font-weight: 700;
                                             color: #b06a7c;
@@ -1937,7 +1943,7 @@ export component DashboardWindow inherits Window {
                                         spacing: 10px;
                                         Text { text: root.perf-power-hp; font-size: 15px; font-weight: 700; color: #ff2a4b; }
                                         Text { text: "·"; font-size: 15px; font-weight: 700; color: #6e3545; }
-                                        Text { text: root.perf-torque-nm; font-size: 15px; font-weight: 700; color: #ff8c38; }
+                                        Text { text: root.perf-torque-lb-ft; font-size: 15px; font-weight: 700; color: #ff8c38; }
                                     }
                                 }
                             }
@@ -1965,7 +1971,7 @@ export component DashboardWindow inherits Window {
                                         padding-right: 8px;
                                         alignment: space-between;
                                         Text {
-                                            text: root.perf-fuel-type == "diesel" ? "⛽ DIESEL" : "⚡ ESSENCE";
+                                            text: root.perf-fuel-type == "diesel" ? "DIESEL" : "GAS";
                                             font-size: 11px;
                                             font-weight: 700;
                                             color: root.perf-fuel-type == "diesel" ? #ff8c38 : #ff3355;
@@ -2023,7 +2029,7 @@ export component DashboardWindow inherits Window {
                                     padding-left: 12px;
                                     padding-right: 11px;
                                     alignment: space-between;
-                                    Text { text: "0 – 50"; font-size: 12px; font-weight: 700; color: #d494a4; vertical-alignment: center; }
+                                    Text { text: "0–50 km/h"; font-size: 12px; font-weight: 700; color: #d494a4; vertical-alignment: center; }
                                     Text {
                                         text: root.perf-t-0-50;
                                         font-size: 20px;
@@ -2049,7 +2055,7 @@ export component DashboardWindow inherits Window {
                                     padding-left: 12px;
                                     padding-right: 11px;
                                     alignment: space-between;
-                                    Text { text: "0 – 100"; font-size: 12px; font-weight: 700; color: #d494a4; vertical-alignment: center; }
+                                    Text { text: "0–100 km/h"; font-size: 12px; font-weight: 700; color: #d494a4; vertical-alignment: center; }
                                     Text {
                                         text: root.perf-t-0-100;
                                         font-size: 20px;
@@ -2075,7 +2081,7 @@ export component DashboardWindow inherits Window {
                                     padding-left: 12px;
                                     padding-right: 11px;
                                     alignment: space-between;
-                                    Text { text: "80 – 120"; font-size: 12px; font-weight: 700; color: #d494a4; vertical-alignment: center; }
+                                    Text { text: "80–120 km/h"; font-size: 12px; font-weight: 700; color: #d494a4; vertical-alignment: center; }
                                     Text {
                                         text: root.perf-t-80-120;
                                         font-size: 20px;
@@ -2101,7 +2107,7 @@ export component DashboardWindow inherits Window {
                                     VerticalLayout {
                                         padding: 5px;
                                         alignment: center;
-                                        Text { text: "VMAX"; font-size: 8px; font-weight: 700; color: #a87584; horizontal-alignment: center; }
+                                        Text { text: "TOP SPEED"; font-size: 8px; font-weight: 700; color: #a87584; horizontal-alignment: center; }
                                         Text { text: root.perf-vmax; font-size: 13px; font-weight: 700; color: #ffffff; horizontal-alignment: center; }
                                     }
                                 }
@@ -2120,7 +2126,7 @@ export component DashboardWindow inherits Window {
                                     VerticalLayout {
                                         padding: 5px;
                                         alignment: center;
-                                        Text { text: "MOTEUR"; font-size: 8px; font-weight: 700; color: #a87584; horizontal-alignment: center; }
+                                        Text { text: "ENGINE"; font-size: 8px; font-weight: 700; color: #a87584; horizontal-alignment: center; }
                                         Text {
                                             text: root.perf-coolant-label;
                                             font-size: 12px;
@@ -2152,7 +2158,7 @@ export component DashboardWindow inherits Window {
 
                                     HorizontalLayout {
                                         alignment: space-between;
-                                        Text { text: "ACCÉLÉRATEUR"; font-size: 9px; font-weight: 700; color: #a87584; }
+                                        Text { text: "THROTTLE"; font-size: 9px; font-weight: 700; color: #a87584; }
                                         Text { text: root.perf-pedal-pct; font-size: 11px; font-weight: 700; color: root.perf-pedal-ratio >= 0.80 ? #ff1e3c : #ff7b29; }
                                     }
 
@@ -2197,13 +2203,13 @@ export component DashboardWindow inherits Window {
                                 VerticalLayout {
                                     padding: 14px;
                                     alignment: space-between;
-                                    Text { text: "CONSOMMATION INSTANTANÉE"; font-size: 11px; font-weight: 700; color: #7dd3c8; }
+                                    Text { text: "CURRENT FUEL ECONOMY"; font-size: 11px; font-weight: 700; color: #7dd3c8; }
                                     HorizontalLayout {
                                         alignment: start; spacing: 8px;
-                                        Text { text: root.perf-instant-l100; font-size: 52px; font-weight: 700; color: #ffffff; vertical-alignment: bottom; }
-                                        Text { text: "L / 100"; font-size: 16px; font-weight: 700; color: #14d4b4; vertical-alignment: bottom; }
+                                        Text { text: root.perf-instant-mpg; font-size: 52px; font-weight: 700; color: #ffffff; vertical-alignment: bottom; }
+                                        Text { text: "mpg"; font-size: 16px; font-weight: 700; color: #14d4b4; vertical-alignment: bottom; }
                                     }
-                                    Text { text: "Moyenne trajet : " + root.perf-avg-l100 + "  ·  Score Éco : " + root.perf-eco-score; font-size: 12px; font-weight: 600; color: #9ec5c8; }
+                                    Text { text: "Trip average · " + root.perf-avg-mpg + "  ·  Eco score · " + root.perf-eco-score; font-size: 12px; font-weight: 600; color: #9ec5c8; }
                                 }
                             }
 
@@ -2249,7 +2255,7 @@ export component DashboardWindow inherits Window {
                                     VerticalLayout {
                                         horizontal-stretch: 1; alignment: center; spacing: 4px;
                                         Text { text: root.perf-speed-num; font-size: 46px; font-weight: 700; color: #38bdf8; horizontal-alignment: center; }
-                                        Text { text: "km/h · " + root.perf-rpm-num + " tr"; font-size: 12px; font-weight: 600; color: #8ab4c4; horizontal-alignment: center; }
+                                        Text { text: "mph · " + root.perf-rpm-num + " rpm"; font-size: 12px; font-weight: 600; color: #8ab4c4; horizontal-alignment: center; }
                                     }
                                 }
                             }
@@ -2270,8 +2276,8 @@ export component DashboardWindow inherits Window {
 
                                 HorizontalLayout {
                                     alignment: space-between;
-                                    Text { text: "RÉSERVOIR CARBURANT (PID 012F) :  " + root.obd-fuel; font-size: 13px; font-weight: 700; color: #e2f1f5; }
-                                    Text { text: "Autonomie estimée : " + root.perf-range-km; font-size: 14px; font-weight: 700; color: #14d4b4; }
+                                    Text { text: "FUEL LEVEL (PID 012F) · " + root.obd-fuel; font-size: 13px; font-weight: 700; color: #e2f1f5; }
+                                    Text { text: "Estimated range · " + root.perf-range-miles; font-size: 14px; font-weight: 700; color: #14d4b4; }
                                 }
 
                                 Rectangle {
@@ -2297,7 +2303,7 @@ export component DashboardWindow inherits Window {
                                 horizontal-stretch: 1; border-radius: 13px; background: #0c1821; border-width: 1px; border-color: #1e3b47;
                                 VerticalLayout {
                                     padding: 11px; alignment: space-between;
-                                    Text { text: "DISTANCE TRAJET"; font-size: 10px; font-weight: 700; color: #7fa6b5; }
+                                    Text { text: "DISTANCE"; font-size: 10px; font-weight: 700; color: #7fa6b5; }
                                     Text { text: root.perf-trip-dist; font-size: 24px; font-weight: 700; color: #ffffff; }
                                 }
                             }
@@ -2305,7 +2311,7 @@ export component DashboardWindow inherits Window {
                                 horizontal-stretch: 1; border-radius: 13px; background: #0c1821; border-width: 1px; border-color: #1e3b47;
                                 VerticalLayout {
                                     padding: 11px; alignment: space-between;
-                                    Text { text: "DURÉE TRAJET"; font-size: 10px; font-weight: 700; color: #7fa6b5; }
+                                    Text { text: "TRIP TIME"; font-size: 10px; font-weight: 700; color: #7fa6b5; }
                                     Text { text: root.perf-trip-dur; font-size: 24px; font-weight: 700; color: #ffffff; }
                                 }
                             }
@@ -2313,7 +2319,7 @@ export component DashboardWindow inherits Window {
                                 horizontal-stretch: 1; border-radius: 13px; background: #0c1821; border-width: 1px; border-color: #1e3b47;
                                 VerticalLayout {
                                     padding: 11px; alignment: space-between;
-                                    Text { text: "SCORE ÉCO"; font-size: 10px; font-weight: 700; color: #7fa6b5; }
+                                    Text { text: "ECO SCORE"; font-size: 10px; font-weight: 700; color: #7fa6b5; }
                                     Text { text: root.perf-eco-score; font-size: 24px; font-weight: 700; color: #14d4b4; }
                                 }
                             }
@@ -2321,7 +2327,7 @@ export component DashboardWindow inherits Window {
                                 horizontal-stretch: 1; border-radius: 13px; background: #0c1821; border-width: 1px; border-color: #1e3b47;
                                 VerticalLayout {
                                     padding: 11px; alignment: space-between;
-                                    Text { text: "EAU / BATTERIE"; font-size: 10px; font-weight: 700; color: #7fa6b5; }
+                                    Text { text: "COOLANT / BATTERY"; font-size: 10px; font-weight: 700; color: #7fa6b5; }
                                     Text { text: root.obd-coolant + " · " + root.obd-battery; font-size: 16px; font-weight: 700; color: #38bdf8; overflow: elide; }
                                 }
                             }
@@ -2342,7 +2348,7 @@ export component DashboardWindow inherits Window {
                                 horizontal-stretch: 1; border-radius: 12px; background: #0d1626; border-width: 1px; border-color: #223554;
                                 VerticalLayout {
                                     padding: 10px; alignment: space-between;
-                                    Text { text: "SUIE / TEMP FAP"; font-size: 9px; font-weight: 700; color: #8aa2c4; }
+                                    Text { text: "DPF SOOT / TEMP"; font-size: 9px; font-weight: 700; color: #8aa2c4; }
                                     Text { text: root.perf-dpf-soot + " · " + root.perf-dpf-temp; font-size: 17px; font-weight: 700; color: root.obd-dpf-regen ? #f59e0b : #14d4b4; overflow: elide; }
                                 }
                             }
@@ -2350,15 +2356,15 @@ export component DashboardWindow inherits Window {
                                 horizontal-stretch: 1; border-radius: 12px; background: #0d1626; border-width: 1px; border-color: #223554;
                                 VerticalLayout {
                                     padding: 10px; alignment: space-between;
-                                    Text { text: "PRESSION RAIL"; font-size: 9px; font-weight: 700; color: #8aa2c4; }
-                                    Text { text: root.perf-rail-bar; font-size: 19px; font-weight: 700; color: #38bdf8; }
+                                    Text { text: "RAIL PRESSURE"; font-size: 9px; font-weight: 700; color: #8aa2c4; }
+                                    Text { text: root.perf-rail-psi; font-size: 19px; font-weight: 700; color: #38bdf8; }
                                 }
                             }
                             Rectangle {
                                 horizontal-stretch: 1; border-radius: 12px; background: #0d1626; border-width: 1px; border-color: #223554;
                                 VerticalLayout {
                                     padding: 10px; alignment: space-between;
-                                    Text { text: "VANNE EGR / λ"; font-size: 9px; font-weight: 700; color: #8aa2c4; }
+                                    Text { text: "EGR / λ"; font-size: 9px; font-weight: 700; color: #8aa2c4; }
                                     Text { text: root.perf-egr-pct + " · λ " + root.perf-lambda-val; font-size: 16px; font-weight: 700; color: #ffffff; overflow: elide; }
                                 }
                             }
@@ -2366,7 +2372,7 @@ export component DashboardWindow inherits Window {
                                 horizontal-stretch: 1; border-radius: 12px; background: #0d1626; border-width: 1px; border-color: #223554;
                                 VerticalLayout {
                                     padding: 10px; alignment: space-between;
-                                    Text { text: "EAU / HUILE / BATT"; font-size: 9px; font-weight: 700; color: #8aa2c4; }
+                                    Text { text: "COOLANT / OIL / V"; font-size: 9px; font-weight: 700; color: #8aa2c4; }
                                     Text { text: root.obd-coolant + " · " + root.obd-battery; font-size: 16px; font-weight: 700; color: #14d4b4; overflow: elide; }
                                 }
                             }
@@ -2388,12 +2394,12 @@ export component DashboardWindow inherits Window {
                                 HorizontalLayout {
                                     alignment: space-between;
                                     Text {
-                                        text: root.perf-dtc-count > 0 ? "⚠️ CODES DÉFAUTS CALCULATEUR (" + root.perf-dtc-count + ")" : "✅ DIAGNOSTIC CALCULATEUR (MODES 03 & 07)";
+                                        text: root.perf-dtc-count > 0 ? "TROUBLE CODES (" + root.perf-dtc-count + ")" : "ECU DIAGNOSTICS (MODES 03 & 07)";
                                         font-size: 13px; font-weight: 700;
                                         color: root.perf-dtc-count > 0 ? #f87171 : #14d4b4;
                                     }
                                     Text {
-                                        text: root.obd-connected ? root.obd-status : "Vgate hors ligne";
+                                        text: root.obd-connected ? root.obd-status : "OBD offline";
                                         font-size: 11px; font-weight: 600; color: #7e97b8;
                                     }
                                 }
@@ -2427,7 +2433,7 @@ export component DashboardWindow inherits Window {
                                         border-radius: 11px;
                                         background: rd_ta.pressed ? #0284c7 : #38bdf8;
                                         Text {
-                                            text: "🔍 Lire défauts (ECU)";
+                                            text: "Read codes";
                                             font-size: 14px; font-weight: 700; color: #041524;
                                             horizontal-alignment: center; vertical-alignment: center;
                                         }
@@ -2441,7 +2447,7 @@ export component DashboardWindow inherits Window {
                                         border-width: 1.5px;
                                         border-color: #f87171;
                                         Text {
-                                            text: root.dtc-clear-armed ? "⚠️ CONFIRMER EFFACEMENT" : "🧹 Effacer voyant (Mode 04)";
+                                            text: root.dtc-clear-armed ? "CONFIRM CLEAR" : "Clear codes (Mode 04)";
                                             font-size: 13px; font-weight: 700;
                                             color: root.dtc-clear-armed ? #ffffff : #fca5a5;
                                             horizontal-alignment: center; vertical-alignment: center;
@@ -2476,7 +2482,7 @@ export component DashboardWindow inherits Window {
 
                     QuickCard {
                         horizontal-stretch: 1;
-                        title: "Nom Wi-Fi (AP)";
+                        title: "Hotspot name";
                         subtitle: root.wifi-name;
                         icon-tint: Palette.blue;
                         icon-bg: Palette.blue-bg;
@@ -2486,7 +2492,7 @@ export component DashboardWindow inherits Window {
 
                     QuickCard {
                         horizontal-stretch: 1;
-                        title: "Nom Bluetooth";
+                        title: "Bluetooth name";
                         subtitle: root.bluetooth-name;
                         icon-tint: Palette.accent;
                         icon-bg: Palette.accent-bg;
@@ -2520,6 +2526,12 @@ export component DashboardWindow inherits Window {
                                 border-radius: 12px;
                                 background: #ffffff;
 
+                                if !root.has-qr-wifi: Text {
+                                    text: "QR unavailable";
+                                    color: #475569;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
                                 if root.has-qr-wifi: Image {
                                     x: 5px; y: 5px;
                                     width: 148px; height: 148px;
@@ -2535,13 +2547,13 @@ export component DashboardWindow inherits Window {
                                 spacing: 6px;
 
                                 Text {
-                                    text: "QR Wi-Fi";
+                                    text: "Wi-Fi QR";
                                     font-size: 18px;
                                     font-weight: 700;
                                     color: Palette.blue;
                                 }
                                 Text {
-                                    text: "Scannez avec l’iPhone pour rejoindre automatiquement :";
+                                    text: "Scan with your iPhone to join";
                                     font-size: 12px;
                                     color: Palette.muted;
                                     wrap: word-wrap;
@@ -2577,6 +2589,12 @@ export component DashboardWindow inherits Window {
                                 border-radius: 12px;
                                 background: #ffffff;
 
+                                if !root.has-qr-web: Text {
+                                    text: "QR unavailable";
+                                    color: #475569;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
                                 if root.has-qr-web: Image {
                                     x: 5px; y: 5px;
                                     width: 148px; height: 148px;
@@ -2592,13 +2610,13 @@ export component DashboardWindow inherits Window {
                                 spacing: 6px;
 
                                 Text {
-                                    text: "Portail Web";
+                                    text: "Web settings";
                                     font-size: 18px;
                                     font-weight: 700;
                                     color: Palette.accent;
                                 }
                                 Text {
-                                    text: "Réglages avancés, logs voiture, OTA et simulateur /sim :";
+                                    text: "Settings, logs, updates and OBD simulator";
                                     font-size: 12px;
                                     color: Palette.muted;
                                     wrap: word-wrap;
@@ -2629,7 +2647,7 @@ export component DashboardWindow inherits Window {
 
                     TelemetryCard {
                         horizontal-stretch: 1;
-                        label: "VERSION CARFLUXOID";
+                        label: "CARFLUXOID VERSION";
                         value: root.version-text;
                         hint: "Build " + root.build-text;
                         accent-color: Palette.accent;
@@ -2637,7 +2655,7 @@ export component DashboardWindow inherits Window {
 
                     TelemetryCard {
                         horizontal-stretch: 1;
-                        label: "TEMPÉRATURE CPU";
+                        label: "CPU TEMPERATURE";
                         value: root.cpu-temp;
                         hint: "Raspberry Pi Zero 2 W";
                         accent-color: Palette.amber;
@@ -2645,9 +2663,9 @@ export component DashboardWindow inherits Window {
 
                     TelemetryCard {
                         horizontal-stretch: 1;
-                        label: "ÉCRAN AUTORADIO";
+                        label: "RADIO DISPLAY";
                         value: root.display-status;
-                        hint: "Projection Android Auto";
+                        hint: "Android Auto projection";
                         accent-color: Palette.blue;
                     }
                 }
@@ -2658,23 +2676,23 @@ export component DashboardWindow inherits Window {
 
                     TelemetryCard {
                         horizontal-stretch: 1;
-                        label: "GPS VOITURE (iAP2)";
+                        label: "CAR GPS (iAP2)";
                         value: root.gps-status;
-                        hint: "Antenne véhicule vers iPhone";
+                        hint: "Vehicle antenna to iPhone";
                         accent-color: Palette.accent;
                     }
 
                     TelemetryCard {
                         horizontal-stretch: 1;
-                        label: "PHARES (JOUR/NUIT)";
+                        label: "HEADLIGHTS";
                         value: root.night-status;
-                        hint: "Capteur luminosité voiture";
+                        hint: "Vehicle light sensor";
                         accent-color: Palette.blue;
                     }
 
                     TelemetryCard {
                         horizontal-stretch: 1;
-                        label: "PORTAIL WEB / OTA";
+                        label: "WEB SETTINGS / OTA";
                         value: root.web-url;
                         hint: "Wi-Fi " + root.wifi-name;
                         accent-color: Palette.accent;
@@ -2703,7 +2721,7 @@ export component DashboardWindow inherits Window {
                         alignment: space-between;
 
                         Text {
-                            text: root.draft != "" ? root.draft : "Saisir un nom…";
+                            text: root.draft != "" ? root.draft : "Enter a name…";
                             font-size: 20px;
                             font-weight: 600;
                             color: root.draft != "" ? Palette.ink : Palette.subtle;
@@ -2712,7 +2730,7 @@ export component DashboardWindow inherits Window {
                         }
 
                         Text {
-                            text: root.notice != "" ? root.notice : "1–32 car.";
+                            text: root.notice != "" ? root.notice : "1–32 characters";
                             font-size: 12px;
                             font-weight: 600;
                             color: root.notice != "" ? Palette.red : Palette.subtle;
@@ -2731,11 +2749,11 @@ export component DashboardWindow inherits Window {
                     }
                 }
 
-                // Row 2: azertyuiop
+                // Row 2: qwertyuiop
                 HorizontalLayout {
                     spacing: 6px;
                     for pair in [
-                        { l: "a", u: "A" }, { l: "z", u: "Z" }, { l: "e", u: "E" }, { l: "r", u: "R" }, { l: "t", u: "T" },
+                        { l: "q", u: "Q" }, { l: "w", u: "W" }, { l: "e", u: "E" }, { l: "r", u: "R" }, { l: "t", u: "T" },
                         { l: "y", u: "Y" }, { l: "u", u: "U" }, { l: "i", u: "I" }, { l: "o", u: "O" }, { l: "p", u: "P" }
                     ]: KeyCap {
                         horizontal-stretch: 1;
@@ -2744,12 +2762,12 @@ export component DashboardWindow inherits Window {
                     }
                 }
 
-                // Row 3: qsdfghjklm
+                // Row 3: asdfghjkl
                 HorizontalLayout {
                     spacing: 6px;
                     for pair in [
-                        { l: "q", u: "Q" }, { l: "s", u: "S" }, { l: "d", u: "D" }, { l: "f", u: "F" }, { l: "g", u: "G" },
-                        { l: "h", u: "H" }, { l: "j", u: "J" }, { l: "k", u: "K" }, { l: "l", u: "L" }, { l: "m", u: "M" }
+                        { l: "a", u: "A" }, { l: "s", u: "S" }, { l: "d", u: "D" }, { l: "f", u: "F" }, { l: "g", u: "G" },
+                        { l: "h", u: "H" }, { l: "j", u: "J" }, { l: "k", u: "K" }, { l: "l", u: "L" }
                     ]: KeyCap {
                         horizontal-stretch: 1;
                         label: root.shift ? pair.u : pair.l;
@@ -2757,14 +2775,14 @@ export component DashboardWindow inherits Window {
                     }
                 }
 
-                // Row 4: wxcvbn._-
+                // Row 4: zxcvbnm._-
                 HorizontalLayout {
                     spacing: 6px;
                     padding-left: 16px;
                     padding-right: 16px;
                     for pair in [
-                        { l: "w", u: "W" }, { l: "x", u: "X" }, { l: "c", u: "C" }, { l: "v", u: "V" }, { l: "b", u: "B" },
-                        { l: "n", u: "N" }, { l: ".", u: "." }, { l: "_", u: "_" }, { l: "-", u: "-" }
+                        { l: "z", u: "Z" }, { l: "x", u: "X" }, { l: "c", u: "C" }, { l: "v", u: "V" }, { l: "b", u: "B" },
+                        { l: "n", u: "N" }, { l: "m", u: "M" }, { l: ".", u: "." }, { l: "_", u: "_" }, { l: "-", u: "-" }
                     ]: KeyCap {
                         horizontal-stretch: 1;
                         label: root.shift ? pair.u : pair.l;
@@ -2775,12 +2793,12 @@ export component DashboardWindow inherits Window {
                 // Row 5: controls
                 HorizontalLayout {
                     spacing: 6px;
-                    KeyCap { horizontal-stretch: 14; muted-btn: true; label: "Annuler"; clicked => { root.key-cancel(); } }
-                    KeyCap { horizontal-stretch: 12; muted-btn: !root.shift; accent: root.shift; label: "Maj"; clicked => { root.key-shift(); } }
-                    KeyCap { horizontal-stretch: 22; muted-btn: true; label: "Espace"; clicked => { root.key-press(" "); } }
-                    KeyCap { horizontal-stretch: 14; muted-btn: true; label: "Effacer"; clicked => { root.key-erase(); } }
-                    KeyCap { horizontal-stretch: 12; muted-btn: true; label: "Vider"; clicked => { root.key-clear(); } }
-                    KeyCap { horizontal-stretch: 20; accent: true; label: "Enregistrer"; clicked => { root.key-save(); } }
+                    KeyCap { horizontal-stretch: 14; muted-btn: true; label: "Cancel"; clicked => { root.key-cancel(); } }
+                    KeyCap { horizontal-stretch: 12; muted-btn: !root.shift; accent: root.shift; label: "Shift"; clicked => { root.key-shift(); } }
+                    KeyCap { horizontal-stretch: 22; muted-btn: true; label: "Space"; clicked => { root.key-press(" "); } }
+                    KeyCap { horizontal-stretch: 14; muted-btn: true; label: "Delete"; clicked => { root.key-erase(); } }
+                    KeyCap { horizontal-stretch: 12; muted-btn: true; label: "Clear"; clicked => { root.key-clear(); } }
+                    KeyCap { horizontal-stretch: 20; accent: true; label: "Save"; clicked => { root.key-save(); } }
                 }
             }
         }
@@ -2819,9 +2837,9 @@ export component DashboardWindow inherits Window {
                 alignment: center;
 
                 Text {
-                    text: root.alert-flash-severity == "critical" ? "⚠️ ALERTE CRITIQUE CARFLUXOID"
-                        : root.alert-flash-severity == "warning" ? "⚡ ATTENTION VÉHICULE"
-                        : "✅ INFORMATION MOTEUR";
+                    text: root.alert-flash-severity == "critical" ? "CRITICAL ALERT"
+                        : root.alert-flash-severity == "warning" ? "VEHICLE WARNING"
+                        : "ENGINE STATUS";
                     font-size: 14px;
                     font-weight: 700;
                     letter-spacing: 1.2px;
@@ -2850,7 +2868,7 @@ export component DashboardWindow inherits Window {
                 }
 
                 Text {
-                    text: "Retour automatique vers CarPlay dans 4 s  ·  Touchez pour fermer";
+                    text: "CarPlay resumes in 4 seconds  ·  Tap to dismiss";
                     font-size: 13px;
                     color: #94a3b8;
                     horizontal-alignment: center;

@@ -123,7 +123,7 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     ui.set_perf_shift_reason(perf.shift_reason.into());
     ui.set_perf_speed_num(perf.speed_num.into());
     ui.set_perf_power_hp(perf.power_hp.into());
-    ui.set_perf_torque_nm(perf.torque_nm.into());
+    ui.set_perf_torque_lb_ft(perf.torque_lb_ft.into());
     ui.set_perf_pedal_pct(perf.pedal_pct.into());
     ui.set_perf_pedal_ratio(perf.pedal_ratio);
     ui.set_perf_coolant_state(perf.coolant_state.into());
@@ -142,16 +142,16 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     ui.set_perf_t_80_120_live(perf.t_80_120_live);
     ui.set_perf_vmax(perf.vmax.into());
     ui.set_perf_tab(ctrl.perf_tab.clone().into());
-    ui.set_perf_instant_l100(perf.instant_l100.into());
-    ui.set_perf_avg_l100(perf.avg_l100.into());
-    ui.set_perf_range_km(perf.range_km.into());
+    ui.set_perf_instant_mpg(perf.instant_mpg.into());
+    ui.set_perf_avg_mpg(perf.avg_mpg.into());
+    ui.set_perf_range_miles(perf.range_miles.into());
     ui.set_perf_eco_score(perf.eco_score.into());
     ui.set_perf_trip_active(perf.trip_active);
     ui.set_perf_trip_dist(perf.trip_dist.into());
     ui.set_perf_trip_dur(perf.trip_dur.into());
     ui.set_perf_dpf_soot(perf.dpf_soot.into());
     ui.set_perf_dpf_temp(perf.dpf_temp.into());
-    ui.set_perf_rail_bar(perf.rail_bar.into());
+    ui.set_perf_rail_psi(perf.rail_psi.into());
     ui.set_perf_egr_pct(perf.egr_pct.into());
     ui.set_perf_lambda_val(perf.lambda_val.into());
     ui.set_perf_oil_temp(perf.oil_temp.into());
@@ -169,7 +169,12 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
 }
 
 fn refresh_qr_codes(ui: &DashboardWindow, ctrl: &DashboardController) {
-    let wifi_payload = ctrl.wifi_qr_payload();
+    // Never read live hotspot credentials in desktop previews or PNGs.
+    let wifi_payload = if ctrl.dry_run {
+        "CarFluxoid Wi-Fi preview".to_string()
+    } else {
+        ctrl.wifi_qr_payload()
+    };
     if let Some(m) = qr::QrMatrix::encode(&wifi_payload) {
         ui.set_qr_wifi_image(m.to_slint_image(4));
         ui.set_has_qr_wifi(true);
@@ -246,7 +251,7 @@ fn wire_callbacks(
         ui.on_diag_read_dtcs(move || {
             let mut c = ctrl.borrow_mut();
             c.dtc_clear_armed = false;
-            c.request_obd_post("/api/obd/dtc/read", "Lecture des défauts ECU demandée…");
+            c.request_obd_post("/api/obd/dtc/read", "Requested ECU trouble codes…");
             refresh(&c, false);
             *dirty.borrow_mut() = true;
         });
@@ -259,10 +264,10 @@ fn wire_callbacks(
             let mut c = ctrl.borrow_mut();
             if !c.dtc_clear_armed {
                 c.dtc_clear_armed = true;
-                c.diag_feedback = "Appuyez une 2e fois pour confirmer l'effacement (Mode 04).".into();
+                c.diag_feedback = "Tap again to clear trouble codes (Mode 04).".into();
             } else {
                 c.dtc_clear_armed = false;
-                c.request_obd_post("/api/obd/dtc/clear", "Effacement des codes défauts envoyé (Mode 04).");
+                c.request_obd_post("/api/obd/dtc/clear", "Sent request to clear trouble codes (Mode 04).");
             }
             refresh(&c, false);
             *dirty.borrow_mut() = true;
@@ -1064,7 +1069,7 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
 
     // Use fixture data even on a system with live settings or telemetry.
     let mut ctrl = DashboardController::new(Paths {
-        settings: "/dev/null".into(),
+        settings: Path::new(env!("CARGO_MANIFEST_DIR")).join("../profiles/subaru-impreza-rs"),
         bridge: "/dev/null".into(),
         ..Paths::default()
     }, true);
@@ -1083,6 +1088,7 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         }
     }
 
+    refresh_qr_codes(&ui, &ctrl);
     let mut pixel_buf = Vec::new();
     let shots = [
         ("01_home_night.png", "home", false, "800 480"),
@@ -1097,11 +1103,19 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         ("10_impreza_1080.png", "home", false, "1920 1080 926 0"),
         ("11_impreza_wait_1080.png", "home", true, "1920 1080 926 0"),
         ("12_impreza_settings_1080.png", "settings", false, "1920 1080 926 0"),
+        ("13_sport.png", "corsa", false, "800 480"),
+        ("14_trip.png", "voyage", false, "800 480"),
+        ("15_diagnostics.png", "sante", false, "800 480"),
     ];
 
     for (filename, page, waiting, geometry) in shots {
         ctrl.display = DisplayGeometry::parse(geometry);
-        ctrl.active_page = page.to_string();
+        if matches!(page, "corsa" | "voyage" | "sante") {
+            ctrl.active_page = "perf".into();
+            ctrl.perf_tab = page.into();
+        } else {
+            ctrl.active_page = page.into();
+        }
         if page == "keyboard" {
             ctrl.edit_target = "wifi".into();
             ctrl.draft = "CarFluxoid-Pi_AP".into();
@@ -1174,7 +1188,7 @@ pub fn run_preview(logo_path: Option<&Path>) -> Result<(), String> {
                 let c = ctrl_poll.borrow();
                 let _ = c.poll_alert_flash();
                 sync_ui(&w, &c, false);
-                w.set_oem_name("Fiat".into());
+                w.set_oem_name("Subaru".into());
             }
         },
     );

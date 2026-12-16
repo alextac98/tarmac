@@ -22,7 +22,7 @@ The observations below come from a parked, RAM-only session on December 16,
 
 ## Opt-in profile
 
-[The profile directory](../profiles/subaru-impreza-rs/) models two files in
+[The profile directory](../profiles/subaru-impreza-rs/) models three files in
 the Buildroot settings directory. `usb-profile` selects the fixed module
 arguments `pre_accessory=1 legacy_mtp=1 aoa_protocol=2` and exports
 `AA_MTP_DISCOVERY=1` to aa-phone. A missing or unknown selector preserves
@@ -30,6 +30,8 @@ direct accessory discovery and leaves that variable absent. The selector
 takes effect at module load. Restarting a service alone does not change
 parameters on an already loaded module.
 
+`fuel-type.txt` selects the existing gasoline dashboard preset. The upstream
+diesel-derived fuel and range estimates are not validated for the Impreza.
 `options.txt` contains the known fallback, with one setting per line. The cap
 is a preference when 480 is offered. The other settings enable touch, disable
 assist buttons and disable auto-start. The profile is separate from installed

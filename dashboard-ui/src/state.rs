@@ -117,10 +117,10 @@ pub struct PerfHud {
     pub rpm_num: String,
     pub rpm_ratio: f32,        // 0..1 against 5000 (diesel) or 7000 (petrol)
     pub shift_urgent: bool,    // true when near redline or over cold-engine limit
-    pub shift_reason: String,  // "FROID" | "ÉCO" | "SPORT" | "BAS RÉGIME" | ""
+    pub shift_reason: String,  // "COLD" | "ECO" | "SPORT" | "LOW RPM" | ""
     pub speed_num: String,
     pub power_hp: String,
-    pub torque_nm: String,
+    pub torque_lb_ft: String,
     pub pedal_pct: String,
     pub pedal_ratio: f32,
     pub coolant_state: String, // "cold" | "ready" | "hot" | ""
@@ -139,16 +139,16 @@ pub struct PerfHud {
     pub t_80_120_live: bool,
     pub vmax: String,
     // Voyage / Eco & Sante / Diag telemetry
-    pub instant_l100: String,
-    pub avg_l100: String,
-    pub range_km: String,
+    pub instant_mpg: String,
+    pub avg_mpg: String,
+    pub range_miles: String,
     pub eco_score: String,
     pub trip_active: bool,
     pub trip_dist: String,
     pub trip_dur: String,
     pub dpf_soot: String,
     pub dpf_temp: String,
-    pub rail_bar: String,
+    pub rail_psi: String,
     pub egr_pct: String,
     pub lambda_val: String,
     pub oil_temp: String,
@@ -217,12 +217,35 @@ impl Default for PerfTracker {
     }
 }
 
+// Keep OBD, GPS and the trip tracker in their original SI units. Convert
+// only presentation values so thresholds and stored data remain compatible.
+fn miles(km: f64) -> f64 {
+    km / 1.609344
+}
+
+fn fahrenheit(celsius: f64) -> f64 {
+    celsius * 1.8 + 32.0
+}
+
+fn psi(bar: f64) -> f64 {
+    bar * 14.503774
+}
+
+fn pound_feet(nm: f64) -> f64 {
+    nm * 0.737562
+}
+
+fn us_mpg(liters_per_100km: f64) -> Option<f64> {
+    (liters_per_100km.is_finite() && liters_per_100km > 0.0)
+        .then(|| miles(100.0) * 3.785411784 / liters_per_100km)
+}
+
 fn format_thousands(n: i64) -> String {
     let s = n.abs().to_string();
     let mut out = String::with_capacity(s.len() + 2);
     for (i, ch) in s.chars().enumerate() {
         if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(' ');
+            out.push(',');
         }
         out.push(ch);
     }
@@ -293,32 +316,52 @@ fn extract_dtc_codes(text: &str) -> Vec<String> {
     out
 }
 
-fn describe_dtc_fr(code: &str) -> &'static str {
+pub fn describe_dtc(code: &str) -> &'static str {
     match code {
-        "P0087" => "Pression rail carburant trop basse",
-        "P0088" => "Pression rail carburant trop élevée",
-        "P0101" => "Débitmètre d'air (MAF) incohérent",
-        "P0115" | "P0116" => "Capteur température eau moteur",
-        "P0201" => "Injecteur cylindre 1",
-        "P0202" => "Injecteur cylindre 2",
-        "P0203" => "Injecteur cylindre 3",
-        "P0204" => "Injecteur cylindre 4",
-        "P0234" => "Surpression turbo détectée",
-        "P0299" => "Pression turbo insuffisante",
-        "P0380" | "P0670" => "Circuit bougies de préchauffage",
-        "P0401" => "Débit EGR insuffisant (vanne encrassée)",
-        "P0402" => "Débit EGR excessif",
-        "P0403" | "P0404" => "Commande / blocage vanne EGR",
-        "P0562" => "Tension batterie trop basse",
-        "P2002" => "Efficacité FAP sous le seuil",
-        "P242F" => "Filtre à particules (FAP) colmaté",
-        "P2452" | "P2453" | "P2454" | "P2455" => "Capteur pression différentielle FAP",
-        "P2463" => "Accumulation suie FAP excessive",
-        "P2563" => "Capteur position turbo VGT",
-        _ if code.starts_with("U0") || code.starts_with("U1") => "Défaut communication bus CAN",
-        _ if code.starts_with("P040") => "Système EGR",
-        _ if code.starts_with("P24") => "Système FAP / échappement",
-        _ => "Code défaut calculateur moteur",
+        "P0087" => "Fuel rail pressure too low",
+        "P0088" => "Fuel rail pressure too high",
+        "P0089" => "Fuel pressure regulator performance",
+        "P0090" | "P0091" | "P0092" => "Fuel pressure regulator control circuit",
+        "P0093" => "Large fuel system leak detected",
+        "P0100" | "P0101" | "P0102" | "P0103" => "Mass airflow sensor",
+        "P0105" | "P0106" | "P0107" | "P0108" => "Manifold pressure sensor",
+        "P0110" | "P0111" | "P0112" | "P0113" => "Intake air temperature sensor",
+        "P0128" => "Coolant below thermostat regulating temperature",
+        "P0190" | "P0191" | "P0192" | "P0193" => "Fuel rail pressure sensor",
+        "P0115" | "P0116" | "P0117" | "P0118" => "Engine coolant temperature sensor",
+        "P0201" => "Cylinder 1 injector",
+        "P0202" => "Cylinder 2 injector",
+        "P0203" => "Cylinder 3 injector",
+        "P0204" => "Cylinder 4 injector",
+        "P0234" => "Turbo overboost",
+        "P0235" | "P0236" | "P0237" | "P0238" => "Boost pressure sensor",
+        "P0299" => "Turbo underboost",
+        "P0300" => "Random or multiple cylinder misfire",
+        "P0301" | "P0302" | "P0303" | "P0304" => "Cylinder misfire",
+        "P0335" | "P0336" => "Crankshaft position sensor",
+        "P0340" | "P0341" => "Camshaft position sensor",
+        "P0380" | "P0670" => "Glow plug circuit",
+        "P0401" => "Insufficient EGR flow",
+        "P0402" => "Excessive EGR flow",
+        "P0403" | "P0404" => "EGR valve control",
+        "P0420" => "Catalyst efficiency below threshold",
+        "P0480" | "P0481" => "Cooling fan control circuit",
+        "P0500" => "Vehicle speed sensor",
+        "P0560" => "System voltage malfunction",
+        "P0562" => "Low system voltage",
+        "P0563" => "High system voltage",
+        "P2002" => "DPF efficiency below threshold",
+        "P242F" => "Restricted DPF",
+        "P2452" | "P2453" | "P2454" | "P2455" => "DPF differential pressure sensor",
+        "P2463" => "Excess DPF soot",
+        "P2563" => "VGT position sensor",
+        _ if code.starts_with('U') => "Network communication fault",
+        _ if code.starts_with('B') => "Body system trouble code",
+        _ if code.starts_with('C') => "Chassis trouble code",
+        _ if code.starts_with("P040") => "EGR system",
+        _ if code.starts_with("P1") => "Manufacturer-specific powertrain code",
+        _ if code.starts_with('P') => "Powertrain trouble code",
+        _ => "Unknown trouble code",
     }
 }
 
@@ -414,23 +457,23 @@ impl DashboardController {
 
         if (1..=5).contains(&g) {
             if cold && rpm >= cold_up {
-                return ("up".into(), rpm >= cold_up + 300.0, "MOTEUR FROID".into());
+                return ("up".into(), rpm >= cold_up + 300.0, "COLD ENGINE".into());
             }
             let target_up = if pedal >= 65.0 { sport_up } else { eco_up };
             if rpm >= target_up {
                 let urgent = rpm >= urgent_up;
                 let reason = if urgent {
-                    "ZONE ROUGE"
+                    "REDLINE"
                 } else if pedal >= 65.0 {
                     "SPORT"
                 } else {
-                    "ÉCO"
+                    "ECO"
                 };
                 return ("up".into(), urgent, reason.into());
             }
         }
         if (2..=6).contains(&g) && spd >= 12.0 && rpm <= down_rpm {
-            return ("down".into(), false, "SOUS-RÉGIME".into());
+            return ("down".into(), false, "LOW RPM".into());
         }
         (String::new(), false, String::new())
     }
@@ -453,7 +496,7 @@ impl DashboardController {
             return ObdHud {
                 connected: false,
                 dpf_regen: false,
-                status: "Appairez via l'app CarFluxoid".into(),
+                status: "Pair in the CarFluxoid app".into(),
                 rpm: "—".into(),
                 rpm_ratio: 0.0,
                 speed: "—".into(),
@@ -468,22 +511,22 @@ impl DashboardController {
                 battery: "—".into(),
                 consumption: "—".into(),
                 rail_egr: "—".into(),
-                dtc_summary: "Aucun défaut".into(),
+                dtc_summary: "No codes".into(),
             };
         };
         let connected = json_bool(&raw, "connected");
         let dpf_regen = json_bool(&raw, "dpf_regen_active");
         let state = json_str(&raw, "state").unwrap_or("disconnected");
         let status = if dpf_regen {
-            "REGEN FAP EN COURS — ne coupez pas".into()
+            "DPF regeneration in progress".into()
         } else if connected {
             json_str(&raw, "adapter_name")
-                .unwrap_or("Vgate connecté")
+                .unwrap_or("OBD connected")
                 .to_string()
         } else if state == "connecting" || state == "reconnecting" {
-            "Connexion au boîtier…".into()
+            "Connecting to OBD…".into()
         } else {
-            "Appairez via l'app CarFluxoid".into()
+            "Pair in the CarFluxoid app".into()
         };
         let rpm_val = json_num(&raw, "rpm");
         let speed_val = json_num(&raw, "speed_kmh");
@@ -504,15 +547,15 @@ impl DashboardController {
         let (shift_hint, _, _) = Self::compute_shift(&ft, gear_num, rpm_val, speed_val, pedal_val, coolant_val);
 
         let power_torque = match (hp_val, nm_val) {
-            (Some(hp), Some(nm)) => format!("{:.0} ch · {:.0} Nm", hp, nm),
-            (Some(hp), None) => format!("{:.0} ch", hp),
+            (Some(hp), Some(nm)) => format!("{:.0} hp · {:.0} lb-ft", hp, pound_feet(nm)),
+            (Some(hp), None) => format!("{:.0} hp", hp),
             _ => "—".into(),
         };
         let rail_egr = match (rail_val, egr_val) {
-            (Some(r), Some(e)) => format!("Rail {:.0} bar · EGR {:.0}%", r, e),
-            (Some(r), None) => format!("Rail {:.0} bar", r),
+            (Some(r), Some(e)) => format!("Rail {:.0} psi · EGR {:.0}%", psi(r), e),
+            (Some(r), None) => format!("Rail {:.0} psi", psi(r)),
             (None, Some(e)) => format!("EGR {:.0} %", e),
-            (None, None) => "MultiJet OBD-II".into(),
+            (None, None) => "OBD-II".into(),
         };
         let dtc_count = raw
             .find("\"dtcs\":[")
@@ -527,25 +570,25 @@ impl DashboardController {
             dpf_regen,
             status,
             rpm: rpm_val
-                .map(|v| format!("{:.0} tr/min", v))
+                .map(|v| format!("{:.0} rpm", v))
                 .unwrap_or_else(|| "—".into()),
             rpm_ratio: rpm_val
                 .map(|v| (v as f32 / max_rpm as f32).clamp(0.0, 1.0))
                 .unwrap_or(0.0),
             speed: speed_val
-                .map(|v| format!("{:.0} km/h", v))
+                .map(|v| format!("{:.0} mph", miles(v)))
                 .unwrap_or_else(|| "—".into()),
             gear: gear_str,
             shift_hint,
             power_torque,
             boost: boost_val
-                .map(|v| format!("{:+.2} bar", v))
+                .map(|v| format!("{:+.1} psi", psi(v)))
                 .unwrap_or_else(|| "—".into()),
             boost_ratio: boost_val
                 .map(|v| ((v as f32 + 0.2) / 1.8).clamp(0.0, 1.0))
                 .unwrap_or(0.0),
             coolant: json_num(&raw, "coolant_c")
-                .map(|v| format!("{:.0} °C", v))
+                .map(|v| format!("{:.0} °F", fahrenheit(v)))
                 .unwrap_or_else(|| "—".into()),
             fuel: fuel_val
                 .map(|v| format!("{:.0} %", v))
@@ -557,19 +600,19 @@ impl DashboardController {
                 .map(|v| format!("{:.1} V", v))
                 .unwrap_or_else(|| "—".into()),
             consumption: json_num(&raw, "fuel_l_per_100km")
-                .map(|v| format!("{:.1} L/100", v))
-                .or_else(|| json_num(&raw, "fuel_rate_lph").map(|v| format!("{:.1} L/h", v)))
+                .and_then(us_mpg)
+                .map(|v| format!("{:.1}", v))
                 .unwrap_or_else(|| "—".into()),
             rail_egr,
             dtc_summary: if dtc_count == 0 {
                 match (dpf_temp, lam_val) {
-                    (Some(t), Some(l)) => format!("FAP {:.0}°C · λ {:.2}", t, l),
-                    (Some(t), None) => format!("FAP {:.0}°C · 0 défaut", t),
-                    (None, Some(l)) => format!("λ {:.2} · 0 défaut", l),
-                    (None, None) => "Aucun défaut".into(),
+                    (Some(t), Some(l)) => format!("DPF {:.0}°F · λ {:.2}", fahrenheit(t), l),
+                    (Some(t), None) => format!("DPF {:.0}°F · No codes", fahrenheit(t)),
+                    (None, Some(l)) => format!("λ {:.2} · No codes", l),
+                    (None, None) => "No codes".into(),
                 }
             } else {
-                format!("{dtc_count} défaut(s)")
+                format!("Trouble codes · {dtc_count}")
             },
         }
     }
@@ -692,7 +735,7 @@ impl DashboardController {
         } else if let Some(b) = p.best_0_50 {
             format!("{:.1} s", b)
         } else if p.launch_armed && spd <= 1.5 {
-            "Prêt".into()
+            "Ready".into()
         } else {
             "—".into()
         };
@@ -702,7 +745,7 @@ impl DashboardController {
         } else if let Some(b) = p.best_0_100 {
             format!("{:.1} s", b)
         } else if p.launch_armed && spd <= 1.5 {
-            "Prêt".into()
+            "Ready".into()
         } else {
             "—".into()
         };
@@ -716,10 +759,10 @@ impl DashboardController {
         };
 
         let (coolant_state, coolant_label) = match coolant_val {
-            Some(c) if c >= 100.0 => ("hot".into(), format!("{:.0} °C · CHAUD", c)),
-            Some(c) if c >= 75.0 => ("ready".into(), format!("{:.0} °C · PRÊT", c)),
-            Some(c) => ("cold".into(), format!("{:.0} °C · FROID", c)),
-            None => (String::new(), "Eau —".into()),
+            Some(c) if c >= 100.0 => ("hot".into(), format!("{:.0} °F · HOT", fahrenheit(c))),
+            Some(c) if c >= 75.0 => ("ready".into(), format!("{:.0} °F · READY", fahrenheit(c))),
+            Some(c) => ("cold".into(), format!("{:.0} °F · COLD", fahrenheit(c))),
+            None => (String::new(), "Coolant —".into()),
         };
 
         let ft = self.fuel_type();
@@ -745,14 +788,14 @@ impl DashboardController {
             shift_urgent,
             shift_reason,
             speed_num: speed_val
-                .map(|v| format!("{:.0}", v))
+                .map(|v| format!("{:.0}", miles(v)))
                 .unwrap_or_else(|| "—".into()),
             power_hp: hp_val
-                .map(|v| format!("{:.0} ch", v))
-                .unwrap_or_else(|| "— ch".into()),
-            torque_nm: nm_val
-                .map(|v| format!("{:.0} Nm", v))
-                .unwrap_or_else(|| "— Nm".into()),
+                .map(|v| format!("{:.0} hp", v))
+                .unwrap_or_else(|| "— hp".into()),
+            torque_lb_ft: nm_val
+                .map(|v| format!("{:.0} lb-ft", pound_feet(v)))
+                .unwrap_or_else(|| "— lb-ft".into()),
             pedal_pct: pedal_val
                 .map(|v| format!("{:.0} %", v))
                 .unwrap_or_else(|| "—".into()),
@@ -774,28 +817,29 @@ impl DashboardController {
             t_0_100_live,
             t_80_120_live,
             vmax: if p.vmax_kmh >= 1.0 {
-                format!("{:.0} km/h", p.vmax_kmh)
+                format!("{:.0} mph", miles(p.vmax_kmh))
             } else {
                 "—".into()
             },
-            instant_l100: if connected {
+            instant_mpg: if connected {
                 json_num(&raw, "fuel_l_per_100km")
+                    .and_then(us_mpg)
                     .map(|v| format!("{:.1}", v))
-                    .or_else(|| json_num(&raw, "fuel_rate_lph").map(|v| format!("{:.1}", v)))
                     .unwrap_or_else(|| "—".into())
             } else {
                 "—".into()
             },
-            avg_l100: extract_trip_num(&raw, "avg_l_per_100km")
-                .map(|v| format!("{:.1} L/100", v))
+            avg_mpg: extract_trip_num(&raw, "avg_l_per_100km")
+                .and_then(us_mpg)
+                .map(|v| format!("{:.1} mpg", v))
                 .unwrap_or_else(|| "—".into()),
-            range_km: if connected {
+            range_miles: if connected {
                 json_num(&raw, "fuel_level_pct")
                     .filter(|v| *v > 0.5)
                     .map(|pct| {
                         let avg = extract_trip_num(&raw, "avg_l_per_100km").unwrap_or(5.4).max(3.5);
                         let liters = 50.0 * (pct / 100.0);
-                        format!("~{:.0} km", (liters / avg) * 100.0)
+                        format!("~{:.0} mi", miles((liters / avg) * 100.0))
                     })
                     .unwrap_or_else(|| "—".into())
             } else {
@@ -806,8 +850,8 @@ impl DashboardController {
                 .unwrap_or_else(|| "—".into()),
             trip_active: raw.contains("\"active_trip\":{") || raw.contains("\"active_trip\": {"),
             trip_dist: extract_trip_num(&raw, "distance_km")
-                .map(|v| format!("{:.1} km", v))
-                .unwrap_or_else(|| "0.0 km".into()),
+                .map(|v| format!("{:.1} mi", miles(v)))
+                .unwrap_or_else(|| "0.0 mi".into()),
             trip_dur: extract_trip_num(&raw, "duration_s")
                 .map(|s| {
                     let mins = (s as u64) / 60;
@@ -827,14 +871,14 @@ impl DashboardController {
             },
             dpf_temp: if connected {
                 json_num(&raw, "dpf_temp_c")
-                    .map(|v| format!("{:.0} °C", v))
+                    .map(|v| format!("{:.0} °F", fahrenheit(v)))
                     .unwrap_or_else(|| "—".into())
             } else {
                 "—".into()
             },
-            rail_bar: if connected {
+            rail_psi: if connected {
                 json_num(&raw, "rail_bar")
-                    .map(|v| format!("{:.0} bar", v))
+                    .map(|v| format!("{:.0} psi", psi(v)))
                     .unwrap_or_else(|| "—".into())
             } else {
                 "—".into()
@@ -855,7 +899,7 @@ impl DashboardController {
             },
             oil_temp: if connected {
                 json_num(&raw, "oil_c")
-                    .map(|v| format!("{:.0} °C", v))
+                    .map(|v| format!("{:.0} °F", fahrenheit(v)))
                     .unwrap_or_else(|| "—".into())
             } else {
                 "—".into()
@@ -864,12 +908,12 @@ impl DashboardController {
             dtc_list: {
                 let codes = extract_dtc_codes(&raw);
                 if codes.is_empty() {
-                    "Aucun code défaut enregistré · Moteur sain".into()
+                    "No trouble codes reported".into()
                 } else {
                     codes
                         .into_iter()
                         .take(3)
-                        .map(|c| format!("{c} · {}", describe_dtc_fr(&c)))
+                        .map(|c| format!("{c} · {}", describe_dtc(&c)))
                         .collect::<Vec<_>>()
                         .join("\n")
                 }
@@ -948,10 +992,10 @@ impl DashboardController {
             let _ = fs::remove_file(&trigger_path);
             let mut parts = text.trim().splitn(3, '|');
             let severity = parts.next().unwrap_or("critical").to_string();
-            let title = parts.next().unwrap_or("RÉGÉNÉRATION FAP EN COURS").to_string();
+            let title = parts.next().unwrap_or("DPF REGENERATION").to_string();
             let subtitle = parts
                 .next()
-                .unwrap_or("Échappement 624 °C · Ne coupez pas le moteur !")
+                .unwrap_or("Exhaust 1155 °F")
                 .to_string();
             let flash = AlertFlash {
                 active: true,
@@ -977,12 +1021,12 @@ impl DashboardController {
             // 1. FAP Regen rising edge
             if dpf_regen && !am.was_dpf_regen {
                 let t = json_num(&raw, "dpf_temp_c")
-                    .map(|c| format!("Échappement {:.0} °C · Ne coupez pas le moteur !", c))
-                    .unwrap_or_else(|| "Ne coupez pas le moteur jusqu'à la fin !".into());
+                    .map(|c| format!("Exhaust {:.0} °F", fahrenheit(c)))
+                    .unwrap_or_else(|| "Regeneration in progress".into());
                 candidate = Some(AlertFlash {
                     active: true,
                     severity: "critical".into(),
-                    title: "RÉGÉNÉRATION FAP EN COURS".into(),
+                    title: "DPF REGENERATION".into(),
                     subtitle: t,
                 });
             }
@@ -999,8 +1043,8 @@ impl DashboardController {
                     candidate = Some(AlertFlash {
                         active: true,
                         severity: "info".into(),
-                        title: "MOTEUR À TEMPÉRATURE".into(),
-                        subtitle: format!("Liquide de refroidissement à {:.0} °C · Moteur prêt", c),
+                        title: "ENGINE WARM".into(),
+                        subtitle: format!("Coolant {:.0} °F", fahrenheit(c)),
                     });
                 }
                 if c >= 102.0 && am.last_overheat_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(90)) {
@@ -1008,8 +1052,8 @@ impl DashboardController {
                     candidate = Some(AlertFlash {
                         active: true,
                         severity: "critical".into(),
-                        title: "SURCHAUFFE MOTEUR !".into(),
-                        subtitle: format!("Température eau critique : {:.0} °C · Ralentissez !", c),
+                        title: "ENGINE OVERHEATING".into(),
+                        subtitle: format!("Coolant {:.0} °F · Slow down", fahrenheit(c)),
                     });
                 }
             }
@@ -1026,8 +1070,8 @@ impl DashboardController {
                         candidate = Some(AlertFlash {
                             active: true,
                             severity: "warning".into(),
-                            title: "CHARGE BATTERIE FAIBLE".into(),
-                            subtitle: format!("Tension alternateur {:.2} V (< 13,4 V)", v),
+                            title: "LOW CHARGING VOLTAGE".into(),
+                            subtitle: format!("Alternator {:.2} V (below 13.4 V)", v),
                         });
                     }
                 } else {
@@ -1044,8 +1088,8 @@ impl DashboardController {
                     candidate = Some(AlertFlash {
                         active: true,
                         severity: "critical".into(),
-                        title: format!("NOUVEAU DÉFAUT : {new_code}"),
-                        subtitle: describe_dtc_fr(&new_code).into(),
+                        title: format!("NEW TROUBLE CODE · {new_code}"),
+                        subtitle: describe_dtc(&new_code).into(),
                     });
                 }
                 am.known_dtcs = dtcs;
@@ -1084,8 +1128,8 @@ impl DashboardController {
         let flash = AlertFlash {
             active: true,
             severity: "critical".into(),
-            title: "RÉGÉNÉRATION FAP EN COURS".into(),
-            subtitle: "Échappement 624 °C · Ne coupez pas le moteur ! (Test Flash 4 s)".into(),
+            title: "DPF REGENERATION".into(),
+            subtitle: "Test alert · Exhaust 1155 °F".into(),
         };
         self.alerts.borrow_mut().active = Some((flash, Instant::now()));
         self.shell_action(9);
@@ -1093,7 +1137,7 @@ impl DashboardController {
 
     pub fn request_obd_post(&mut self, endpoint: &str, ok_msg: &str) {
         if self.dry_run {
-            self.diag_feedback = format!("{ok_msg} (aperçu)");
+            self.diag_feedback = format!("{ok_msg} (preview)");
             return;
         }
         let req = format!(
@@ -1108,11 +1152,11 @@ impl DashboardController {
                 if stream.write_all(req.as_bytes()).is_ok() {
                     self.diag_feedback = ok_msg.into();
                 } else {
-                    self.diag_feedback = "Erreur envoi requête OBD.".into();
+                    self.diag_feedback = "Could not send OBD request.".into();
                 }
             }
             Err(_) => {
-                self.diag_feedback = "Service OBD indisponible.".into();
+                self.diag_feedback = "OBD service unavailable.".into();
             }
         }
     }
@@ -1120,7 +1164,7 @@ impl DashboardController {
     pub fn oem_name(&self) -> String {
         Self::read_trimmed(&self.paths.settings.join("name.txt"))
             .filter(|s| valid_radio_name(s))
-            .unwrap_or_else(|| "Autoradio".into())
+            .unwrap_or_else(|| "Radio".into())
     }
 
     pub fn radio_name(&self, kind: &str) -> String {
@@ -1165,9 +1209,9 @@ impl DashboardController {
         }
         if let Err(err) = atomic_write(&self.paths.settings.join("options.txt"), out.as_bytes(), true)
         {
-            self.notice = format!("Erreur sauvegarde : {err}");
+            self.notice = format!("Could not save · {err}");
         } else {
-            self.notice = "Réglage enregistré · redémarrez CarPlay pour appliquer.".into();
+            self.notice = "Saved. Restart CarPlay to apply.".into();
         }
     }
 
@@ -1185,10 +1229,10 @@ impl DashboardController {
 
         let cpu_temp = Self::read_trimmed(Path::new("/sys/class/thermal/thermal_zone0/temp"))
             .and_then(|s| s.parse::<f64>().ok())
-            .map(|mc| format!("{:.1} °C", mc / 1000.0))
+            .map(|mc| format!("{:.0} °F", fahrenheit(mc / 1000.0)))
             .unwrap_or_else(|| {
                 if self.dry_run {
-                    "42.3 °C".into()
+                    "108 °F".into()
                 } else {
                     "—".into()
                 }
@@ -1196,11 +1240,11 @@ impl DashboardController {
 
         let (night_status, night_is_dark) =
             match Self::read_trimmed(&self.paths.bridge.join("video.sock.night")).as_deref() {
-                Some("1") => ("Nuit".into(), true),
-                Some("0") => ("Jour".into(), false),
+                Some("1") => ("Night".into(), true),
+                Some("0") => ("Day".into(), false),
                 _ => {
                     if self.dry_run {
-                        ("Nuit (auto)".into(), true)
+                        ("Night (auto)".into(), true)
                     } else {
                         ("Auto".into(), true)
                     }
@@ -1210,13 +1254,13 @@ impl DashboardController {
         let gps_status = Self::read_trimmed(&self.paths.bridge.join("video.sock.gps_cp"))
             .or_else(|| {
                 Self::read_trimmed(&self.paths.bridge.join("video.sock.gps"))
-                    .map(|_| "Fix voiture".into())
+                    .map(|_| "Vehicle fix".into())
             })
             .unwrap_or_else(|| {
                 if self.dry_run {
-                    "Fix actif".into()
+                    "GPS fix".into()
                 } else {
-                    "En attente".into()
+                    "Waiting".into()
                 }
             });
 
@@ -1249,10 +1293,10 @@ impl DashboardController {
     pub fn shell_action(&mut self, value: u8) {
         if self.dry_run {
             self.notice = match value {
-                5 => "CarPlay démarré (mode aperçu).".into(),
-                6 => "Retour à l’autoradio (mode aperçu).".into(),
-                7 => "Redémarrage CarPlay (mode aperçu).".into(),
-                8 => "Retour au menu.".into(),
+                5 => "CarPlay started (preview).".into(),
+                6 => "Back to radio (preview).".into(),
+                7 => "Restarting CarPlay (preview).".into(),
+                8 => "Back to menu.".into(),
                 _ => String::new(),
             };
             return;
@@ -1260,7 +1304,7 @@ impl DashboardController {
         let target = self.paths.bridge.join("video.sock.control");
         if let Some(sock) = &self.control_sock {
             if sock.send_to(&[value], &target).is_err() {
-                self.notice = "Connexion à l’autoradio en cours…".into();
+                self.notice = "Connecting to radio…".into();
             }
         }
     }
@@ -1289,7 +1333,7 @@ impl DashboardController {
                 Ok(child) => self.carplay_job = Some(child),
                 Err(err) => {
                     eprintln!("DASHBOARD_CARPLAY_START_FAILED {err}");
-                    self.notice = "Impossible de lancer le Wi-Fi CarFluxoid.".into();
+                    self.notice = "Could not start CarFluxoid Wi-Fi.".into();
                     return;
                 }
             }
@@ -1313,7 +1357,7 @@ impl DashboardController {
                     status.code()
                 );
                 self.shell_action(8);
-                self.notice = "Le Wi-Fi ou le récepteur CarPlay n’a pas démarré.".into();
+                self.notice = "Wi-Fi or the CarPlay receiver failed to start.".into();
                 true
             }
             Ok(None) => false,
@@ -1381,7 +1425,7 @@ impl DashboardController {
     pub fn save_editor(&mut self) {
         let name = self.draft.trim().to_string();
         if !valid_radio_name(&name) {
-            self.notice = "Nom invalide · 1 à 32 caractères (A-Z, 0-9, . _ -)".into();
+            self.notice = "Enter 1–32 valid characters.".into();
             return;
         }
         let file = self
@@ -1389,11 +1433,11 @@ impl DashboardController {
             .settings
             .join(format!("{}-name.txt", self.edit_target));
         if let Err(err) = atomic_write(&file, format!("{name}\n").as_bytes(), true) {
-            self.notice = format!("Erreur d’enregistrement : {err}");
+            self.notice = format!("Could not save · {err}");
             return;
         }
         self.active_page = "network".into();
-        self.notice = "Nom enregistré · actif au prochain démarrage.".into();
+        self.notice = "Name saved. Takes effect on next boot.".into();
     }
 }
 
@@ -1441,6 +1485,43 @@ mod tests {
         for bad in ["", "800", "0 0", "123 456", "800 480 4", "800 480 900 0", "800 480 0 -4"] {
             assert_eq!(DisplayGeometry::parse(bad), DisplayGeometry::default());
         }
+    }
+
+    #[test]
+    fn us_display_units_do_not_change_obd_data() {
+        assert!((miles(96.56064) - 60.0).abs() < 0.001);
+        assert_eq!(fahrenheit(80.0), 176.0);
+        assert_eq!(format!("{:.1}", us_mpg(10.0).unwrap()), "23.5");
+        assert_eq!(us_mpg(0.0), None);
+        assert_eq!(us_mpg(-1.0), None);
+        assert_eq!(format!("{:.1}", psi(1.0)), "14.5");
+        assert_eq!(format!("{:.1}", pound_feet(100.0)), "73.8");
+        assert_eq!(format_thousands(3000), "3,000");
+        assert_eq!(describe_dtc("P0401"), "Insufficient EGR flow");
+    }
+
+    #[test]
+    fn impreza_hud_reads_metric_telemetry_and_profile() {
+        let settings = Path::new(env!("CARGO_MANIFEST_DIR")).join("../profiles/subaru-impreza-rs");
+        let bridge = std::env::temp_dir().join(format!("impreza-hud-{}", std::process::id()));
+        fs::create_dir(&bridge).unwrap();
+        let data = r#"{"connected":true,"speed_kmh":96.56064,"coolant_c":80,"torque_nm":100,
+            "fuel_l_per_100km":10,"active_trip":{"distance_km":16.09344,"avg_l_per_100km":8}}"#;
+        fs::write(bridge.join("obd.json"), data).unwrap();
+        let ctrl = DashboardController::new(Paths { settings, bridge: bridge.clone(), ..Paths::default() }, true);
+        let hud = ctrl.obd_hud();
+        let perf = ctrl.perf_hud();
+        fs::remove_file(bridge.join("obd.json")).unwrap();
+        fs::remove_dir(bridge).unwrap();
+        assert!(!ctrl.auto_start_enabled());
+        assert_eq!(perf.fuel_type, "petrol");
+        assert_eq!(hud.speed, "60 mph");
+        assert_eq!(hud.coolant, "176 °F");
+        assert_eq!(perf.speed_num, "60");
+        assert_eq!(perf.torque_lb_ft, "74 lb-ft");
+        assert_eq!(perf.instant_mpg, "23.5");
+        assert_eq!(perf.avg_mpg, "29.4 mpg");
+        assert_eq!(perf.trip_dist, "10.0 mi");
     }
 
     #[test]
