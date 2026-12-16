@@ -68,3 +68,27 @@ separate submodule at `471b0114ad2344cca9cb1d775e318a6ab175547a`. Its assembly
 includes Cryptogams and OpenSSL notices. No repository-wide CatPlay license
 file was apparent at that pin. Preserve those notices and resolve redistribution
 rights, including third-party fonts and dependencies, before any publication.
+
+## Verification on Fedora x86_64
+
+A local clone with no bench files passed the host suite and screenshot command
+before submodule initialization. The full dependency check diagnosed the missing
+gitlink checkout. After local initialization at the pin, the full suite passed
+and Git reported a clean tree. Use disk-backed storage. A trial on Fedora's
+quota-limited temporary filesystem ran out of space during the receiver build.
+
+The current suite runs eight Python tests, eight Rust dashboard tests, nine C
+programs, two live MTP integrations, 23 Rust receiver tests and HTTP settings
+and OEM icon checks. The screenshot command generates 15 PNGs, including the
+Impreza home and waiting screens, 720p, keyboard, settings and diagnostics.
+The Wi-Fi QR in the dry-run preview encodes sample text only.
+
+The projected Slint dashboard and web controls use English. Visual readouts
+use US units while sensor packets, stored telemetry, the simulator API and
+the labeled acceleration intervals keep their original units. Raw device logs
+and the legacy `description_fr` diagnostic field can still contain French.
+The receiver also supplies `description_en`. The older Python dashboard is
+a separate implementation covered by the original host tests.
+
+See the [Impreza observations and profile](IMPREZA.md) and
+[maintenance design](MAINTENANCE.md) for validation boundaries.

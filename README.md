@@ -1,12 +1,13 @@
 # CarFluxoid
 
 > **Local Impreza fork** · Start with [Linux development and tests](docs/DEVELOPMENT.md).
-> See the [Subaru profile and parked results](docs/IMPREZA.md). Run `./scripts/dev all` for the local suite. The upstream hardware and release
-> instructions below are separate from this workflow.
+> Run `./scripts/dev all` for the local suite. See the [Subaru profile and parked results](docs/IMPREZA.md)
+> and the [parked maintenance design](docs/MAINTENANCE.md). The upstream hardware
+> and release instructions below are separate from this workflow.
 
 **Wireless Apple CarPlay over Wired Android Auto — powered by CarFluxoidOS on Raspberry Pi Zero 2 W.**
 
-CarFluxoid turns a **Raspberry Pi Zero 2 W** into a fast-booting (~5 s), power-cut-proof in-car adapter that speaks **wired Android Auto (AOA/GAL)** to your car’s OEM head unit over USB while hosting a **wireless Apple CarPlay** receiver over Wi-Fi + Bluetooth for your iPhone.
+CarFluxoid turns a **Raspberry Pi Zero 2 W** into a fast-booting (~5 s) in-car adapter that speaks **wired Android Auto (AOA/GAL)** to your car’s OEM head unit over USB while hosting a **wireless Apple CarPlay** receiver over Wi-Fi + Bluetooth for your iPhone.
 
 Validated on real vehicle hardware (**Fiat Tipo / Uconnect VP2**, 800×480, Continental AG VP2) as well as Google Desktop Head Unit (DHU).
 
@@ -16,7 +17,7 @@ Validated on real vehicle hardware (**Fiat Tipo / Uconnect VP2**, 800×480, Cont
 
 | Area | Capability |
 | :--- | :--- |
-| **CarFluxoidOS** | Purpose-built Buildroot ARM64 appliance OS (~53 MiB read-only ZSTD SquashFS), **4 s USB / 5 s Wi-Fi boot**, power-cut-proof, atomic **A/B OS updates** with persistent `/data` |
+| **CarFluxoidOS** | Purpose-built Buildroot ARM64 appliance OS (~53 MiB read-only ZSTD SquashFS), **4 s USB / 5 s Wi-Fi boot**, **A/B root filesystems** with persistent `/data` |
 | **Video** | H.264 passthrough with zero-reencode POC type-2 rewriting (`h264_poc.h`), automatic display resolution & OEM safe-area margin negotiation (`800×480`, `1280×720`, `1920×1080`), 1–3 ms USB ACK latency |
 | **Audio** | 48 kHz stereo PCM media sink with adaptive pre-roll, RTP reorder recovery, audio-focus state machine, plus dedicated **16 kHz mono guidance channel** (`AltAudio` / Waze / Siri prompts) |
 | **Microphone & Calls** | Native car microphone capture (`ch=3`) forwarded to CarPlay for Siri and phone calls (`VoiceSessionNotification`), with clean media ducking/resume |
@@ -24,7 +25,7 @@ Validated on real vehicle hardware (**Fiat Tipo / Uconnect VP2**, 800×480, Cont
 | **Steering-Wheel & Rotary Controls** | Unpacked proto2 key bindings (`Back`, `Play/Pause`, `Next/Prev`, `VR/Siri`, `Call/Hangup`, rotary scroll wheel) mapped to CarPlay HID & Siri commands |
 | **Metadata & Bluetooth** | Relays iAP2 `NowPlaying` track metadata to AA `MediaPlaybackStatus` (`ch=11`) and forwards the head unit’s Bluetooth MAC (`ch=9`) to CarPlay (`bluetoothIDs`) |
 | **Projected Dashboard & Auto-Start** | On-screen touchscreen menu rendered directly over Android Auto, with **automatic CarPlay startup** (2 s settle window, cancelled on touch) |
-| **Web UI, Diagnostics & OTA** | Local web portal at `http://192.168.50.2` for settings, custom OEM CarPlay icon upload, live JSON status (`/diag`), boot/vehicle log viewer (`/logs`), and signed tarball **OTA updates** (`/ota`) |
+| **Web UI, Diagnostics & OTA** | Local web portal at `http://192.168.50.2` for settings, custom OEM CarPlay icon upload, live JSON status (`/diag`), boot/vehicle log viewer (`/logs`), and checksum-verified **OTA updates** (`/ota`) |
 
 ---
 
@@ -71,17 +72,17 @@ CarFluxoidOS separates the read-only OS (**Slot A** `mmcblk0p2` and **Slot B** `
 
 Connect your Mac/PC or phone to Wi-Fi **`CarFluxoid-Pi_AP`** (`192.168.50.2`, password `c@rfluxoid`):
 
-- **Full OS update (atomic A/B — kernel, DTB, config, rootfs; `/data` untouched)**:
+- **Full OS update (A/B root filesystem and shared boot files)**:
   Download `carfluxoid-os-update.tar` from the latest Release (or build it with `make os`) and run:
   ```sh
   ssh root@192.168.50.2 /usr/sbin/carfluxoid-os-update < carfluxoid-os-update.tar
   # or from a repo checkout:
   make os-update
   ```
-  The updater verifies `SHA256SUMS`, flashes the **inactive** A/B partition, reads it back to verify its SHA256 on flash, switches `cmdline.txt` atomically, and reboots — keeping all certificates, pairings, and settings 100% intact.
+  The updater verifies `SHA256SUMS`, flashes the **inactive** A/B partition, reads it back to verify its SHA256 on flash, updates shared boot files and reboots. See the [signing and rollback limitations](docs/MAINTENANCE.md) before considering an update.
 
 - **Fast app-only update (3 s, no reboot; `/data` untouched)**:
-  - **Web UI**: open `http://192.168.50.2` → **Mise à jour (OTA)** → upload `carfluxoid-update.tar.gz`.
+  - **Web UI**: open `http://192.168.50.2` → **Diagnostics & Updates** → upload `carfluxoid-update.tar.gz`.
   - **SSH**: `make deploy`
 
 - **Backup / Restore `/data`** (certificates, pairings, settings):
