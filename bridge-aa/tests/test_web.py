@@ -1,4 +1,5 @@
 import subprocess,tempfile,os,time,http.client,json,shlex,plistlib,struct,zlib
+from pathlib import Path
 folder=tempfile.mkdtemp(prefix='aa-web-test-')
 diag_folder=tempfile.mkdtemp(prefix='aa-diag-test-')
 bridge_folder=tempfile.mkdtemp(prefix='aa-bridge-test-')
@@ -61,6 +62,9 @@ try:
  assert req('GET','/')[0]==200
  defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True}
  assert json.loads(req('GET','/options')[1])==defaults
+ profile=Path(__file__).resolve().parents[2]/'profiles/subaru-impreza-rs/options.txt'
+ assert req('PUT','/options',profile.read_bytes())[0]==200
+ assert json.loads(req('GET','/options')[1])==dict(defaults,max_resolution=480,touch=True,assist_buttons=False,auto_start=False)
  assert req('PUT','/options','sidebar=right\nreturn_button=false\ntouch=false\nfps=15\ntheme=night\nassist_buttons=false\nmax_resolution=480\nscale_percent=125\ninset_top=0\ninset_bottom=40\nh264_poc2=0\nauto_start=false')[0]==200
  chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False}
  assert json.loads(req('GET','/options')[1])==chosen

@@ -2,10 +2,25 @@
 # Load DWC2 peripheral + aa_bulk USB AOA gadget and launch aa-phone immediately.
 set -eu
 
+# Read a selector, never source writable settings as shell code. aa-phone
+# checks for the presence of AA_MTP_DISCOVERY, even if its value is "0".
+usb_profile() {
+ unset AA_MTP_DISCOVERY
+ case "$(cat "$1" 2>/dev/null || true)" in
+  subaru-impreza-rs)
+   module_args='pre_accessory=1 legacy_mtp=1 aoa_protocol=2'
+   export AA_MTP_DISCOVERY=1
+   ;;
+  *) module_args='aoa_protocol=2' ;;
+ esac
+}
+
 start() {
+ usb_profile /var/lib/carfluxoid/settings/usb-profile
  modprobe dwc2 2>/dev/null || true
  modprobe libcomposite 2>/dev/null || true
- modprobe aa_bulk aoa_protocol=2 2>/dev/null || true
+ # Only the fixed argument lists above reach modprobe.
+ modprobe aa_bulk $module_args 2>/dev/null || true
  udevadm settle --timeout=3 2>/dev/null || true
 
  env \
@@ -29,6 +44,12 @@ stop() {
 }
 
 case "${1:-start}" in
+ profile)
+  # Offline inspection only. No service, module or settings changes.
+  usb_profile "${2:-/var/lib/carfluxoid/settings/usb-profile}"
+  printf '%s\n' "$module_args"
+  if [ -n "${AA_MTP_DISCOVERY:-}" ]; then echo AA_MTP_DISCOVERY=1; fi
+  ;;
  start) start ;;
  stop) stop ;;
  restart) stop; start ;;

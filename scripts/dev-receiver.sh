@@ -24,7 +24,7 @@ if [[ ${1:-} == --check ]]; then exit 0; fi
 git ls-files -z --cached --others --exclude-standard -- \
     'dashboard-ui/*.rs' 'dashboard-ui/Cargo.*' 'dashboard-ui/ui/*.slint' 'dashboard-ui/ui/fonts/*.ttf' \
     'bridge-aa/carplay-rx/*.rs' 'bridge-aa/carplay-rx/Cargo.*' 'bridge-aa/carplay-rx/assets/*.html' \
-    'bridge-aa/carplay-rx/assets/*.png' bridge-aa/tests/test_web.py |
+    'bridge-aa/carplay-rx/assets/*.png' bridge-aa/tests/test_web.py profiles/subaru-impreza-rs/options.txt |
     tar --null -T - -cf - | tar -C "$src" -xf -
 image=carfluxoid-impreza-receiver:dev
 docker build -q -t "$image" - < tooling/receiver.Dockerfile

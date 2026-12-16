@@ -114,13 +114,17 @@ int main(void){
  assert(annexb_next(sc,sizeof sc,8)==9);
  assert(annexb_next(sc,sizeof sc,12)==sizeof sc);
  char path[100];snprintf(path,sizeof path,"/tmp/aa-video-options-%ld",(long)getpid());setenv("AA_SETTINGS_FILE",path,1);
- unsigned char offer[]={10,18,8,2,26,14,8,3,34,2,8,3,34,2,8,1,34,2,8,2};
+ /* Synthetic offer with the observed Subaru total horizontal margins. */
+ unsigned char offer[]={10,24,8,2,26,20,8,3,34,5,8,3,24,0x9e,7,34,5,8,1,24,0xb8,1,34,2,8,2};
  FILE *f=fopen(path,"w");assert(f);fputs("max_resolution=480\n",f);fclose(f);
  assert(find_video(offer,sizeof offer)==2&&selected_video_config==1&&display_width==800&&display_height==480);
+ assert(video_margin_w==184&&video_margin_h==0);
  f=fopen(path,"w");fputs("max_resolution=720\n",f);fclose(f);
  assert(find_video(offer,sizeof offer)==2&&selected_video_config==2&&display_width==1280&&display_height==720);
+ assert(video_margin_w==0&&video_margin_h==0);
  f=fopen(path,"w");fputs("max_resolution=0\n",f);fclose(f);
  assert(find_video(offer,sizeof offer)==2&&selected_video_config==0&&display_width==1920&&display_height==1080);
+ assert(video_margin_w==926&&video_margin_h==0);
  unsigned char only720[]={10,10,8,2,26,6,8,3,34,2,8,2};
  f=fopen(path,"w");fputs("max_resolution=480\n",f);fclose(f);
  assert(find_video(only720,sizeof only720)==2&&selected_video_config==0&&display_height==720);

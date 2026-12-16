@@ -1,0 +1,4 @@
+max_resolution=480
+touch=true
+assist_buttons=false
+auto_start=false

@@ -2,7 +2,31 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+/* Replay the parked Subaru bench matrix against the real kernel header.
+ * All lengths for indices 0..8, then all indices at zero length. */
+static void check_send_string(void){
+ unsigned checks=0;
+ for(unsigned i=0;i<=8;i++){
+  for(unsigned len=0;len<=65535;len++){
+   int expected=i<6 && len<=256 && (len!=0 || i==4) ? (int)len : -1;
+   assert(aa_aoa_length(0x40,52,0,i,len)==expected);
+   assert(aa_aoa_length(0x40,52,1,i,len)<0);
+   assert(aa_aoa_length(0xc0,52,0,i,len)<0);
+   checks+=3;
+  }
+ }
+ for(unsigned i=0;i<=65535;i++){
+  assert(aa_aoa_length(0x40,52,0,i,0)==(i==4 ? 0 : -1));
+  checks++;
+ }
+ assert(checks==1835008);
+ printf("AOA SEND_STRING: %u request checks passed\n",checks);
+ for(unsigned type=0;type<=255;type++)
+  assert(aa_aoa_length(type,52,0,4,0)==(type==0x40 ? 0 : -1));
+}
+
 int main(void){
+ check_send_string();
  assert(aa_aoa_length(0xc0,51,0,0,2)==2);
  assert(aa_aoa_length(0x40,51,0,0,2)<0);
  assert(aa_aoa_length(0xc1,51,0,0,2)<0);

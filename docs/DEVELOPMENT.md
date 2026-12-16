@@ -38,7 +38,7 @@ the pinned Rust image and Debian snapshot packages. The protocol harness reads
 only the Mbed TLS entry of `tooling/sources.lock.json`, verifies SHA-256 before
 unpacking, and reuses the extracted source. Both Cargo lockfiles are enforced.
 Use `JOBS=2 ./scripts/dev all` to reduce memory pressure (default 4).
-Run one command at a time per worktree. Allow several GB for build caches.
+Run one command at a time per worktree. Allow at least 6 GB of disk space for build caches. A quota-limited tmpfs can fill during the receiver build.
 
 ## Isolation and limitations
 

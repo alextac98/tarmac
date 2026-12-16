@@ -1,7 +1,7 @@
 # CarFluxoid
 
 > **Local Impreza fork** · Start with [Linux development and tests](docs/DEVELOPMENT.md).
-> Run `./scripts/dev all` for the local suite. The upstream hardware and release
+> See the [Subaru profile and parked results](docs/IMPREZA.md). Run `./scripts/dev all` for the local suite. The upstream hardware and release
 > instructions below are separate from this workflow.
 
 **Wireless Apple CarPlay over Wired Android Auto — powered by CarFluxoidOS on Raspberry Pi Zero 2 W.**
