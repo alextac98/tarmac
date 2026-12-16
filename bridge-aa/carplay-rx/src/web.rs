@@ -142,18 +142,18 @@ fn diag_json()->String{
  let bridge=bridge_dir();
  let display=read_trimmed(bridge.join("video.sock.display")).map(|s|{
   let p:Vec<&str>=s.split_whitespace().collect();
-  if p.len()>=4 {format!("{}x{} (marges {}x{})",p[0],p[1],p[2],p[3])} else {s}
- }).unwrap_or_else(||"en attente autoradio".into());
+  if p.len()>=4 {format!("{}x{} (margins {}x{})",p[0],p[1],p[2],p[3])} else {s}
+ }).unwrap_or_else(||"Waiting for radio".into());
  let night_mode=match read_trimmed(bridge.join("video.sock.night")).as_deref() {
-  Some("1")=>"nuit",Some("0")=>"jour",_=>"inconnu"
+  Some("1")=>"night",Some("0")=>"day",_=>"unknown"
  };
  let bt_mac=read_trimmed(bridge.join("video.sock.btmac")).unwrap_or_else(||"—".into());
- let gps=read_trimmed(bridge.join("video.sock.gps")).unwrap_or_else(||"aucun fix".into());
- let gps_carplay=read_trimmed(bridge.join("video.sock.gps_cp")).unwrap_or_else(||"non demandé".into());
+ let gps=read_trimmed(bridge.join("video.sock.gps")).unwrap_or_else(||"No fix".into());
+ let gps_carplay=read_trimmed(bridge.join("video.sock.gps_cp")).unwrap_or_else(||"Not requested".into());
  let guidance=read_trimmed(bridge.join("video.sock.guidance.fmt")).map(|s|{
   let p:Vec<&str>=s.split_whitespace().collect();
-  if p.len()>=2 {format!("{} Hz {}",p[0],if p[1]=="1"{"mono"}else{"stéréo"})} else {s}
- }).unwrap_or_else(||"inactif".into());
+  if p.len()>=2 {format!("{} Hz {}",p[0],if p[1]=="1"{"mono"}else{"stereo"})} else {s}
+ }).unwrap_or_else(||"inactive".into());
  let carplay_active=bridge.join("video.sock.touch").exists();
  let airplay_active=bridge.join("video.sock.airplay").exists();
  let usb_online=read_trimmed("/sys/module/aa_bulk/parameters/usb_online").unwrap_or_else(||"—".into());
@@ -179,7 +179,7 @@ fn read_logs(query:&str)->String{
   "dashboard"=>("carfluxoid-dashboard.log",PathBuf::from("/var/log/carfluxoid-dashboard.log")),
   _=>("car-diag.prev.log",diag_dir().join("car-diag.prev.log")),
  };
- read_tail(&path,MAX_LOG_BYTES).unwrap_or_else(||format!("Aucun log disponible pour {label} ({}).\n",path.display()))
+ read_tail(&path,MAX_LOG_BYTES).unwrap_or_else(||format!("No log available for {label} ({}).\n",path.display()))
 }
 fn validate_tar_entries(listing:&str)->Result<(),&'static str>{
  let mut count=0usize;
@@ -187,48 +187,48 @@ fn validate_tar_entries(listing:&str)->Result<(),&'static str>{
   let entry=raw.trim();
   if entry.is_empty(){continue;}
   count+=1;
-  if entry.starts_with('/')||entry.split('/').any(|part|part==".."){return Err("Archive rejetée : chemin non autorisé.");}
+  if entry.starts_with('/')||entry.split('/').any(|part|part==".."){return Err("Archive contains a disallowed path.");}
  }
- if count==0{return Err("Archive vide.");}
+ if count==0{return Err("Empty archive.");}
  Ok(())
 }
 fn handle_ota(body:&[u8])->Result<String,String>{
  if body.len()<32||body[0]!=0x1f||body[1]!=0x8b{
-  return Err("Fichier invalide : sélectionnez une archive .tar.gz CarFluxoid.".into());
+  return Err("Choose a valid CarFluxoid .tar.gz archive.".into());
  }
  let stamp=SystemTime::now().duration_since(UNIX_EPOCH).map(|d|d.as_millis()).unwrap_or(0);
  let stage=PathBuf::from(format!("/tmp/carfluxoid-ota-{}-{stamp}",std::process::id()));
- std::fs::create_dir_all(&stage).map_err(|e|format!("Création dossier temporaire impossible : {e}"))?;
+ std::fs::create_dir_all(&stage).map_err(|e|format!("Cannot create temporary directory · {e}"))?;
  let result=(||->Result<(PathBuf,PathBuf),String>{
   let archive=stage.join("bundle.tar.gz");
-  std::fs::write(&archive,body).map_err(|e|format!("Écriture archive impossible : {e}"))?;
-  let list=Command::new("tar").args(["-tzf"]).arg(&archive).output().map_err(|e|format!("tar indisponible : {e}"))?;
-  if !list.status.success(){return Err("Archive .tar.gz corrompue ou illisible.".into());}
+  std::fs::write(&archive,body).map_err(|e|format!("Cannot write archive · {e}"))?;
+  let list=Command::new("tar").args(["-tzf"]).arg(&archive).output().map_err(|e|format!("tar unavailable · {e}"))?;
+  if !list.status.success(){return Err("Damaged or unreadable .tar.gz archive.".into());}
   validate_tar_entries(&String::from_utf8_lossy(&list.stdout)).map_err(|e|e.to_string())?;
   let extract_dir=stage.join("extracted");
-  std::fs::create_dir_all(&extract_dir).map_err(|e|format!("Création dossier extraction impossible : {e}"))?;
+  std::fs::create_dir_all(&extract_dir).map_err(|e|format!("Cannot create extraction directory · {e}"))?;
   let ex=Command::new("tar").args(["-xzf"]).arg(&archive).args(["--no-same-owner","--no-same-permissions","-C"]).arg(&extract_dir).output()
-   .map_err(|e|format!("Extraction impossible : {e}"))?;
-  if !ex.status.success(){return Err(format!("Échec extraction : {}",String::from_utf8_lossy(&ex.stderr).trim()));}
+   .map_err(|e|format!("Cannot extract files · {e}"))?;
+  if !ex.status.success(){return Err(format!("Extraction failed · {}",String::from_utf8_lossy(&ex.stderr).trim()));}
   let bundle_dir=if extract_dir.join("install-dashboard.sh").is_file() {
    extract_dir
   }else if extract_dir.join("update-bundle/install-dashboard.sh").is_file() {
    extract_dir.join("update-bundle")
   }else{
-   return Err("install-dashboard.sh introuvable dans l'archive.".into());
+   return Err("install-dashboard.sh missing from archive.".into());
   };
-  if !bundle_dir.join("SHA256SUMS").is_file(){return Err("SHA256SUMS introuvable dans l'archive.".into());}
+  if !bundle_dir.join("SHA256SUMS").is_file(){return Err("SHA256SUMS missing from archive.".into());}
   let chk=Command::new("sha256sum").args(["-c","SHA256SUMS"]).current_dir(&bundle_dir).output()
-   .map_err(|e|format!("sha256sum indisponible : {e}"))?;
+   .map_err(|e|format!("sha256sum unavailable · {e}"))?;
   if !chk.status.success(){
-   return Err(format!("Vérification SHA256 échouée :\n{}",String::from_utf8_lossy(&chk.stdout).trim()));
+   return Err(format!("SHA-256 verification failed.\n{}",String::from_utf8_lossy(&chk.stdout).trim()));
   }
   let bin=bundle_dir.join("catplay-aa-rx");
   if bin.is_file(){
    use std::os::unix::fs::PermissionsExt;
    let _=std::fs::set_permissions(&bin,std::fs::Permissions::from_mode(0o755));
-   let st=Command::new(&bin).arg("--self-test").output().map_err(|e|format!("Auto-test binaire impossible : {e}"))?;
-   if !st.status.success(){return Err(format!("Auto-test binaire échoué (architecture incompatible ?) : {}",String::from_utf8_lossy(&st.stderr).trim()));}
+   let st=Command::new(&bin).arg("--self-test").output().map_err(|e|format!("Cannot run self-test · {e}"))?;
+   if !st.status.success(){return Err(format!("Self-test failed. Check the target architecture. {}",String::from_utf8_lossy(&st.stderr).trim()));}
   }
   Ok((stage.clone(),bundle_dir))
  })();
@@ -239,8 +239,8 @@ fn handle_ota(body:&[u8])->Result<String,String>{
    let cmd=format!("sleep 1; sh '{}' > /tmp/carfluxoid-ota.log 2>&1; rm -rf '{}'",script.display(),stage_dir.display());
    Command::new("sh").args(["-c",&format!("nohup sh -c \"{cmd}\" >/dev/null 2>&1 &")])
     .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-    .spawn().map_err(|e|{let _=std::fs::remove_dir_all(&stage_dir);format!("Lancement installateur impossible : {e}")})?;
-   Ok("Mise à jour vérifiée (SHA256 + auto-test OK). Installation et redémarrage en cours (patientez ~15 s)…".into())
+    .spawn().map_err(|e|{let _=std::fs::remove_dir_all(&stage_dir);format!("Cannot launch installer · {e}")})?;
+   Ok("Checksums matched. Installing and restarting…".into())
   }
  }
 }
@@ -272,7 +272,7 @@ fn handle(mut s:TcpStream)->std::io::Result<()>{
  let size=header.lines().filter_map(|l|l.split_once(':')).find(|(k,_)|k.eq_ignore_ascii_case("content-length")).and_then(|(_,v)|v.trim().parse::<usize>().ok()).unwrap_or(0);
  let is_ota=method=="POST"&&path=="/ota";
  let max_size=if is_ota {MAX_OTA_BYTES} else {128*1024};
- if size>max_size{reply(&mut s,"413 Payload Too Large","text/plain",if is_ota {b"Archive OTA: 24 Mio maximum"} else {b"PNG: 128 Kio maximum"});return Ok(());}
+ if size>max_size{reply(&mut s,"413 Payload Too Large","text/plain",if is_ota {b"OTA archive limit is 24 MiB"} else {b"PNG limit is 128 KiB"});return Ok(());}
  if is_ota{let _=s.set_read_timeout(Some(Duration::from_secs(120)));}
  while data.len()-end<size{let n=s.read(&mut block)?;if n==0{return Ok(());}data.extend_from_slice(&block[..n]);}
  let body=&data[end..end+size];
@@ -291,14 +291,14 @@ fn handle(mut s:TcpStream)->std::io::Result<()>{
    }
   },
   ("PUT","/options")=>{
-   if body.len()>1024||std::str::from_utf8(body).ok().and_then(|s|parse_options(s).ok()).is_none(){reply(&mut s,"400 Bad Request","text/plain",b"Options invalides");}
-   else{match save("options.txt",body){Ok(())=>reply(&mut s,"200 OK","text/plain",b"OK"),Err(e)=>{eprintln!("WEB_SETTINGS_SAVE options: {e}");reply(&mut s,"507 Insufficient Storage","text/plain",b"Enregistrement impossible")}}}
+   if body.len()>1024||std::str::from_utf8(body).ok().and_then(|s|parse_options(s).ok()).is_none(){reply(&mut s,"400 Bad Request","text/plain",b"Invalid options");}
+   else{match save("options.txt",body){Ok(())=>reply(&mut s,"200 OK","text/plain",b"OK"),Err(e)=>{eprintln!("WEB_SETTINGS_SAVE options: {e}");reply(&mut s,"507 Insufficient Storage","text/plain",b"Could not save settings")}}}
   },
   ("GET","/logo.png")=>reply(&mut s,"200 OK","image/png",&logo().0),
   ("PUT","/name")|("PUT","/logo.png")=>{
    let valid=if path=="/name"{std::str::from_utf8(body).map(valid_name).unwrap_or(false)}else{decode_logo(body).is_some()};
-   if !valid{reply(&mut s,"400 Bad Request","text/plain; charset=utf-8",b"Nom: 1 a 32 caracteres. Logo: PNG carre 64 a 512 pixels, 128 Kio maximum.");}
-   else{match save(if path=="/name"{"name.txt"}else{"logo.png"},body){Ok(())=>reply(&mut s,"200 OK","text/plain",b"OK"),Err(e)=>{eprintln!("WEB_SETTINGS_SAVE {path}: {e}");reply(&mut s,"507 Insufficient Storage","text/plain",b"Ecriture impossible; ancien reglage conserve")}}}
+   if !valid{reply(&mut s,"400 Bad Request","text/plain; charset=utf-8",b"Use a 1-32 character name and a square PNG from 64 to 512 pixels up to 128 KiB.");}
+   else{match save(if path=="/name"{"name.txt"}else{"logo.png"},body){Ok(())=>reply(&mut s,"200 OK","text/plain",b"OK"),Err(e)=>{eprintln!("WEB_SETTINGS_SAVE {path}: {e}");reply(&mut s,"507 Insufficient Storage","text/plain",b"Could not save. Previous setting retained.")}}}
   },
   ("POST","/reset")=>{let _=std::fs::remove_file(dir().join("logo.png"));let _=std::fs::remove_file(dir().join("name.txt"));let _=std::fs::remove_file(dir().join("options.txt"));reply(&mut s,"200 OK","text/plain",b"OK");},
   ("OPTIONS",_)=>reply(&mut s,"204 No Content","text/plain",b""),
@@ -311,7 +311,7 @@ fn handle(mut s:TcpStream)->std::io::Result<()>{
    }
   },
   ("POST","/api/obd/connect")=>{
-   match extract_mac_body(body).ok_or_else(||"MAC Bluetooth invalide.".to_string()).and_then(|m|crate::obd::request_connect(&m)){
+   match extract_mac_body(body).ok_or_else(||"Invalid Bluetooth address.".to_string()).and_then(|m|crate::obd::request_connect(&m)){
     Ok(())=>reply(&mut s,"200 OK","application/json; charset=utf-8",crate::obd::live_json().as_bytes()),
     Err(err)=>reply(&mut s,"400 Bad Request","text/plain; charset=utf-8",err.as_bytes()),
    }
@@ -330,17 +330,17 @@ fn handle(mut s:TcpStream)->std::io::Result<()>{
   ("POST","/api/alert/test")=>{
    let kind=query.split('&').find_map(|p|p.strip_prefix("kind=")).unwrap_or("fap");
    let payload=match kind{
-    "warm"=>"info|MOTEUR À TEMPÉRATURE|Liquide de refroidissement à 80 °C · Moteur prêt\n",
-    "overheat"=>"critical|SURCHAUFFE MOTEUR !|Température eau critique : 104 °C · Ralentissez !\n",
-    "dtc"=>"critical|NOUVEAU DÉFAUT : P0401|Débit EGR insuffisant (vanne encrassée)\n",
-    _=>"critical|RÉGÉNÉRATION FAP EN COURS|Échappement 624 °C · Ne coupez pas le moteur !\n",
+    "warm"=>"info|ENGINE WARM|Coolant 176 °F\n",
+    "overheat"=>"critical|ENGINE OVERHEATING|Coolant 219 °F · Slow down\n",
+    "dtc"=>"critical|NEW TROUBLE CODE · P0401|Insufficient EGR flow\n",
+    _=>"critical|DPF REGENERATION|Exhaust 1155 °F\n",
    };
    let dst=bridge_dir().join("alert-test.txt");
    let _=std::fs::write(&dst,payload);
    reply(&mut s,"200 OK","application/json; charset=utf-8",br#"{"ok":true}"#);
   },
   ("POST","/api/time")=>{
-   match extract_unix_body(body).ok_or_else(||"Timestamp unix invalide.".to_string()).and_then(crate::obd::sync_system_time){
+   match extract_unix_body(body).ok_or_else(||"Invalid Unix timestamp.".to_string()).and_then(crate::obd::sync_system_time){
     Ok(ts)=>reply(&mut s,"200 OK","application/json; charset=utf-8",format!(r#"{{"unix":{ts}}}"#).as_bytes()),
     Err(err)=>reply(&mut s,"400 Bad Request","text/plain; charset=utf-8",err.as_bytes()),
    }

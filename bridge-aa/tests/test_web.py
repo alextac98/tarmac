@@ -59,7 +59,10 @@ try:
  assert req('PUT','/name','bad\nname')[0]==400
  assert req('PUT','/name','Fiat',{'Origin':'http://other.invalid'})[0]==403
  assert req('GET','/name')==(200,b'Peugeot')
- assert req('GET','/')[0]==200
+ st,page=req('GET','/')
+ assert st==200 and b'lang="en-US"' in page and b'Display and controls' in page
+ assert b'Live status' in page and b'Vehicle logs' in page
+ assert b'Live OBD-II Simulator' in req('GET','/sim')[1]
  defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True}
  assert json.loads(req('GET','/options')[1])==defaults
  profile=Path(__file__).resolve().parents[2]/'profiles/subaru-impreza-rs/options.txt'
@@ -68,15 +71,15 @@ try:
  assert req('PUT','/options','sidebar=right\nreturn_button=false\ntouch=false\nfps=15\ntheme=night\nassist_buttons=false\nmax_resolution=480\nscale_percent=125\ninset_top=0\ninset_bottom=40\nh264_poc2=0\nauto_start=false')[0]==200
  chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False}
  assert json.loads(req('GET','/options')[1])==chosen
- assert req('PUT','/options','fps=99')[0]==400
+ assert req('PUT','/options','fps=99')==(400,b'Invalid options')
  assert req('PUT','/options','inset_bottom=900')[0]==400
  assert json.loads(req('GET','/options')[1])==chosen
  # Diagnostic, logs and OTA validation endpoints.
  st,diag_raw=req('GET','/diag');assert st==200
  diag=json.loads(diag_raw)
  assert diag['version'] and diag['build'] and diag['slot']
- assert diag['display']=='800x480 (marges 0x32)'
- assert diag['night_mode']=='nuit'
+ assert diag['display']=='800x480 (margins 0x32)'
+ assert diag['night_mode']=='night'
  assert diag['bt_mac']=='02:11:22:33:44:55'
  assert diag['gps']=='48.85660,2.35220 36 km/h'
  assert diag['guidance']=='16000 Hz mono'

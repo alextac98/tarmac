@@ -30,6 +30,7 @@ image=carfluxoid-impreza-receiver:dev
 docker build -q -t "$image" - < tooling/receiver.Dockerfile
 run=(docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL
      --security-opt no-new-privileges --read-only --tmpfs /tmp:exec
+     -e CARFLUXOID_VERSION="$(cat VERSION)" -e CARFLUXOID_BUILD=local
      -v "$src:/input:ro,Z" -v "$cache:/cache:Z" -e CARGO_BUILD_JOBS="${JOBS:-4}")
 manifest=bridge-aa/carplay-rx/Cargo.toml
 # Only dependency retrieval needs egress. Run build scripts and the HTTP integration

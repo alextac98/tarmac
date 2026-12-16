@@ -312,7 +312,7 @@ impl GpsHub {
             log::warn!("CP_GPS_TX failed: {err:?}");
         } else {
             if count == 0 || (count + 1).is_multiple_of(10) {
-                Self::write_status(status_path.as_deref(), &format!("Actif ({} trames)", count + 1));
+                Self::write_status(status_path.as_deref(), &format!("Active ({} frames)", count + 1));
             }
             if count.is_multiple_of(60) {
                 eprintln!(
@@ -374,7 +374,7 @@ impl GpsHub {
                 "CP_GPS_SUBSCRIBED gpgga={} gprmc={} pascd={}",
                 inner.want_gpgga, inner.want_gprmc, inner.want_pascd
             );
-            Self::write_status(inner.status_path.as_deref(), "Abonné (en attente fix)");
+            Self::write_status(inner.status_path.as_deref(), "Waiting for GPS fix");
             inner
                 .last_loc
                 .filter(|(_, at)| at.elapsed() <= Duration::from_secs(5))
@@ -391,7 +391,7 @@ impl GpsHub {
         inner.want_gpgga = false;
         inner.want_gprmc = false;
         inner.want_pascd = false;
-        Self::write_status(inner.status_path.as_deref(), "Arrêté par iPhone");
+        Self::write_status(inner.status_path.as_deref(), "Stopped by iPhone");
         eprintln!("CP_GPS_UNSUBSCRIBED");
     }
 
@@ -619,7 +619,7 @@ impl GpsIap2Session {
 #[async_trait]
 impl CsmSession for GpsIap2Session {
     async fn start(&mut self, _handle: CsmClientHandleRef) -> CsmSessionResult<()> {
-        self.hub.set_status("iAP2 démarré");
+        self.hub.set_status("iAP2 started");
         eprintln!("CP_IAP2_STARTED");
         Ok(())
     }
@@ -656,7 +656,7 @@ impl CsmSession for GpsIap2Session {
         let mut accepted = false;
         if ClientSessionHelper::handle_id(&packet, handle.clone(), &mut accepted, &self.id).await? {
             if accepted {
-                self.hub.set_status("Identifié (en attente iPhone)");
+                self.hub.set_status("Waiting for iPhone");
                 eprintln!("CP_IAP2_IDENTIFIED gps=enabled now_playing=enabled");
                 if !self.now_playing_started {
                     self.now_playing_started = true;

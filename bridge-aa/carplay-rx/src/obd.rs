@@ -1,5 +1,5 @@
 //! OBD-II (ELM327 / Vgate iCar Pro BLE & Classic RFCOMM) telemetry, Diesel MultiJet
-//! consumption estimator, French DTC decoder, and automatic GPS+OBD trip recorder.
+//! consumption estimator, English and French DTC decoder, and automatic GPS+OBD trip recorder.
 
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
@@ -59,7 +59,10 @@ pub struct GpsFix {
 pub struct DtcCode {
     pub code: String,
     pub pending: bool,
+    // Retain the legacy field for existing clients and saved trips.
     pub description_fr: String,
+    #[serde(default)]
+    pub description_en: String,
     pub severity: String,
 }
 
@@ -588,6 +591,7 @@ pub fn parse_dtcs(raw: &str, mode_reply: u8, pending: bool) -> Vec<DtcCode> {
         if seen.insert(code.clone()) {
             let (desc, sev) = describe_dtc_fr(&code);
             out.push(DtcCode {
+                description_en: carfluxoid_dashboard_ui::state::describe_dtc(&code).into(),
                 code,
                 pending,
                 description_fr: desc.to_string(),
@@ -664,6 +668,7 @@ pub fn parse_uds_1902(raw: &str) -> Vec<DtcCode> {
         if seen.insert(code.clone()) {
             let (desc, sev) = describe_dtc_fr(&code);
             out.push(DtcCode {
+                description_en: carfluxoid_dashboard_ui::state::describe_dtc(&code).into(),
                 code,
                 pending: !confirmed,
                 description_fr: desc.to_string(),
@@ -1327,7 +1332,7 @@ pub fn devices_json() -> String {
 }
 
 pub fn request_connect(mac: &str) -> Result<(), String> {
-    let norm = valid_mac(mac).ok_or_else(|| "Adresse MAC Bluetooth invalide.".to_string())?;
+    let norm = valid_mac(mac).ok_or_else(|| "Invalid Bluetooth address.".to_string())?;
     save_mac(Some(&norm));
     let svc = service();
     {
@@ -1443,7 +1448,7 @@ pub fn apply_simulated_json(body: &[u8]) -> Result<String, String> {
     if body.len() > 16 * 1024 {
         return Err("Payload simulation trop grand.".into());
     }
-    let sim: SimPayload = serde_json::from_slice(body).map_err(|e| format!("JSON invalide: {e}"))?;
+    let sim: SimPayload = serde_json::from_slice(body).map_err(|e| format!("Invalid JSON · {e}"))?;
     let svc = service();
     *svc.sim_until.lock().unwrap() = Some(Instant::now() + Duration::from_secs(15));
     let mut live = svc.live.lock().unwrap();
@@ -3685,6 +3690,7 @@ mod tests {
         assert_eq!(dtcs.len(), 2);
         assert_eq!(dtcs[0].code, "P0401");
         assert!(dtcs[0].description_fr.contains("EGR"));
+        assert_eq!(dtcs[0].description_en, "Insufficient EGR flow");
         assert_eq!(dtcs[1].code, "P2463");
         assert_eq!(dtcs[1].severity, "critical");
     }

@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en-US">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>CarFluxoid · Simulateur OBD-II Live (RPi)</title>
+<title>CarFluxoid · Live OBD-II Simulator (RPi)</title>
 <style>
   :root{
     color-scheme:dark;
@@ -75,44 +75,44 @@
 </head>
 <body>
   <div class="top">
-    <h1>Simulateur OBD-II Live</h1>
-    <a class="back" href="/">← Réglages</a>
+    <h1>Live OBD-II Simulator</h1>
+    <a class="back" href="/">← Settings</a>
   </div>
   <div class="sub">
-    Injecte en direct dans le Raspberry Pi → écran Uconnect <strong>OBD Sport</strong> + App iPhone.<br>
-    <span id="liveBadge" class="pill">● Envoi actif</span>
+    Sends simulated data to the <strong>Performance</strong> dashboard and iPhone app.<br>
+    <span id="liveBadge" class="pill">● Sending data</span>
     <span id="rttInfo" style="margin-left:8px;font-family:ui-monospace,Menlo,monospace">— ms</span>
   </div>
 
   <div class="card">
     <div class="hud">
-      <div><div class="k">Vitesse</div><div class="v blue" id="spd">0</div></div>
-      <div><div class="k">Régime</div><div class="v" id="rpm">820</div></div>
-      <div><div class="k">Rapport</div><div class="v accent" id="gear">N</div></div>
-      <div><div class="k">Turbo</div><div class="v amber" id="boost">+0.00</div></div>
+      <div><div class="k">Speed (mph)</div><div class="v blue" id="spd">0</div></div>
+      <div><div class="k">RPM</div><div class="v" id="rpm">820</div></div>
+      <div><div class="k">Gear</div><div class="v accent" id="gear">N</div></div>
+      <div><div class="k">Boost (psi)</div><div class="v amber" id="boost">+0.00</div></div>
     </div>
-    <div class="hint" id="subHud">0 ch · 0 Nm · λ 5.00 · Conso —</div>
+    <div class="hint" id="subHud">0 hp · 0 lb-ft · λ 5.00 · MPG —</div>
   </div>
 
   <div class="card">
     <div class="pedals">
-      <button class="pedal gas" id="btnGas" type="button">⚡ ACCÉLÉRER</button>
-      <button class="pedal brk" id="btnBrk" type="button">🛑 FREINER</button>
+      <button class="pedal gas" id="btnGas" type="button">⚡ ACCELERATE</button>
+      <button class="pedal brk" id="btnBrk" type="button">🛑 BRAKE</button>
     </div>
     <div class="toggles" style="margin-bottom:10px">
-      <button class="tbtn" id="bDemo" type="button">▶ Auto-Démo (V1→V6)</button>
-      <button class="tbtn danger" id="bStop" type="button">⏹ Stop → Vgate réel</button>
+      <button class="tbtn" id="bDemo" type="button">▶ Auto demo (1–6)</button>
+      <button class="tbtn danger" id="bStop" type="button">⏹ Stop simulation</button>
     </div>
-    <div class="row"><span>Accélérateur maintenu</span><strong id="vThr">0 %</strong></div>
+    <div class="row"><span>Throttle</span><strong id="vThr">0 %</strong></div>
     <input type="range" id="sThr" min="0" max="100" value="0">
-    <div class="row"><span>Carburant PID 012F (+20% = test auto-plein)</span><strong id="vFuel">64 %</strong></div>
+    <div class="row"><span>Fuel level (raise by 20% to simulate refueling)</span><strong id="vFuel">64 %</strong></div>
     <input type="range" id="sFuel" min="0" max="100" value="64">
-    <div class="row"><span>Température eau moteur</span><strong id="vCool">88 °C</strong></div>
+    <div class="row"><span>Coolant temperature</span><strong id="vCool">190 °F</strong></div>
     <input type="range" id="sCool" min="20" max="110" value="88">
   </div>
 
   <div class="card">
-    <div class="row"><span>Boîte 6 vitesses MultiJet</span><strong id="vGearMode">Auto</strong></div>
+    <div class="row"><span>MultiJet six-speed simulation</span><strong id="vGearMode">Auto</strong></div>
     <div class="gears" id="gearBar">
       <button class="gbtn active" data-g="auto" type="button">Auto</button>
       <button class="gbtn" data-g="0" type="button">N</button>
@@ -124,20 +124,20 @@
       <button class="gbtn" data-g="6" type="button">6</button>
     </div>
     <div class="toggles" style="margin-top:10px">
-      <button class="tbtn warn" id="bRegen" type="button">🔥 Régén FAP : OFF</button>
-      <button class="tbtn" id="bRefuel" type="button">⛽ Simuler +25% plein</button>
+      <button class="tbtn warn" id="bRegen" type="button">🔥 DPF regeneration · OFF</button>
+      <button class="tbtn" id="bRefuel" type="button">⛽ Add 25% fuel</button>
     </div>
     <div class="toggles" style="margin-top:8px">
-      <button class="tbtn danger" id="bFlashFap" type="button">🚨 Flash FAP sur CarPlay</button>
-      <button class="tbtn" id="bFlashWarm" type="button">✅ Flash 80 °C sur CarPlay</button>
+      <button class="tbtn danger" id="bFlashFap" type="button">🚨 Test DPF alert</button>
+      <button class="tbtn" id="bFlashWarm" type="button">✅ Test warm engine alert</button>
     </div>
-    <div class="row" style="margin-top:10px"><span>Cadence d'envoi vers le Pi</span><strong id="vRate">5 Hz (200 ms)</strong></div>
+    <div class="row" style="margin-top:10px"><span>Send rate</span><strong id="vRate">5 Hz (200 ms)</strong></div>
     <div class="rates" id="rateBar">
       <button class="rbtn" data-ms="500" type="button">2 Hz</button>
       <button class="rbtn active" data-ms="200" type="button">5 Hz</button>
       <button class="rbtn" data-ms="125" type="button">8 Hz</button>
     </div>
-    <div class="hint">Clavier Mac : ↑/Z Gaz · ↓/S Frein · 0-6 Rapport · Espace Stop</div>
+    <div class="hint">↑/W Gas · ↓/S Brake · 0–6 Gear · Space Stop</div>
   </div>
 
 <script>
@@ -166,7 +166,7 @@ bindHold($('btnBrk'),'brkHeld');
 
 function syncDemoBtn(){
   $('bDemo').classList.toggle('on',st.demo);
-  $('bDemo').textContent=st.demo?'⏸ Auto-Démo : ACTIVE':'▶ Auto-Démo (V1→V6)';
+  $('bDemo').textContent=st.demo?'⏸ Demo active':'▶ Auto demo (1–6)';
 }
 $('bDemo').onclick=()=>{
   st.demo=!st.demo;
@@ -178,18 +178,18 @@ $('bDemo').onclick=()=>{
 $('bStop').onclick=async()=>{
   st.running=false;st.demo=false;st.gasHeld=false;st.brkHeld=false;st.thrSlider=0;$('sThr').value='0';$('vThr').textContent='0 %';
   syncDemoBtn();
-  $('liveBadge').textContent='○ Arrêté (Vgate réel)';
+  $('liveBadge').textContent='○ Simulation stopped';
   $('liveBadge').classList.add('off');
   try{await fetch('/api/obd/sim/stop',{method:'POST'});}catch{}
 };
 
 $('sThr').oninput=e=>{st.thrSlider=+e.target.value;$('vThr').textContent=st.thrSlider+' %';st.running=true;};
 $('sFuel').oninput=e=>{st.fuel=+e.target.value;$('vFuel').textContent=Math.round(st.fuel)+' %';st.running=true;};
-$('sCool').oninput=e=>{st.coolant=+e.target.value;$('vCool').textContent=st.coolant+' °C';st.running=true;};
+$('sCool').oninput=e=>{st.coolant=+e.target.value;$('vCool').textContent=Math.round(st.coolant*1.8+32)+' °F';st.running=true;};
 $('bRegen').onclick=()=>{
   st.regen=!st.regen;st.running=true;
   $('bRegen').classList.toggle('on',st.regen);
-  $('bRegen').textContent='🔥 Régén FAP : '+(st.regen?'ON (620 °C)':'OFF');
+  $('bRegen').textContent='🔥 DPF regeneration · '+(st.regen?'ON (1148 °F)':'OFF');
 };
 $('bRefuel').onclick=()=>{
   st.fuel=Math.min(100,st.fuel+25);
@@ -205,7 +205,7 @@ function updateGearBtns(){
     const v=b.dataset.g;
     b.classList.toggle('active',(st.autoGear&&v==='auto')||(!st.autoGear&&+v===st.gear));
   });
-  $('vGearMode').textContent=st.autoGear?'Auto':(st.gear===0?'Neutre':'Manuel V'+st.gear);
+  $('vGearMode').textContent=st.autoGear?'Auto':(st.gear===0?'Neutral':'Manual gear '+st.gear);
 }
 document.querySelectorAll('#gearBar .gbtn').forEach(b=>b.onclick=()=>{
   st.running=true;
@@ -221,13 +221,13 @@ document.querySelectorAll('#rateBar .rbtn').forEach(b=>b.onclick=()=>{
 });
 
 window.addEventListener('keydown',e=>{
-  if(e.key==='ArrowUp'||e.key==='z'||e.key==='Z'){setHold($('btnGas'),'gasHeld',true);}
+  if(e.key==='ArrowUp'||e.key==='w'||e.key==='W'){setHold($('btnGas'),'gasHeld',true);}
   if(e.key==='ArrowDown'||e.key==='s'||e.key==='S'){setHold($('btnBrk'),'brkHeld',true);}
   if(e.key===' '){st.speed=0;st.rpm=820;st.gear=0;st.thrSlider=0;$('sThr').value='0';$('vThr').textContent='0 %';}
   if(e.key>='0'&&e.key<='6'){st.autoGear=false;st.gear=+e.key;updateGearBtns();}
 });
 window.addEventListener('keyup',e=>{
-  if(e.key==='ArrowUp'||e.key==='z'||e.key==='Z'){setHold($('btnGas'),'gasHeld',false);}
+  if(e.key==='ArrowUp'||e.key==='w'||e.key==='W'){setHold($('btnGas'),'gasHeld',false);}
   if(e.key==='ArrowDown'||e.key==='s'||e.key==='S'){setHold($('btnBrk'),'brkHeld',false);}
 });
 
@@ -302,14 +302,14 @@ function stepPhysics(){
   const gearStr=st.gear===0?'N':String(st.gear);
 
   // Update HUD locally at 30fps
-  $('spd').textContent=Math.round(st.speed);
+  $('spd').textContent=Math.round(st.speed/1.609344);
   $('rpm').textContent=Math.round(st.rpm);
   let shiftArrow='';
   if(st.gear>=1&&st.gear<=5&&st.rpm>=2450)shiftArrow=' ▲';
   else if(st.gear>=2&&st.speed>=12&&st.rpm<=1250)shiftArrow=' ▼';
   $('gear').textContent=gearStr+shiftArrow;
-  $('boost').textContent=(st.boost>=0?'+':'')+st.boost.toFixed(2);
-  $('subHud').textContent=`${Math.round(hp)} ch · ${Math.round(nm)} Nm · λ ${lam.toFixed(2)} · Conso ${l100===null?'—':l100.toFixed(1)+' L/100'}`;
+  $('boost').textContent=(st.boost>=0?'+':'')+(st.boost*14.503774).toFixed(1);
+  $('subHud').textContent=`${Math.round(hp)} hp · ${Math.round(nm*0.737562)} lb-ft · λ ${lam.toFixed(2)} · MPG ${l100>0?(235.214583/l100).toFixed(1):'—'}`;
 
   if(st.running&&!st.inFlight&&now-st.lastTx>=st.rateMs){
     st.lastTx=now;
@@ -358,14 +358,14 @@ function stepPhysics(){
         st.txCount=0;st.txWindowStart=performance.now();
       }
       if(r.ok){
-        $('liveBadge').textContent='● Envoi RPi actif';
+        $('liveBadge').textContent='● Sending data to Pi';
         $('liveBadge').classList.remove('off');
         $('rttInfo').textContent=`${st.rtt} ms · ${st.txHz||'—'} Hz`;
       }else{
-        $('liveBadge').textContent='⚠ Erreur HTTP '+r.status;
+        $('liveBadge').textContent='⚠ HTTP error '+r.status;
       }
     }).catch(()=>{
-      $('liveBadge').textContent='⚠ Pi hors ligne';
+      $('liveBadge').textContent='⚠ Pi offline';
       $('liveBadge').classList.add('off');
     }).finally(()=>{st.inFlight=false;});
   }
