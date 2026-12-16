@@ -14,6 +14,51 @@ use std::{
 
 const VALID_SIZES: [(u32, u32); 3] = [(800, 480), (1280, 720), (1920, 1080)];
 
+/// AA reports total margins in physical pixels, split across opposite edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayGeometry {
+    pub width: u32,
+    pub height: u32,
+    margin_w: u32,
+    margin_h: u32,
+}
+
+impl Default for DisplayGeometry {
+    fn default() -> Self {
+        Self { width: 800, height: 480, margin_w: 0, margin_h: 0 }
+    }
+}
+
+impl DisplayGeometry {
+    pub fn parse(description: &str) -> Self {
+        let mut fields = description.split_whitespace().map(|s| s.parse::<u32>().ok());
+        let (Some(Some(width)), Some(Some(height))) = (fields.next(), fields.next()) else {
+            return Self::default();
+        };
+        if !VALID_SIZES.contains(&(width, height)) {
+            return Self::default();
+        }
+        // Discard malformed or implausibly small viewports from a partial update.
+        let (margin_w, margin_h) = match (fields.next(), fields.next()) {
+            (Some(Some(x)), Some(Some(y))) if x <= width - 320 && y <= height - 240 => (x, y),
+            _ => (0, 0),
+        };
+        Self { width, height, margin_w, margin_h }
+    }
+
+    pub fn scale(self) -> f32 {
+        // The native 16:9 layout spans 800 x 450 logical pixels. Keep at least
+        // that much room *inside* the cropped head-unit viewport.
+        ((self.width - self.margin_w) as f32 / 800.0)
+            .min((self.height - self.margin_h) as f32 / 450.0)
+    }
+
+    pub fn safe_insets(self) -> (f32, f32) {
+        let divisor = 2.0 * self.scale();
+        (self.margin_w as f32 / divisor, self.margin_h as f32 / divisor)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Paths {
     pub settings: PathBuf,
@@ -287,8 +332,8 @@ pub struct DashboardController {
     pub draft: String,
     pub shift: bool,
     pub notice: String,
-    pub size: (u32, u32),
-    pub waiting_key: Option<((u32, u32), String)>,
+    pub display: DisplayGeometry,
+    pub waiting_key: Option<(DisplayGeometry, String)>,
     carplay_job: Option<Child>,
     auto_started_key: Option<(u64, i64, i64)>,
     auto_start_pending: Option<((u64, i64, i64), Instant)>,
@@ -315,7 +360,7 @@ impl DashboardController {
             draft: String::new(),
             shift: false,
             notice: String::new(),
-            size: (800, 480),
+            display: DisplayGeometry::default(),
             waiting_key: None,
             carplay_job: None,
             auto_started_key: None,
@@ -397,41 +442,10 @@ impl DashboardController {
             .filter(|s| !s.is_empty())
     }
 
-    pub fn dimensions(&self) -> (u32, u32) {
-        if let Some(raw) = Self::read_trimmed(&self.paths.bridge.join("video.sock.display")) {
-            let mut parts = raw.split_whitespace();
-            if let (Some(w), Some(h)) = (parts.next(), parts.next()) {
-                if let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>()) {
-                    if VALID_SIZES.contains(&(w, h)) {
-                        return (w, h);
-                    }
-                }
-            }
-        }
-        (800, 480)
-    }
-
-    /// Safe-area insets (per side, in logical 800x480 px) matching CarPlay's CP_VIEW_AREA margins.
-    /// Reads columns 3 & 4 (margin_w, margin_h) from video.sock.display (e.g. "800 480 0 32" -> (0, 16)).
-    pub fn safe_insets(&self) -> (f32, f32) {
-        if let Some(raw) = Self::read_trimmed(&self.paths.bridge.join("video.sock.display")) {
-            let parts: Vec<&str> = raw.split_whitespace().collect();
-            if parts.len() >= 4 {
-                if let (Ok(w), Ok(h), Ok(mw), Ok(mh)) = (
-                    parts[0].parse::<f32>(),
-                    parts[1].parse::<f32>(),
-                    parts[2].parse::<f32>(),
-                    parts[3].parse::<f32>(),
-                ) {
-                    if w > 0.0 && h > 0.0 {
-                        let ix = ((mw * 0.5) * (800.0 / w)).clamp(0.0, 100.0);
-                        let iy = ((mh * 0.5) * (480.0 / h)).clamp(0.0, 80.0);
-                        return (ix, iy);
-                    }
-                }
-            }
-        }
-        (0.0, 0.0)
+    pub fn negotiated_display(&self) -> DisplayGeometry {
+        Self::read_trimmed(&self.paths.bridge.join("video.sock.display"))
+            .map(|s| DisplayGeometry::parse(&s))
+            .unwrap_or_default()
     }
 
     pub fn obd_hud(&self) -> ObdHud {
@@ -1206,7 +1220,7 @@ impl DashboardController {
                 }
             });
 
-        let (w, h) = self.dimensions();
+        let (w, h) = (self.display.width, self.display.height);
         Telemetry {
             version,
             build,
@@ -1347,7 +1361,7 @@ impl DashboardController {
         self.auto_start_pending = None;
         println!("DASHBOARD_AUTO_START head_unit=connected");
         self.start_carplay(false);
-        let (w, h) = self.dimensions();
+        let DisplayGeometry { width: w, height: h, .. } = self.negotiated_display();
         !self
             .paths
             .runtime
@@ -1419,6 +1433,15 @@ pub fn atomic_write(path: &Path, data: &[u8], durable: bool) -> std::io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_geometry_handles_vertical_and_invalid_margins() {
+        let vertical = DisplayGeometry::parse("800 480 0 32");
+        assert_eq!(vertical.safe_insets().1 * vertical.scale(), 16.0);
+        for bad in ["", "800", "0 0", "123 456", "800 480 4", "800 480 900 0", "800 480 0 -4"] {
+            assert_eq!(DisplayGeometry::parse(bad), DisplayGeometry::default());
+        }
+    }
 
     #[test]
     fn validates_radio_names() {

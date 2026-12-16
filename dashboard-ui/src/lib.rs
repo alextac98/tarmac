@@ -24,7 +24,7 @@ use std::{
 };
 
 use slint::{
-    ComponentHandle, LogicalPosition, PhysicalSize, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer,
+    ComponentHandle, PhysicalPosition, PhysicalSize, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer,
     platform::{
         Platform, PlatformError, PointerEventButton, WindowAdapter, WindowEvent,
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
@@ -33,7 +33,7 @@ use slint::{
 
 use crate::{
     h264_align::{align_h264, extract_target_config},
-    state::{DashboardController, Paths, atomic_write},
+    state::{DashboardController, DisplayGeometry, Paths, atomic_write},
 };
 
 slint::include_modules!();
@@ -67,7 +67,7 @@ fn load_logo_image(settings_dir: &Path) -> Option<slint::Image> {
 
 fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     let tel = ctrl.telemetry();
-    let (inset_x, inset_y) = ctrl.safe_insets();
+    let (inset_x, inset_y) = ctrl.display.safe_insets();
     ui.set_waiting_mode(waiting);
     ui.set_active_page(ctrl.active_page.clone().into());
     ui.set_day_mode(ctrl.effective_day_mode(&tel));
@@ -483,17 +483,53 @@ fn wire_callbacks(
     }
 }
 
+fn dispatch_touch(
+    ui: &DashboardWindow,
+    window: &MinimalSoftwareWindow,
+    pixels: &mut [Rgb8Pixel],
+    report: [u8; 5],
+) {
+    let [raw, x_lo, x_hi, y_lo, y_hi] = report;
+    let x = u16::from_le_bytes([x_lo, x_hi]);
+    let y = u16::from_le_bytes([y_lo, y_hi]);
+    let size = window.size();
+    if u32::from(x) >= size.width || u32::from(y) >= size.height {
+        return;
+    }
+    // AA reports full-frame coordinates. Slint places the controls inside the
+    // insets, so neither subtract the margins nor stretch Y independently.
+    let position = PhysicalPosition::new(x.into(), y.into()).to_logical(window.scale_factor());
+    let button = PointerEventButton::Left;
+    let event = match raw & 0x7f {
+        0 => WindowEvent::PointerPressed { position, button },
+        1 => WindowEvent::PointerReleased { position, button },
+        2 => WindowEvent::PointerMoved { position },
+        _ => return,
+    };
+    let waiting = raw & 0x80 != 0;
+    if waiting != ui.get_waiting_mode() {
+        // Keep the same TouchArea alive between press and release.
+        ui.set_waiting_mode(waiting);
+        window.request_redraw();
+        window.draw_if_needed(|r| {
+            r.render(pixels, size.width as usize);
+        });
+    }
+    window.dispatch_event(event);
+}
+
 fn render_rgb24(
     window: &MinimalSoftwareWindow,
-    width: u32,
-    height: u32,
+    display: DisplayGeometry,
     buf: &mut Vec<Rgb8Pixel>,
 ) -> Vec<u8> {
-    let scale = width as f32 / 800.0;
-    window.set_size(PhysicalSize::new(width, height));
+    let (width, height) = (display.width, display.height);
+    // MinimalSoftwareWindow converts physical size to logical size immediately
+    // using its *current* scale. Reversing these events scales the frame twice.
     window.dispatch_event(WindowEvent::ScaleFactorChanged {
-        scale_factor: scale,
+        scale_factor: display.scale(),
     });
+    window.set_size(PhysicalSize::new(width, height));
     slint::platform::update_timers_and_animations();
     buf.resize((width * height) as usize, Rgb8Pixel::new(0, 0, 0));
     window.request_redraw();
@@ -875,13 +911,13 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
                    pixel_buf: &mut Vec<Rgb8Pixel>,
                    cfg_cache: &mut HashMap<(u32, u32), (Vec<u8>, i32)>,
                    encoder: &mut Option<PersistentH264Encoder>| {
-        let (w, h) = ctrl.dimensions();
-        ctrl.size = (w, h);
+        ctrl.display = ctrl.negotiated_display();
+        let (w, h) = (ctrl.display.width, ctrl.display.height);
         let ref_h264 = ctrl.paths.assets.join(format!("attente-{w}x{h}.h264"));
 
         // 1. Render & publish active menu screen
         sync_ui(ui, ctrl, false);
-        let rgb = render_rgb24(window, w, h, pixel_buf);
+        let rgb = render_rgb24(window, ctrl.display, pixel_buf);
         match encode_h264_aligned(&rgb, w, h, &ref_h264, cfg_cache, encoder) {
             Ok(h264) => {
                 let target = ctrl.paths.runtime.join(format!("dashboard-{w}x{h}.h264"));
@@ -893,11 +929,11 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
         }
 
         // 2. Render & publish waiting screen when resolution or BT name changed
-        let wait_key = ((w, h), ctrl.radio_name("bluetooth"));
+        let wait_key = (ctrl.display, ctrl.radio_name("bluetooth"));
         let wait_path = ctrl.paths.runtime.join(format!("dashboard-wait-{w}x{h}.h264"));
         if ctrl.waiting_key.as_ref() != Some(&wait_key) || !wait_path.is_file() {
             sync_ui(ui, ctrl, true);
-            let wait_rgb = render_rgb24(window, w, h, pixel_buf);
+            let wait_rgb = render_rgb24(window, ctrl.display, pixel_buf);
             match encode_h264_aligned(&wait_rgb, w, h, &ref_h264, cfg_cache, encoder) {
                 Ok(h264) => {
                     if let Err(e) = atomic_write(&wait_path, &h264, false) {
@@ -910,7 +946,7 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
             }
             // Restore menu state in Slint tree so touch coordinates always match menu layout
             sync_ui(ui, ctrl, false);
-            let _ = render_rgb24(window, w, h, pixel_buf);
+            let _ = render_rgb24(window, ctrl.display, pixel_buf);
         }
     };
 
@@ -927,45 +963,8 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
     let mut rx = [0u8; 32];
     loop {
         if let Ok(n) = server.recv(&mut rx) {
-            if n == 5 {
-                let raw_action = rx[0];
-                let waiting = (raw_action & 0x80) != 0;
-                let action = raw_action & 0x7f;
-                let px = u16::from_le_bytes([rx[1], rx[2]]) as f32;
-                let py = u16::from_le_bytes([rx[3], rx[4]]) as f32;
-                let (w, h) = ctrl.borrow().size;
-                let lx = px * 800.0 / (w.max(1) as f32);
-                let ly = py * 480.0 / (h.max(1) as f32);
-                let pos = LogicalPosition::new(lx, ly);
-
-                if waiting {
-                    // Dispatch into waiting layout so "Retour au menu" hit-tests cleanly
-                    sync_ui(&ui, &ctrl.borrow(), true);
-                    window.request_redraw();
-                    window.draw_if_needed(|r| {
-                        r.render(&mut pixel_buf, w as usize);
-                    });
-                }
-
-                let event = match action {
-                    0 => Some(WindowEvent::PointerPressed {
-                        position: pos,
-                        button: PointerEventButton::Left,
-                    }),
-                    1 => Some(WindowEvent::PointerReleased {
-                        position: pos,
-                        button: PointerEventButton::Left,
-                    }),
-                    2 => Some(WindowEvent::PointerMoved { position: pos }),
-                    _ => None,
-                };
-                if let Some(ev) = event {
-                    window.dispatch_event(ev);
-                }
-
-                if waiting && !*dirty.borrow() {
-                    sync_ui(&ui, &ctrl.borrow(), false);
-                }
+            if let Ok(report) = rx[..n].try_into() {
+                dispatch_touch(&ui, &window, &mut pixel_buf, report);
             }
         }
 
@@ -978,7 +977,7 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
             if c.maybe_auto_start() {
                 need_publish = true;
             }
-            if c.size != c.dimensions() {
+            if c.display != c.negotiated_display() {
                 need_publish = true;
             }
         }
@@ -1063,7 +1062,12 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
     let window = init_headless_window()?;
     fs::create_dir_all(out_dir).map_err(|e| format!("mkdir {}: {e}", out_dir.display()))?;
 
-    let mut ctrl = DashboardController::new(Paths::default(), true);
+    // Use fixture data even on a system with live settings or telemetry.
+    let mut ctrl = DashboardController::new(Paths {
+        settings: "/dev/null".into(),
+        bridge: "/dev/null".into(),
+        ..Paths::default()
+    }, true);
     ctrl.notice.clear();
 
     let ui = DashboardWindow::new().map_err(|e| format!("DashboardWindow::new: {e}"))?;
@@ -1080,27 +1084,34 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
     }
 
     let mut pixel_buf = Vec::new();
-    let shots: [(&str, &str, bool, bool); 6] = [
-        ("01_home_night.png", "home", false, false),
-        ("02_settings_night.png", "settings", false, false),
-        ("03_network_night.png", "network", false, false),
-        ("04_keyboard_night.png", "keyboard", false, false),
-        ("05_system_night.png", "system", false, false),
-        ("06_waiting_carplay.png", "home", true, false),
+    let shots = [
+        ("01_home_night.png", "home", false, "800 480"),
+        ("02_settings_night.png", "settings", false, "800 480"),
+        ("03_network_night.png", "network", false, "800 480"),
+        ("04_keyboard_night.png", "keyboard", false, "800 480"),
+        ("05_system_night.png", "system", false, "800 480"),
+        ("06_waiting_carplay.png", "home", true, "800 480"),
+        ("07_impreza_480.png", "home", false, "800 480 184 0"),
+        ("08_impreza_wait_480.png", "home", true, "800 480 184 0"),
+        ("09_home_720.png", "home", false, "1280 720"),
+        ("10_impreza_1080.png", "home", false, "1920 1080 926 0"),
+        ("11_impreza_wait_1080.png", "home", true, "1920 1080 926 0"),
+        ("12_impreza_settings_1080.png", "settings", false, "1920 1080 926 0"),
     ];
 
-    for (filename, page, waiting, day) in shots {
+    for (filename, page, waiting, geometry) in shots {
+        ctrl.display = DisplayGeometry::parse(geometry);
         ctrl.active_page = page.to_string();
         if page == "keyboard" {
             ctrl.edit_target = "wifi".into();
             ctrl.draft = "CarFluxoid-Pi_AP".into();
         }
         sync_ui(&ui, &ctrl, waiting);
-        ui.set_oem_name("Fiat".into());
-        ui.set_day_mode(day);
+        ui.set_oem_name("Subaru".into());
+        ui.set_day_mode(false);
 
-        let rgb = render_rgb24(&window, 800, 480, &mut pixel_buf);
-        let img = image::RgbImage::from_raw(800, 480, rgb)
+        let rgb = render_rgb24(&window, ctrl.display, &mut pixel_buf);
+        let img = image::RgbImage::from_raw(ctrl.display.width, ctrl.display.height, rgb)
             .ok_or_else(|| "failed to build RgbImage".to_string())?;
         let dest = out_dir.join(filename);
         img.save(&dest)
@@ -1129,6 +1140,7 @@ pub fn run_preview(logo_path: Option<&Path>) -> Result<(), String> {
         bridge: tmp,
     };
     let mut initial_ctrl = DashboardController::new(paths, true);
+    initial_ctrl.display = initial_ctrl.negotiated_display();
     initial_ctrl.active_page = "home".into();
     let ctrl = Rc::new(RefCell::new(initial_ctrl));
     let dirty = Rc::new(RefCell::new(false));
@@ -1149,7 +1161,7 @@ pub fn run_preview(logo_path: Option<&Path>) -> Result<(), String> {
     wire_callbacks(&ui, ctrl.clone(), dirty);
     refresh_qr_codes(&ui, &ctrl.borrow());
     sync_ui(&ui, &ctrl.borrow(), false);
-    ui.set_oem_name("Fiat".into());
+    ui.set_oem_name("Subaru".into());
 
     let ui_weak = ui.as_weak();
     let ctrl_poll = ctrl.clone();
@@ -1177,7 +1189,7 @@ pub fn self_test() -> Result<(), String> {
     let window = init_headless_window()?;
     let ui = DashboardWindow::new().map_err(|e| format!("DashboardWindow::new: {e}"))?;
     let mut buf = Vec::new();
-    let rgb = render_rgb24(&window, 800, 480, &mut buf);
+    let rgb = render_rgb24(&window, DisplayGeometry::default(), &mut buf);
     if rgb.len() != 800 * 480 * 3 {
         return Err("unexpected RGB buffer size".into());
     }
@@ -1220,6 +1232,91 @@ mod encoder_tests {
                 .count();
             assert_eq!(idrs, 2, "expected 2 aligned IDRs per frame (idr_pic_id 0 & 1)");
             assert!(enc.is_some(), "persistent encoder should stay alive across frames");
+        }
+    }
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+
+    #[test]
+    fn render_and_tap_after_resolution_switches() {
+        let window = init_headless_window().unwrap();
+        let ui = DashboardWindow::new().unwrap();
+        let mut buf = Vec::new();
+        ui.on_navigate({
+            let weak = ui.as_weak();
+            move |page| weak.unwrap().set_active_page(page)
+        });
+        ui.on_wait_back({
+            let weak = ui.as_weak();
+            move || weak.unwrap().set_waiting_mode(false)
+        });
+
+        let mut cache = HashMap::new();
+        let mut encoder = None;
+        // Include the first 1080p frame, downscaling, same-size margin changes
+        // and the two actual Subaru offers. Use physical AA input packets.
+        for (description, left, scale) in [
+            ("1920 1080 0 0", 0.0, 2.4),
+            ("800 480 184 0", 92.0, 0.77),
+            ("1280 720 0 0", 0.0, 1.6),
+            ("1920 1080 926 0", 463.0, 1.2425),
+            ("1920 1080 0 0", 0.0, 2.4),
+            ("1280 720 0 0", 0.0, 1.6),
+            ("800 480 0 0", 0.0, 1.0),
+        ] {
+            let display = DisplayGeometry::parse(description);
+            let (w, h) = (display.width, display.height);
+            let (ix, iy) = display.safe_insets();
+            ui.set_safe_inset_x(ix);
+            ui.set_safe_inset_y(iy);
+            ui.set_active_page("home".into());
+            let rgb = render_rgb24(&window, display, &mut buf);
+            assert_eq!(window.size(), PhysicalSize::new(w, h));
+            assert_eq!(window.scale_factor(), scale);
+            assert_eq!(rgb.len(), (w * h * 3) as usize);
+            assert!(rgb.iter().any(|&b| b != 0));
+            let tap = |x: f32, y: f32, mode: u8, pixels: &mut [Rgb8Pixel]| {
+                let [xl, xh] = (x.round() as u16).to_le_bytes();
+                let [yl, yh] = (y.round() as u16).to_le_bytes();
+                for action in [0, 2, 1] {
+                    dispatch_touch(&ui, &window, pixels, [mode | action, xl, xh, yl, yh]);
+                }
+            };
+            let black = Rgb8Pixel::new(0, 0, 0);
+            for row in buf.chunks_exact(w as usize) {
+                let inset = left as usize;
+                assert!(row[..inset].iter().all(|&p| p == black));
+                assert!(row[row.len() - inset..].iter().all(|&p| p == black));
+                assert_ne!(row[row.len() / 2], black, "missing content at {description}");
+            }
+            if left > 0.0 {
+                tap(20.0, 330.0 * scale, 0, &mut buf);
+                assert_eq!(ui.get_active_page(), "home");
+            }
+            // Near the bottom of System. Scaling Y by 480 / height misses
+            // this button on a 16:9 frame.
+            tap(left + 42.0 * scale, 330.0 * scale, 0, &mut buf);
+            assert_eq!(ui.get_active_page(), "system", "{description}");
+
+            ui.set_waiting_mode(true);
+            let waiting = render_rgb24(&window, display, &mut buf);
+            assert!(rgb != waiting, "waiting screen did not redraw");
+            if !cache.contains_key(&(w, h)) {
+                let reference = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("../assets/waiting/attente-{w}x{h}.h264"));
+                for frame in [&rgb, &waiting] {
+                    let encoded = encode_h264_aligned(frame, w, h, &reference, &mut cache, &mut encoder)
+                        .expect("encode dashboard at negotiated resolution");
+                    assert!(has_idr_nal(&encoded));
+                }
+            }
+            ui.set_waiting_mode(false);
+            render_rgb24(&window, display, &mut buf);
+            tap(w as f32 / 2.0 - 232.0 * scale, h as f32 / 2.0 + 175.0 * scale, 0x80, &mut buf);
+            assert!(!ui.get_waiting_mode(), "waiting Back at {description}");
         }
     }
 }

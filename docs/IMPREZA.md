@@ -48,3 +48,21 @@ synthetic video offers with the two observed margins. The [AOA test](../bridge-a
 adapts the bench matrix to include the actual GPL-2.0 header. The receiver
 HTTP suite also loads the literal profile options. These tests need no bench
 files, USB module binary, real connection logs or private data.
+
+## Display regression
+
+The old renderer reproduced the exact 4608×2592 panic on Linux. Slint 1.19.1
+converts a physical size into logical units immediately. Publish the scale
+first, then the physical dimensions, and let the window resize beyond its
+preferred 800×480. Both screens use the same scale and the same snapshot of
+the negotiated margins. AA touch coordinates already include those margins.
+The 480 and 1080 offers leave 616 and 994 physical pixels visible across the
+center, respectively. Symmetric cropping is a working assumption.
+
+The Rust regression renders menu and waiting frames, checks both black borders
+and the full center column, encodes both screens against the three H.264
+references, and dispatches five-byte press, move and release reports through
+Slint. It tests the System button, the waiting screen's Back button and taps
+outside the visible area. Headless PNGs include the two recorded Subaru sizes
+and a synthetic 720p view. Local rendering does not establish Pi performance
+or the exact position of the car's physical crop.

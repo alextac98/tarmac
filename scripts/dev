@@ -25,7 +25,8 @@ check_dashboard() {
 check_host() {
     [[ $(uname -s) == Linux ]] || { echo 'The bridge needs Linux AIO and PTYs.' >&2; exit 1; }
     check_dashboard
-    require_tools python3 make
+    require_tools python3 make ffmpeg
+    ffmpeg -hide_banner -encoders 2>/dev/null | grep -w libx264
     python3 -c 'import sys, tarfile, pty
 if sys.version_info < (3, 11) or not hasattr(tarfile, "data_filter"):
     sys.exit("Python with tarfile.data_filter required (3.12+ recommended)")
@@ -53,9 +54,8 @@ screenshots() {
 case "${1:-help}" in
     doctor)
         check_host
-        require_tools git tar docker ffmpeg
+        require_tools git tar docker
         docker buildx version
-        ffmpeg -hide_banner -encoders 2>/dev/null | grep -w 'libx264'
         scripts/dev-receiver.sh --check
         echo 'Host and receiver prerequisites available.'
         ;;
