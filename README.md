@@ -1,5 +1,9 @@
 # CarFluxoid
 
+> **Local Impreza fork** · Start with [Linux development and tests](docs/DEVELOPMENT.md).
+> Run `./scripts/dev all` for the local suite. The upstream hardware and release
+> instructions below are separate from this workflow.
+
 **Wireless Apple CarPlay over Wired Android Auto — powered by CarFluxoidOS on Raspberry Pi Zero 2 W.**
 
 CarFluxoid turns a **Raspberry Pi Zero 2 W** into a fast-booting (~5 s), power-cut-proof in-car adapter that speaks **wired Android Auto (AOA/GAL)** to your car’s OEM head unit over USB while hosting a **wireless Apple CarPlay** receiver over Wi-Fi + Bluetooth for your iPhone.

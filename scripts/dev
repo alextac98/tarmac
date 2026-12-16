@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Local Linux development only. No release build, credentials or device access.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export CARGO_TARGET_DIR="$PWD/local/dev/target"
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS="${JOBS:-4}"
+export PYTHONDONTWRITEBYTECODE=1
+export CARFLUXOID_VERSION="$(cat VERSION)" CARFLUXOID_BUILD=local
+[[ $CARGO_BUILD_JOBS =~ ^[1-9][0-9]*$ ]] || { echo 'JOBS must be positive.' >&2; exit 2; }
+manifest=dashboard-ui/Cargo.toml
+
+require_tools() {
+    local tool
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null || { echo "Missing development tool: $tool" >&2; exit 1; }
+    done
+}
+
+check_dashboard() {
+    require_tools cargo rustc cc
+    cargo --version
+    rustc --version
+}
+
+check_host() {
+    [[ $(uname -s) == Linux ]] || { echo 'The bridge needs Linux AIO and PTYs.' >&2; exit 1; }
+    check_dashboard
+    require_tools python3 make
+    python3 -c 'import sys, tarfile, pty
+if sys.version_info < (3, 11) or not hasattr(tarfile, "data_filter"):
+    sys.exit("Python with tarfile.data_filter required (3.12+ recommended)")
+pty.openpty()
+print(sys.version.split()[0], "with PTY support")'
+    local -a compiler
+    read -ra compiler <<< "${CC:-cc}"
+    printf '#include <linux/aio_abi.h>\n#include <sys/syscall.h>\n' |
+        "${compiler[@]}" -x c -fsyntax-only -
+    "${compiler[@]}" --version | head -n 1
+}
+
+host_tests() {
+    check_host
+    python3 -m unittest discover -s tests -v
+    cargo test --locked --manifest-path "$manifest"
+    python3 scripts/dev-protocol.py
+}
+
+screenshots() {
+    check_dashboard
+    cargo run --locked --manifest-path "$manifest" -- --screenshot local/dev/screenshots
+}
+
+case "${1:-help}" in
+    doctor)
+        check_host
+        require_tools git tar docker ffmpeg
+        docker buildx version
+        ffmpeg -hide_banner -encoders 2>/dev/null | grep -w 'libx264'
+        scripts/dev-receiver.sh --check
+        echo 'Host and receiver prerequisites available.'
+        ;;
+    test) host_tests ;;
+    screenshots) screenshots ;;
+    receiver) scripts/dev-receiver.sh ;;
+    all) host_tests; screenshots; scripts/dev-receiver.sh ;;
+    *) echo "Usage: ./scripts/dev {doctor|test|screenshots|receiver|all}" >&2; exit 2 ;;
+esac
