@@ -1,0 +1,16 @@
+# Sourced only from the read-only image.
+boot_device=/dev/mmcblk0p1
+data_device=/dev/mmcblk0p4
+
+board_usb() { modprobe dwc2 2>/dev/null || true; }
+board_wifi() { modprobe brcmfmac 2>/dev/null || true; }
+board_bluetooth() {
+ modprobe btbcm 2>/dev/null || true
+ modprobe hci_uart 2>/dev/null || true
+}
+board_attach() {
+ if command -v hciattach >/dev/null 2>&1 && [ -c /dev/ttyAMA0 ]; then
+  hciattach /dev/ttyAMA0 bcm43xx 921600 noflow - >/var/log/hciattach.log 2>&1 || true
+  sleep 0.5
+ fi
+}

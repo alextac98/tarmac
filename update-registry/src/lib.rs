@@ -252,4 +252,4 @@ pub fn verify(key: &Path, dir: &Path) -> Result<Release> {
 
 mod oci;
 mod transport;
-pub use oci::{Candidate, check, check_digest};
+pub use oci::{Candidate, check, check_digest, download_os, download_os_digest};

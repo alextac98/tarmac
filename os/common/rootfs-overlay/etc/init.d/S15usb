@@ -1,5 +1,5 @@
 #!/bin/sh
-# Load DWC2 peripheral + aa_bulk USB AOA gadget and launch aa-phone immediately.
+# Load board peripheral + aa_bulk USB AOA gadget and launch aa-phone immediately.
 set -eu
 
 # Read a selector, never source writable settings as shell code. aa-phone
@@ -17,7 +17,8 @@ usb_profile() {
 
 start() {
  usb_profile /var/lib/carfluxoid/settings/usb-profile
- modprobe dwc2 2>/dev/null || true
+ . /etc/tarmac-board
+ board_usb
  modprobe libcomposite 2>/dev/null || true
  # Only the fixed argument lists above reach modprobe.
  modprobe aa_bulk $module_args || {

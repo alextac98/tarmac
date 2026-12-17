@@ -1,9 +1,9 @@
 # Tarmac OS for Raspberry Pi Zero 2 W
 
 The Pi runs ARM64 Linux built with Buildroot 2025.02.20. Docker runs on
-the build host. The Pi uses a native supervisor to fetch and verify a signed
-application from GitHub Container Registry. Normal boot starts the hotspot
-and never looks for an update.
+the build host. The Pi uses a native supervisor to fetch and verify signed
+application and OS updates from GitHub Container Registry. Normal boot
+starts the hotspot and never looks for an update.
 
 This is a development image. The radio transition, client isolation, recovery
 after physical power cuts and projection still need testing on a Pi. Start on
@@ -24,22 +24,29 @@ make build
 make os-image
 ```
 
-To enable remote updates, put the project's **Ed25519 public key** in
-`local/raspberrypi/release.pub` in PEM format and the factory release's
-decimal sequence in `local/raspberrypi/release.sequence` before building
-the SD image. Use zero for an unreleased development build. The version
-comes from [VERSION](../VERSION). With no public key the device refuses
-remote updates. Keep the signing key offline. See the
-[release guide](../docs/RELEASING.md) for key management and publication.
+The two update channels have independent trust inputs. Install the public
+files before building the first card and every successor. Leave a channel's
+key out to disable it on development images.
+
+- **OS** — Put one PEM X.509 trust anchor in `local/os/rpi02w/ca.pem`.
+  See [OS signing and migration](../docs/OS_UPDATES.md) before flashing.
+- **Apps** — Put the Ed25519 public key in `local/raspberrypi/release.pub`
+  and the decimal factory sequence in `local/raspberrypi/release.sequence`.
+  Use zero for development. See [app releases](../docs/RELEASING.md).
+
+`BOARD` defaults to `rpi02w`. The OS version defaults to [VERSION](../VERSION)
+and can advance independently of the bundled apps. A signed release needs
+a stable three-part OS version. The example builds an initial image.
 
 ```sh
-make os
-(cd local/os && sha256sum -c SHA256SUMS)
+make os BOARD=rpi02w OS_VERSION=1.0.0
+(cd local/os/rpi02w && sha256sum -c SHA256SUMS)
 ```
 
-The [build hook](board/rpi02w/post-build.sh) checks the five ARM64 binaries
-and their direct shared library dependencies, network tools and CA bundle. The SD image includes the
-supervisor, four factory apps, the USB module, assets and boot files. It
+The [build hook](common/post-build.sh) checks the five ARM64 binaries
+and their direct shared library dependencies, network tools and CA bundle.
+The SD image includes the supervisor, four factory apps, the USB module,
+assets and boot files. It
 contains no owner, projection or signing private keys. Image checksums
 detect file damage. Obtain the initial image and release key through a trusted
 channel.
@@ -47,7 +54,7 @@ channel.
 ## Prepare a card
 
 1. Back up any data you need from the card. Flash
-   `local/os/tarmac-os.img.xz` with Raspberry Pi Imager using **Use
+   `local/os/rpi02w/tarmac-os.img.xz` with Raspberry Pi Imager using **Use
    custom**. Skip OS customisation. Flashing replaces all partitions.
 2. **The car needs an Android Auto certificate and key to display even the
    dashboard.** For development, run the following on a trusted computer.
@@ -91,7 +98,7 @@ dashboard while parked.
 | Mode | When it runs | How to connect |
 | --- | --- | --- |
 | Hotspot | Every boot, including at home and while projecting | Join the Pi's Wi-Fi, then use `https://tarmac.local` or `https://172.31.0.2`. |
-| Maintenance client | During an owner-initiated check or install on an update-enabled image | The Pi pauses the hotspot and joins the saved 2.4 GHz WPA2 network for up to two minutes. Rejoin the hotspot when it returns. |
+| Maintenance client | During an owner-initiated check or install on an update-enabled image | The Pi pauses the hotspot and joins the saved 2.4 GHz WPA2 network for up to two minutes for apps or five for the OS. Rejoin the hotspot when it returns. |
 
 The hotspot advertises `tarmac.local` using multicast DNS (Bonjour) on
 `wlan0`. Renaming the hotspot leaves the hostname unchanged. The Pi never
@@ -117,7 +124,7 @@ to the boot partition. Verify against `local/refresh/https.crt`. If you
 restore an older backup, put the new `https.pem` back on the boot partition
 before the next startup so the old certificate is replaced.
 
-[The import service](board/rpi02w/rootfs-overlay/etc/init.d/S05data) checks
+[The import service](common/rootfs-overlay/etc/init.d/S05data) checks
 the FAT partition at each boot. It copies nonempty inputs into private files
 on the data partition and deletes successfully imported inputs from FAT.
 Re-provisioning a file replaces its saved value. Deletion on flash media
@@ -168,19 +175,22 @@ The Pi imports the file on its next boot. This leaves the owner code,
 HTTPS certificate and saved maintenance network unchanged. Restoring an
 older image or backup can bring back the previous password.
 
-## Update the application
+## Update from a phone
 
 On stable external power, disconnect USB data and end projection. Sign in,
-save one trusted 2.4 GHz WPA2-Personal network with internet access and run
-a check first. The device has one radio. It pauses the hotspot, installs a
-station firewall before association, obtains a temporary IPv4 lease and
+save one trusted 2.4 GHz WPA2-Personal network with internet access and open
+[Software updates](https://tarmac.local/maintenance). **Check only** and
+**Update apps** use the application channel. **Update OS and reboot** uses
+the [board-specific RAUC channel](../docs/OS_UPDATES.md). The device has
+one radio. It pauses the hotspot, installs a station firewall before association, obtains a temporary IPv4 lease and
 checks the stable channel. The hotspot returns after the attempt.
 
 For an install, rejoin the hotspot within two minutes and keep the maintenance
 page open through the trial. The supervisor checks the owner connection,
 hotspot, app processes, bridge sockets, dashboard frames, settings response
 and provisioned receiver. A failed or interrupted trial restores the
-committed app. [Maintenance safeguards](../docs/MAINTENANCE.md) and the
+committed app. After an OS installation, allow the automatic boot trial
+to finish and sign in again to read the result. [Maintenance safeguards](../docs/MAINTENANCE.md) and the
 [update design](../docs/REMOTE_UPDATES.md) cover the recovery tests.
 
 ## Backups
@@ -197,9 +207,17 @@ and passwords available. These commands use `root@172.31.0.2` by default.
 | SD partition | Size | Contents |
 | --- | --- | --- |
 | `mmcblk0p1` | 64 MiB | `TARMACBOOT` FAT boot files and credential staging |
-| `mmcblk0p2` | 128 MiB | Read-only SquashFS root and factory applications |
-| `mmcblk0p3` | 128 MiB | Reserved, empty |
-| `mmcblk0p4` | 256 MiB | `TARMACDATA` persistent ext4 data, credentials, pairings, settings and signed applications |
+| `mmcblk0p2` | 128 MiB | Slot A, read-only SquashFS with kernel, DTB and apps |
+| `mmcblk0p3` | 128 MiB | Slot B, initially identical to A |
+| `mmcblk0p4` | 512 MiB | `TARMACDATA` persistent ext4 data, credentials, pairings, settings and signed applications |
+
+On the Zero 2 W, [config.txt](board/rpi02w/config.txt) explicitly selects the
+firmware device tree and enables the mini UART for U-Boot. Bluetooth uses
+PL011. Linux uses the virtual console on `tty1`. If the hotspot is missing
+after two minutes on a freshly provisioned card, power down and inspect
+`TARMACBOOT`. If all the setup files remain, check the boot files and the
+data mount first. If the files are gone, the import ran and the next step
+is to inspect Wi-Fi startup in `/data/car-diag.log` on partition four.
 
 After the data check and before USB starts, the supervisor verifies the
 committed generation and selects it through `/run/tarmac/current`. The
@@ -208,13 +226,15 @@ selects factory recovery and blocks further updates pending repair. A failed
 data mount leaves the device without access to saved credentials. Preserve
 the card and inspect partition four offline before attempting repair.
 
-The [service helper](board/rpi02w/rootfs-overlay/usr/sbin/tarmac-services)
+The [service helper](common/rootfs-overlay/usr/sbin/tarmac-services)
 arms a separate watchdog before pausing the receiver. A stuck station session
 or failed recovery can trigger a reboot into offline hotspot mode. Keep power
 connected and USB data disconnected until the hotspot is back.
 
-Remote updates cover `aa-phone`, `catplay-aa-rx`, `tarmac-dashboard` and
-`tarmac-settings` together. Replacing the supervisor, release key, kernel
-or other base files requires a new trusted SD image. There is no full OS
-update over the network. The old upload installer and writable application
-overlay have been removed.
+The 4 MiB before the FAT partition includes two CRC-protected U-Boot
+environment copies. The [boot script](board/rpi02w/boot.cmd) reads the
+selected kernel and device tree from the same slot as the root filesystem.
+Only trial boots decrement the retry counter. The Pi firmware, U-Boot and
+boot script stay on FAT across releases. Updating them or changing the
+partition layout requires a new SD image. See [OS updates](../docs/OS_UPDATES.md)
+for rollback limits, release instructions and the board support layout.

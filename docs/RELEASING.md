@@ -4,7 +4,7 @@ The Pi uses a native supervisor to read one public OCI artifact from
 `ghcr.io/alextac98/tarmac-app:stable`. Docker builds the application in CI.
 No Docker daemon or personal GitHub token is needed on the Pi. The supervisor,
 kernel, USB module, startup scripts, base assets and release public key stay in
-the factory image. Changes to these require a new trusted image.
+the OS slot. Ship changes to these in a [signed OS release](OS_UPDATES.md).
 
 ## One-time setup
 
@@ -26,9 +26,9 @@ the factory image. Changes to these require a new trusted image.
    `local/raspberrypi/release.pub` before `make os`. Write the factory app's
    release sequence as a decimal integer in
    `local/raspberrypi/release.sequence`. Zero is reserved for an unreleased
-   development image. Without a public key, remote updates are disabled.
+   development image. Without this key, app updates are disabled.
    Keep the same public key for all releases for that image. Replacing a key
-   requires provisioning a new trusted image.
+   requires a trusted OS update or a new card.
 4. Configure the GitHub Actions environment `tarmac-release` with variable
    `TARMAC_RELEASE_PUBLIC_KEY` containing the entire PEM public key. Restrict
    publishing to reviewed release tags and configure approval as appropriate.

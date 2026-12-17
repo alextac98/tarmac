@@ -1,0 +1,13 @@
+#!/bin/sh
+# Independent deadline if user space starts but the owner service cannot.
+# The inherited hardware watchdog also covers hangs before this script runs.
+set -eu
+[ "${1:-start}" = start ] || exit 0
+grep -qw 'tarmac.boot=trial' /proc/cmdline || exit 0
+(
+ sleep 105
+ [ -f /run/tarmac/os-confirmed ] && exit 0
+ sync &
+ sleep 1
+ reboot -f
+) </dev/null >/dev/null 2>&1 &

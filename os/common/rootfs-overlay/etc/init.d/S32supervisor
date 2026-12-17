@@ -2,9 +2,10 @@
 # The supervisor lives outside the updatable app. Keep it running while
 # the hotspot is down and throughout app restarts.
 set -eu
+. /etc/tarmac-board
 case "${1:-start}" in
  start)
-  grep -q '^/dev/mmcblk0p4 /data ext4 rw,' /proc/mounts || exit 1
+  grep -q "^$data_device /data ext4 rw," /proc/mounts || exit 1
   [ -s /data/tarmac/owner-code ] || exit 0
   umask 077
   /usr/sbin/carfluxoid-supervise start tarmac-supervisor 2 -- /usr/sbin/tarmac-supervisor serve

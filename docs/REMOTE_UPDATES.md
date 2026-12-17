@@ -1,28 +1,31 @@
 # Updating Tarmac from GitHub
 
-Tarmac OS on a Pi Zero 2 W can fetch a signed application directly from
-`ghcr.io/alextac98/tarmac-app:stable`. You start a check or installation
-from your phone. The Pi handles the download, verification, trial and
-recovery. There is no SSH deployment or file upload after initial setup.
+Your phone starts updates. The Pi downloads from a fixed public GitHub
+Container Registry package, verifies the release and runs a trial. After
+initial enrollment the phone needs only a browser.
 
-**Development status.** The software is implemented. There is no public
-Tarmac release yet. A development image built without a release public key
-keeps updates disabled. Test on an isolated bench before using it in a car.
+| Action | Stable package | What restarts |
+| --- | --- | --- |
+| Check only, Update apps | `ghcr.io/alextac98/tarmac-app:stable` | Only the apps on installation |
+| Update OS and reboot | `ghcr.io/alextac98/tarmac-os-rpi02w:stable` | The entire Pi |
+
+**Development status** — No public release is available yet. Validate the
+image on an isolated bench before using it in a car.
 
 ## Once per device
 
-Follow the [Tarmac OS guide](../os/README.md) to build or obtain a trusted
-SD image containing the supervisor and the publisher's Ed25519 public key.
-Existing cards need a one-time trusted installation. Save anything you need
-before flashing. The previous web uploader cannot bootstrap trust.
+Follow the [Tarmac OS guide](../os/README.md) to install a trusted A/B
+image with the publisher's OS certificate and optional app verification
+key. [Back up and migrate](OS_UPDATES.md#enroll-an-existing-pi) older cards
+before flashing. The old software cannot establish the new boot layout.
 
 Follow the [card preparation steps](../os/README.md#prepare-a-card) to
 include the Android Auto certificate and key for the car display. Running
 `python3 scripts/provision.py` alone prepares Wi-Fi and maintenance access.
 Keep the owner code,
 hotspot password and HTTPS certificate with the device record. The owner
-code authenticates the person using the page. The separate release key
-authenticates software from the publisher.
+code authenticates the person using the page. The OS certificate and app public key
+authenticate software from the publisher.
 
 ## From your phone
 
@@ -37,23 +40,26 @@ authenticates software from the publisher.
 3. Save one trusted 2.4 GHz WPA2-Personal network with internet access. A
    guest network without a captive portal works. Check your phone's date
    and time. The Pi uses it for HTTPS certificate validation.
-4. Confirm parking and stable power. **Check only** verifies the stable
-   release metadata. **Update to latest stable** checks again and installs a
-   newer compatible release in one operation. You can install without a
-   separate check.
-5. Leave the page open. The Pi has one Wi-Fi radio, so the hotspot disappears
-   for up to about two minutes. Rejoin it when it returns. For an installation,
-   reconnect within two minutes and keep the page in the foreground through
-   the trial. Reopen the maintenance URL if your browser stopped polling.
-6. Wait for the result and check the running version. You can forget the
-   saved network and sign out. Reconnect USB data only after maintenance ends.
+4. Confirm parking and stable power. Choose **Check only** for app metadata,
+   **Update apps** to install the latest compatible app release, or
+   **Update OS and reboot** to fetch the board's complete system release.
+   There is no separate OS check. The device verifies the downloaded bundle
+   before writing anything to the other slot.
+5. Leave the page open. The single radio pauses the hotspot for up to about
+   two minutes for apps or five for the OS. Rejoin Tarmac promptly. The
+   page must respond within two minutes after verification to continue an
+   install. Reopen the same URL if your browser stopped polling.
+6. Keep the page in the foreground through an app trial. For the OS, wait
+   through the reboot and automatic health checks, then rejoin Tarmac and
+   sign in again. Check the result, running version and slot. Keep power
+   connected and USB data disconnected until the trial ends.
 
 The Pi never scans for updates during normal boot or driving. It cannot use
 the phone's cellular data through its own hotspot. If the phone hosts the
 maintenance network, it must be able to provide 2.4 GHz service while
 disconnected from the Pi, then rejoin the Pi for the trial.
 
-## What changes together
+## Application updates
 
 Docker builds native ARM64 executables on the build host. The
 [release workflow](../.github/workflows/release.yml) packages four executables
@@ -70,13 +76,10 @@ reads the registry. It needs neither a container runtime nor a GitHub account.
 | `tarmac-settings` | Loopback settings, diagnostics and OBD service |
 
 The [supervisor](../supervisor/src/main.rs), recovery page, network helpers,
-release key, boot files, kernel, USB driver, assets and runtime libraries
-remain on the base image. Upgrading them or rotating the key requires a
-trusted image replacement. Full OS updates need independent boot files,
-limited boot attempts and tested bootloader rollback first. The spare root
-partition is reserved. The old unsigned app and OS installers are removed.
+app key, kernel, USB driver, assets and libraries move together in a
+[signed OS update](OS_UPDATES.md). The shared Pi boot files stay fixed.
 
-## How the device verifies a release
+### How the device verifies an app release
 
 1. The [registry client](../update-registry/src/oci.rs) gets a short-lived
    anonymous token for the fixed public package. It reads the stable tag once,
@@ -92,18 +95,18 @@ partition is reserved. The old unsigned app and OS installers are removed.
    sequence and all four filenames, lengths and SHA-256 digests. Both the
    version and sequence must advance past the factory and committed values.
    An identical release is a no-op. A quarantined release is refused.
-4. Before writing payloads the device checks the 256 MiB data partition for
+4. Before writing payloads the device checks the 512 MiB data partition for
    space, including a 16 MiB reserve. It rechecks all bytes on disk before
    granting execute permission. There is no archive extraction, downloaded
    shell installer or arbitrary URL input.
 
-## Activation and recovery
+### App activation and recovery
 
 The [transaction](../supervisor/src/update.rs) and [boot selector](../supervisor/src/store.rs)
-share one record at `/data/tarmac/state.json`. It tracks the committed,
+share one record at `/data/tarmac/app-<slot>/state.json`. It tracks the committed,
 previous and pending releases and the last failed manifest hash. Each
 replacement writes a temporary file, syncs it, renames it and syncs the
-directory. Signed apps live under `/data/tarmac/apps/<manifest-sha256>`.
+directory. Signed apps live under `/data/tarmac/app-<slot>/apps/<manifest-sha256>`.
 
 1. Restore the hotspot, verify and flush the staged generation, then require
    a fresh authenticated browser response. Run the three Rust application

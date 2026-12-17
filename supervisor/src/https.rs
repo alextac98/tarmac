@@ -2,7 +2,7 @@
 //! AP-only TLS termination. One bounded HTTP/1 request per connection. The
 //! settings process never receives owner credentials or an update capability.
 use crate::{
-    controller::{Controller, Network, nonce},
+    controller::{Action, Controller, Network, nonce},
     store::{Result, atomic, limited},
 };
 use openssl::{
@@ -359,13 +359,18 @@ impl Owner {
                 ctl.network(Some(n))?;
             }
             ("DELETE", "/api/update/network") => ctl.network(None)?,
-            ("POST", "/api/update/check" | "/api/update/install") => {
+            ("POST", "/api/update/check" | "/api/update/install" | "/api/update/os") => {
                 let intent = serde_json::from_slice::<Intent>(&r.body)
                     .map_err(|_| "Missing owner confirmation.")?;
                 if !intent.parked || !intent.stable_power {
                     return Err("Confirm parking and stable power.".into());
                 }
-                ctl.start(route.1 == "/api/update/install", intent.unix)?;
+                let action = match route.1 {
+                    "/api/update/os" => Action::System,
+                    "/api/update/install" => Action::Install,
+                    _ => Action::Check,
+                };
+                ctl.start(action, intent.unix)?;
                 return Ok(Reply::text(202, "Accepted."));
             }
             ("POST", "/api/update/rejoin") => {
@@ -598,6 +603,20 @@ mod tests {
             assert!(!s.cancelled);
             s.busy = false;
             s.finalizing = false;
+        }
+        let intent = r#"{"parked":true,"stable_power":true,"unix":1780000000}"#;
+        assert_eq!(
+            send("POST", "/api/update/os", intent, origin)
+                .unwrap()
+                .status,
+            401
+        );
+        for body in [
+            intent,
+            r#"{"parked":true,"stable_power":false,"unix":1780000000}"#,
+            r#"{"parked":true,"stable_power":true,"unix":1780000000,"url":"https://invalid.example/"}"#,
+        ] {
+            assert!(send("POST", "/api/update/os", body, &cookie).is_err());
         }
         assert_eq!(send("POST", "/ota", "", &cookie).unwrap().status, 404);
         assert_eq!(

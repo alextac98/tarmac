@@ -1,6 +1,7 @@
 #!/bin/sh
 # Mount the one writable partition and import first-boot inputs as data only.
 set -eu
+. /etc/tarmac-board
 export LC_ALL=C
 
 move_input() {
@@ -21,16 +22,15 @@ case "${1:-start}" in
   done
 
   install -d -m 700 /run/tarmac /run/carfluxoid /run/carfluxoid-ui /run/carfluxoid-svc
-  mkdir -p /run/dbus
+  mkdir -p /run/dbus /run/lock /run/rauc
   umask 077
-  # The third partition is reserved for an alternate root. Never format,
-  # repair or use it as a fallback when the data card is missing.
-  [ -b /dev/mmcblk0p4 ] || exit 1
-  e2fsck -p /dev/mmcblk0p4 >/dev/null 2>&1 || [ "$?" -eq 1 ]
-  mount -t ext4 -o nosuid,nodev,noatime,commit=5 /dev/mmcblk0p4 /data
+  # Never repair or format an OS slot when the data partition is missing.
+  [ -b "$data_device" ] || exit 1
+  e2fsck -p "$data_device" >/dev/null 2>&1 || [ "$?" -eq 1 ]
+  mount -t ext4 -o nosuid,nodev,noatime,commit=5 "$data_device" /data
   install -d -m 700 /data/settings /data/dropbear /data/bluetooth /data/identity /data/pairing /data/tls /data/tarmac
 
-  if mount -t vfat -o nosuid,nodev,noexec,umask=077 /dev/mmcblk0p1 /mnt/boot; then
+  if mount -t vfat -o nosuid,nodev,noexec,umask=077 "$boot_device" /mnt/boot; then
    trap 'umount /mnt/boot' EXIT
    for f in certificate.p7b identity.pk8; do
     move_input "$f" "/data/identity/$f"

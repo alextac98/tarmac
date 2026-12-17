@@ -9,6 +9,7 @@ const USAGE: &str = "Usage:
   tarmac-release prepare FROM NEW_DIR VERSION SEQUENCE
   tarmac-release inspect DIR VERSION SEQUENCE
   tarmac-release verify PUBLIC_KEY DIR VERSION SEQUENCE
+  tarmac-release pull-os BOARD OCI_DIGEST NEW_DIR
   tarmac-release pull PUBLIC_KEY OCI_DIGEST NEW_DIR
   tarmac-release compare PUBLIC_KEY STABLE_DIGEST DIR";
 
@@ -65,6 +66,10 @@ fn release(args: &[String]) -> Result<()> {
             }
             check_arch(dir)?;
             println!("{}", release.id);
+        }
+        [cmd, board, digest, out] if cmd == "pull-os" => {
+            fs::create_dir(out).map_err(|e| e.to_string())?;
+            tarmac_registry::download_os_digest(board, digest, Path::new(out))?;
         }
         [cmd, key, digest, out] if cmd == "pull" => {
             let candidate = check_digest(Path::new(key), digest)?;

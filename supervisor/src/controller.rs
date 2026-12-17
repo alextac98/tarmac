@@ -7,7 +7,6 @@ use openssl::{hash::MessageDigest, pkcs5::pbkdf2_hmac, rand::rand_bytes};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    os::unix::process::CommandExt,
     path::Path,
     process::Command,
     sync::{Arc, Mutex},
@@ -66,8 +65,32 @@ impl Network {
     }
 }
 
+pub enum Action {
+    Check,
+    Install,
+    System,
+}
+
+pub fn reboot() -> Result<()> {
+    unsafe { libc::sync() };
+    let status = Command::new("/sbin/reboot")
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Reboot on external power to finish the OS trial.".into())
+    }
+}
+
 #[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Status {
+    pub os_version: Option<String>,
+    pub os_slot: Option<String>,
+    pub os_trusted: bool,
+    pub os_preloaded: bool,
+    pub os_result: Option<String>,
     pub message: String,
     pub running: Option<String>,
     pub available: Option<String>,
@@ -122,8 +145,17 @@ impl Controller {
         if self.store.run.join("repair").exists() {
             s.running = Some("Factory recovery".into())
         }
+        s.os_version = self.store.os_version().ok();
+        s.os_slot = self.store.booted.as_ref().map(|b| b.slot.name().into());
+        s.os_trusted = self.store.os_enabled();
+        s.os_preloaded = self.store.bench_bundle().is_some();
+        s.os_result = if self.store.os_unresolved() {
+            None
+        } else {
+            fs::read_to_string(self.store.data.join("os-result")).ok()
+        };
         s.configured = self.store.data.join("station.conf").is_file();
-        s.trusted = self.store.key().is_file() && !self.store.run.join("repair").exists();
+        s.trusted = !self.store.updates_blocked() && self.store.key().is_file();
     }
 
     pub fn network(&self, network: Option<Network>) -> Result<()> {
@@ -140,12 +172,57 @@ impl Controller {
         Ok(())
     }
 
-    pub fn start(self: &Arc<Self>, install: bool, time: u64) -> Result<()> {
+    pub fn start_trial(self: &Arc<Self>) -> Result<()> {
+        if !self.store.booted.as_ref().is_some_and(|b| b.trial) || !self.store.os_pending().exists()
+        {
+            return Ok(());
+        }
+        let lock = self.store.lock()?;
+        let this = self.clone();
+        {
+            let mut s = self.status.lock().unwrap();
+            s.busy = true;
+            s.finalizing = true;
+        }
+        thread::Builder::new()
+            .name("os-trial".into())
+            .spawn(move || {
+                let _hold = lock;
+                let until = Instant::now() + Duration::from_secs(70);
+                thread::sleep(Duration::from_secs(10));
+                while Instant::now() < until {
+                    if this.service("os-health").is_ok() {
+                        thread::sleep(Duration::from_secs(4));
+                        if let Ok(msg) = this.store.confirm_os(&*this) {
+                            this.status(&msg);
+                            this.refresh();
+                            let mut s = this.status.lock().unwrap();
+                            s.busy = false;
+                            s.finalizing = false;
+                            return;
+                        }
+                    }
+                    thread::sleep(Duration::from_secs(2));
+                }
+                this.status("OS health check failed. Rebooting for recovery.");
+                let _ = reboot();
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn start(self: &Arc<Self>, action: Action, time: u64) -> Result<()> {
+        let install = matches!(action, Action::Install);
+        let os = matches!(action, Action::System);
         let lock = self.store.lock()?;
         if self.store.marker().exists() {
             return Err("Restart on external power to recover an interrupted session.".into());
         }
-        self.store.prepare(&self.store.state()?)?;
+        if os {
+            self.store.prepare_os()?;
+        } else {
+            self.store.prepare(&self.store.state()?)?;
+        }
         if !(1_735_689_600..4_102_444_800).contains(&time) {
             return Err("Check the date and time on this phone.".into());
         }
@@ -166,9 +243,20 @@ impl Controller {
                 let _hold = lock;
                 // Give the caller a chance to receive the HTTP acceptance response.
                 thread::sleep(Duration::from_millis(750));
-                let result = this.store.update(&*this, install);
+                let result = if os {
+                    this.store.update_os(&*this)
+                } else {
+                    this.store.update(&*this, install)
+                };
                 this.status(&result.unwrap_or_else(|e| e));
                 this.refresh();
+                if os && this.store.os_reboot_required() {
+                    thread::sleep(Duration::from_secs(3));
+                    if let Err(e) = reboot() {
+                        this.status(&e);
+                    }
+                    return;
+                }
                 let mut s = this.status.lock().unwrap();
                 s.busy = false;
                 s.finalizing = false;
@@ -185,6 +273,17 @@ impl Controller {
                 "Cannot start maintenance.".to_string()
             })?;
         Ok(())
+    }
+
+    pub fn worker(&self, action: &str, until: Instant) -> Result<Vec<u8>> {
+        let result = self.store.run.join("fetch.json");
+        let _ = fs::remove_file(&result);
+        let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        cmd.arg(action);
+        update::kill_with_parent(&mut cmd);
+        update::bounded(&mut cmd, until, || self.status.lock().unwrap().cancelled)?;
+        let bytes = limited(&result, 4096).map_err(|_| "No registry response.")?;
+        Ok(bytes)
     }
 
     pub fn cancel(&self) -> Result<()> {
@@ -243,26 +342,7 @@ impl Ops for Controller {
         update::self_test(dir)
     }
     fn download(&self, install: bool, until: Instant) -> Result<Release> {
-        let result = self.store.run.join("fetch.json");
-        let _ = fs::remove_file(&result);
-        let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-        cmd.arg(if install { "fetch" } else { "check" });
-        // A restarted supervisor may immediately reuse staging. Terminate the
-        // writer if its parent disappears, including a death before prctl.
-        let parent = std::process::id() as libc::pid_t;
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                if libc::getppid() != parent {
-                    return Err(std::io::Error::from_raw_os_error(libc::ECHILD));
-                }
-                Ok(())
-            });
-        }
-        update::bounded(&mut cmd, until, || self.status.lock().unwrap().cancelled)?;
-        let bytes = limited(&result, 4096).map_err(|_| "No registry response.")?;
+        let bytes = self.worker(if install { "fetch" } else { "check" }, until)?;
         let release = serde_json::from_slice::<Result<Release>>(&bytes)
             .map_err(|_| "Invalid registry response.")??;
         if self.store.newer(&self.store.state()?, &release)? {

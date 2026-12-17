@@ -5,19 +5,29 @@
 <header><span class="wordmark">TARMAC</span><nav><a href="/">Settings</a><button class="link" id="logout">Sign out</button></nav></header>
 <main>
 <h1>Software updates</h1>
-<p>Park first. Power the Pi through its power port and disconnect the USB data cable.</p>
+<p>Park first. Connect stable external power and unplug USB data. Keep power connected until the update finishes.</p>
 <output role="alert" id="error"></output>
 <section>
-<div class="line"><h2 id="version">Current version</h2><span class="badge">Stable</span></div>
+<div class="line"><h2 id="version">Application</h2><span class="badge">Stable</span></div>
 <div aria-live="polite"><p id="message">Reading device status…</p><small id="last"></small></div>
 <div id="progress" hidden><p>Keep this page open. Rejoin the Tarmac hotspot when it returns, then stay connected while Tarmac checks the new version.</p>
 <button id="cancel">Cancel update</button></div>
+<small id="apps-help" hidden>App updates need a trusted app release key. Full OS updates use a separate certificate.</small>
 <div id="controls" hidden>
-<p>The hotspot pauses for up to two minutes while the Pi checks GitHub. An update also restarts the bridge.</p>
+<p>The hotspot pauses for up to two minutes for app updates. The bridge restarts after installation.</p>
 <label class="confirm"><input id="ready" type="checkbox">I’m parked and the Pi has stable power.</label>
 <div class="actions">
 <button id="check" disabled>Check only</button>
-<button id="install" class="primary" disabled>Update to latest stable</button></div>
+<button id="install" class="primary" disabled>Update apps</button></div>
+</div>
+</section>
+<section id="system">
+<div class="line"><h2>Tarmac OS</h2><span id="os-version" class="badge"></span></div>
+<p id="os-help">The full system update includes drivers, apps and recovery software. The hotspot can pause for five minutes. Rejoin it to continue. After reboot, sign in again to see the result.</p>
+<small id="os-result" aria-live="polite"></small>
+<div id="os-controls" hidden>
+<label class="confirm"><input id="os-ready" type="checkbox">I’m parked, USB data is disconnected and I can leave power on through the reboot.</label>
+<div class="actions"><button id="os" disabled>Update OS and reboot</button></div>
 </div>
 </section>
 <section id="network">
@@ -32,7 +42,7 @@
 </main>
 <script>
 const el=id=>document.getElementById(id);
-let active=false, polling=false, allowed=false;
+let active=false, polling=false, allowed=false, osAllowed=false;
 async function request(path,method='GET',body) {
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),6000);
@@ -45,7 +55,7 @@ async function request(path,method='GET',body) {
   return res;
 }
 const api=(path,method,body)=>request('/api/update/'+path,method,body);
-function buttons(){el('check').disabled=el('install').disabled=!allowed||!el('ready').checked||active;}
+function buttons(){el('os').disabled=!osAllowed||!el('os-ready').checked||active; el('check').disabled=el('install').disabled=!allowed||!el('ready').checked||active;}
 async function render(){
   if(polling)return;
   polling=true;
@@ -53,8 +63,18 @@ async function render(){
     const s=await (await api('status')).json();
     active=s.busy;
     allowed=s.trusted&&s.configured;
-    el('version').textContent=s.running?'Running '+s.running:'Version unavailable';
-    el('message').textContent=!s.trusted?'Updates unavailable. This image needs a trusted release key or local recovery.':s.message;
+    osAllowed=s.os_trusted&&(s.configured||s.os_preloaded);
+    if(s.os_preloaded){
+      el('os').textContent='Install bench update and reboot';
+      el('os-help').textContent='A signed test update is included on this card. Stay on the Tarmac hotspot. No internet is needed. After reboot, sign in again to check the result.';
+    }
+    el('version').textContent=s.running?'Apps · '+s.running:'Version unavailable';
+    el('os-version').textContent=s.os_version?s.os_version+' · Slot '+s.os_slot:'Unavailable';
+    el('os-result').textContent=s.os_result||'';
+    el('os-controls').hidden=active||!osAllowed;
+    el('os-help').hidden=!s.os_trusted&&!active;
+    if(!s.os_trusted&&!active)el('os-result').textContent+=' OS updates require a trusted OS certificate and a healthy installation.';
+    el('message').textContent=s.message||'Save a maintenance network to check for updates.';
     el('last').textContent=s.last_check?'Last attempt · '+new Date(s.last_check*1000).toLocaleString():'No previous check';
     el('progress').hidden=!active;
     el('cancel').disabled=s.finalizing;
@@ -62,12 +82,13 @@ async function render(){
     el('saved').textContent=s.configured?'Network saved':'No network';
     el('forget').hidden=!s.configured;
     el('controls').hidden=active||!allowed;
+    el('apps-help').hidden=active||s.trusted;
     el('logout').disabled=active;
     buttons();
     if(s.challenge)await api('rejoin','POST',s.challenge);
   }catch{
     el('message').textContent='Waiting for the Tarmac hotspot. Reconnect to continue.';
-    allowed=false; buttons();
+    allowed=osAllowed=false; buttons();
   }finally{polling=false;}
 }
 async function act(action){
@@ -76,10 +97,10 @@ async function act(action){
   catch(e){el('error').textContent=e.message;}
   await render();
 }
-el('ready').onchange=buttons;
-for(const op of ['check','install']) el(op).onclick=()=>act(async()=>{
-  if(!allowed||!el('ready').checked||active)return;
-  active=true; el('ready').checked=false; buttons();
+el('os-ready').onchange=el('ready').onchange=buttons;
+for(const op of ['check','install','os']) el(op).onclick=()=>act(async()=>{
+  if(active||(op==='os' ? !osAllowed||!el('os-ready').checked : !allowed||!el('ready').checked))return;
+  active=true; el('os-ready').checked=el('ready').checked=false; buttons();
   await api(op,'POST',JSON.stringify({parked:true,stable_power:true,unix:Math.floor(Date.now()/1000)}));
 });
 el('cancel').onclick=()=>act(()=>api('cancel','POST'));

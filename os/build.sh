@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build Tarmac OS (Buildroot ARM64 SD card image for Raspberry Pi Zero 2 W).
+# Build Tarmac OS (Buildroot ARM64 A/B SD card image).
 set -eu
 
 BR_VER=2025.02.20
@@ -8,7 +8,12 @@ BR_URL="https://buildroot.org/downloads/buildroot-${BR_VER}.tar.xz"
 BR_TAR="/br/dl/buildroot-${BR_VER}.tar.xz"
 BR_SRC="/br/src/buildroot-${BR_VER}"
 BR_OUT="/br/out"
-OUT_DIR="/input/local/os"
+BOARD=${BOARD:-rpi02w}
+case "$BOARD" in *[!a-z0-9-]*) exit 1 ;; esac
+CONFIG="/input/os/configs/tarmac_${BOARD}_defconfig"
+[ -f "$CONFIG" ] || { echo "Unsupported board $BOARD" >&2; exit 1; }
+OUT_DIR="/input/local/os/$BOARD"
+export BOARD OS_VERSION="${OS_VERSION:-$(cat /input/VERSION)}"
 
 mkdir -p /br/dl /br/src "$BR_OUT" "$OUT_DIR"
 
@@ -26,15 +31,32 @@ fi
 export BR2_DL_DIR=/br/dl
 export FORCE_UNSAFE_CONFIGURE=1
 
-make -C "$BR_SRC" O="$BR_OUT" BR2_EXTERNAL=/input/os carfluxoid_rpi02w_defconfig
+sed "s/@BOARD@/$BOARD/g" /input/os/common/buildroot.fragment "$CONFIG" > /br/tarmac_defconfig
+make -C "$BR_SRC" O="$BR_OUT" BR2_EXTERNAL=/input/os BR2_DEFCONFIG=/br/tarmac_defconfig defconfig
 # The local USB package has a fixed version. Discard its rsync and build
 # stamps so a cached Buildroot volume always uses this checkout's driver.
 make -C "$BR_OUT" aa-bulk-dirclean
 make -C "$BR_OUT" -j"$(nproc)" BR2_PRIMARY_SITE=https://sources.buildroot.net \
  BR2_WGET="wget -nd -t 2 --connect-timeout=10 --read-timeout=30"
 
+# Signed releases live separately under releases/<version>/.
+mkdir -p "$OUT_DIR/bundle"
+cp "$BR_OUT/images/rootfs.squashfs" "$OUT_DIR/bundle/rootfs.squashfs"
+compatible=$(sed -n 's/^compatible=//p' "$BR_OUT/target/etc/rauc/system.conf")
+cat > "$OUT_DIR/bundle/manifest.raucm" <<EOF
+[update]
+compatible=$compatible
+version=$OS_VERSION
+build=$(cat "$BR_OUT/target/etc/tarmac/version"):$(cat "$BR_OUT/target/etc/tarmac/sequence")
+
+[bundle]
+format=verity
+
+[image.rootfs]
+filename=rootfs.squashfs
+EOF
 cp --sparse=never "$BR_OUT/images/tarmac-os.img" "$OUT_DIR/tarmac-os.img"
 xz -T0 -6 -c "$BR_OUT/images/tarmac-os.img" > "$OUT_DIR/tarmac-os.img.xz"
 
-(cd "$OUT_DIR" && sha256sum tarmac-os.img tarmac-os.img.xz > SHA256SUMS)
+(cd "$OUT_DIR" && sha256sum tarmac-os.img tarmac-os.img.xz bundle/rootfs.squashfs bundle/manifest.raucm > SHA256SUMS)
 ls -lh "$OUT_DIR/tarmac-os.img" "$OUT_DIR/tarmac-os.img.xz"

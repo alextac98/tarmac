@@ -62,6 +62,11 @@ pub(super) struct Curl {
     deadline: Instant,
 }
 impl Curl {
+    pub fn for_os() -> Self {
+        Self {
+            deadline: Instant::now() + Duration::from_secs(260),
+        }
+    }
     pub fn new() -> Self {
         Self {
             deadline: Instant::now() + Duration::from_secs(90),

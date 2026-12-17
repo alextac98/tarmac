@@ -1,11 +1,12 @@
 #!/bin/sh
 # Host the CarPlay hotspot. The supervisor exclusively controls station mode.
 set -eu
+. /etc/tarmac-board
 export LC_ALL=C
 
 start() {
  umask 077
- modprobe brcmfmac 2>/dev/null || true
+ board_wifi
  rfkill unblock wifi 2>/dev/null || true
  i=0
  while [ "$i" -lt 40 ] && [ ! -d /sys/class/net/wlan0 ]; do

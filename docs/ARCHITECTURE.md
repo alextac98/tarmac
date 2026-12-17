@@ -3,8 +3,8 @@
 Tarmac OS starts a native supervisor and four applications on a Raspberry
 Pi Zero 2 W. It retains the CarFluxoid USB driver, Android Auto transport,
 patched CatPlay protocols and their existing Unix sockets. The four apps
-are updated as a unit. A single boot selector and recovery service stay on
-the read-only base image.
+are updated as a unit. Each read-only OS slot has its own kernel,
+device tree, supervisor, recovery page and factory application set.
 
 ---
 
@@ -128,11 +128,18 @@ The [parked test](IMPREZA.md#parked-test) covers loading and clearing a fit.
 
 ### 6. Boot selection and maintenance
 
-[Boot scripts](../os/board/rpi02w/rootfs-overlay/etc/init.d/) mount the
+The [Pi boot script](../os/board/rpi02w/boot.cmd) selects a complete OS
+slot using redundant U-Boot state. [RAUC integration](../supervisor/src/os.rs)
+verifies a board-specific bundle, installs it in the inactive slot and checks
+the written bytes before requesting a trial. The new supervisor confirms
+the boot only after local health checks. [OS updates](OS_UPDATES.md) describes
+the bounded retry and fallback behavior.
+
+[Boot scripts](../os/common/rootfs-overlay/etc/init.d/) mount the
 writable data partition and verify the committed generation before USB
 discovery. All four application launchers resolve `/run/tarmac/current`.
 The [supervisor](../supervisor/src/main.rs) serves owner HTTPS and the
-recovery page on `172.31.0.2:443`. The [hotspot script](../os/board/rpi02w/rootfs-overlay/etc/init.d/S30wifi)
+recovery page on `172.31.0.2:443`. The [hotspot script](../os/common/rootfs-overlay/etc/init.d/S30wifi)
 starts Avahi after assigning the hotspot address and stops it before the
 radio joins a maintenance network. Avahi publishes the IPv4 address as
 `tarmac.local` even when the wireless CarPlay receiver is unprovisioned.

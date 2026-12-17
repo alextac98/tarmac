@@ -1,6 +1,7 @@
 # Tarmac OS — Raspberry Pi Zero 2 W (ARM64) low-power single-USB profile
 arm_64bit=1
-kernel=Image
+kernel=u-boot.bin
+device_tree=bcm2710-rpi-zero-2-w.dtb
 
 # Minimal boot latency
 boot_delay=0
@@ -15,8 +16,8 @@ dtparam=audio=off
 camera_auto_detect=0
 display_auto_detect=0
 
-# Keep PL011 UART0 exclusively for BCM43430 Bluetooth (no miniuart-bt)
-enable_uart=0
+# Firmware initializes the mini UART for U-Boot. Bluetooth retains PL011.
+enable_uart=1
 
 # USB OTG peripheral mode for Android Auto gadget (aa_bulk.ko)
 [all]

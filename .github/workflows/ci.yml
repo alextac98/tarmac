@@ -23,13 +23,13 @@ jobs:
 
       - name: Shell & Python checks
         run: |
-          for script in scripts/dev scripts/*.sh platforms/raspberrypi/*.sh os/build.sh os/board/rpi02w/post-*.sh os/board/rpi02w/rootfs-overlay/etc/init.d/S* os/board/rpi02w/rootfs-overlay/usr/sbin/*; do
+          for script in scripts/dev scripts/*.sh platforms/raspberrypi/*.sh os/*.sh os/common/*.sh os/board/*/post-*.sh os/board/*/rootfs-overlay/etc/tarmac-board os/common/rootfs-overlay/etc/init.d/S* os/common/rootfs-overlay/usr/sbin/*; do
             case "$(head -n 1 "$script")" in
               *bash) bash -n "$script" ;;
               *) sh -n "$script" ;;
             esac
           done
-          python3 -m py_compile platforms/raspberrypi/dashboard/dashboard.py tooling/waiting_iphone_config.py scripts/*.py
+          python3 -m py_compile platforms/raspberrypi/dashboard/dashboard.py tooling/waiting_iphone_config.py scripts/*.py os/board/*/check-image.py tests/os_rehearsal.py
           python3 -m unittest discover -s tests -v
 
       - name: Install native build dependencies
