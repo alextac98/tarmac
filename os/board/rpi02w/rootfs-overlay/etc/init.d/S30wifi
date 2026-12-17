@@ -1,11 +1,12 @@
 #!/bin/sh
-# Bring up low-power 10 dBm CarFluxoid Wi-Fi AP (192.168.50.2/24 + IPv6 link-local) via hostapd + dnsmasq.
+# Host the CarPlay hotspot. The supervisor exclusively controls station mode.
 set -eu
+export LC_ALL=C
 
 start() {
+ umask 077
  modprobe brcmfmac 2>/dev/null || true
  rfkill unblock wifi 2>/dev/null || true
-
  i=0
  while [ "$i" -lt 40 ] && [ ! -d /sys/class/net/wlan0 ]; do
   sleep 0.1
@@ -13,44 +14,65 @@ start() {
  done
  [ -d /sys/class/net/wlan0 ] || { echo "wlan0 unavailable" >&2; return 1; }
 
- ssid=CarFluxoid-Pi_AP
- if [ -s /var/lib/carfluxoid/settings/wifi-name.txt ]; then
-  candidate=$(tr -d '\r\n' < /var/lib/carfluxoid/settings/wifi-name.txt)
-  [ -n "$candidate" ] && ssid=$candidate
+ ssid=Tarmac
+ if [ -s /data/settings/wifi-name.txt ]; then
+  candidate=$(head -c 33 /data/settings/wifi-name.txt | tr -d '\r\n')
+  if [ -n "$candidate" ] && [ "${#candidate}" -le 32 ]; then ssid=$candidate; fi
  fi
- pass=c@rfluxoid
+ pass=
  if [ -r /data/radio.env ]; then
-  p=$(sed -n 's/^AA_WIFI_PASSWORD=//p' /data/radio.env)
-  [ "${#p}" -ge 8 ] && pass=$p
+  pass=$(sed -n 's/^AA_WIFI_PASSWORD=//p' /data/radio.env | head -n 1 | tr -d '\r')
  fi
+ # Replace a missing or inherited shared password with a unique 128-bit key.
+ if [ "$pass" = 'c@rfluxoid' ] || ! printf '%s\n' "$pass" | grep -Eq '^[ -~]{8,63}$'; then
+  pass=$(head -c 16 /dev/random | od -An -tx1 | tr -d ' \n')
+  [ "${#pass}" -eq 32 ] || return 1
+  printf 'AA_WIFI_PASSWORD=%s\n' "$pass" > /data/radio.env.new
+  mv -f /data/radio.env.new /data/radio.env
+  sync
+ fi
+ {
+  cat /etc/hostapd.conf.in
+  printf 'ssid=%s\nwpa_passphrase=%s\n' "$ssid" "$pass"
+ } > /run/hostapd.conf.new
+ mv -f /run/hostapd.conf.new /run/hostapd.conf
 
- ip link set lo up 2>/dev/null || true
- ip addr flush dev wlan0 2>/dev/null || true
-
- sed -e "s|@SSID@|$ssid|g" -e "s|@PASSPHRASE@|$pass|g" /etc/hostapd.conf.in > /run/hostapd.conf
- chmod 600 /run/hostapd.conf
-
- # Start hostapd first so brcmfmac switches to AP mode cleanly before assigning IP & TX power
+ ip link set lo up
+ iw reg set US
+ ip addr flush dev wlan0
  hostapd -B -P /run/hostapd.pid /run/hostapd.conf
  sleep 0.3
  ip link set wlan0 up
- ip addr replace 192.168.50.2/24 dev wlan0
-
- # Keep adaptive BCM43430 TX power (fixed txpower causes packet loss) + disable power_save for low RTP jitter
+ ip addr replace 172.31.0.2/24 dev wlan0
  iw dev wlan0 set txpower auto 2>/dev/null || true
  iw dev wlan0 set power_save off 2>/dev/null || true
-
  dnsmasq -C /etc/dnsmasq.conf
+ # Keep IP access available even if multicast discovery fails.
+ avahi-daemon -D || echo "mDNS unavailable, use https://172.31.0.2" >&2
 }
 
 stop() {
- [ -r /run/dnsmasq.pid ] && kill "$(cat /run/dnsmasq.pid)" 2>/dev/null || true
- [ -r /run/hostapd.pid ] && kill "$(cat /run/hostapd.pid)" 2>/dev/null || true
- rm -f /run/dnsmasq.pid /run/hostapd.pid
+ # Withdraw the name before wlan0 can join the maintenance network.
+ if avahi-daemon -c; then avahi-daemon -k; fi
+ for service in dnsmasq hostapd; do
+  file="/run/$service.pid"
+  [ -s "$file" ] || continue
+  pid=$(cat "$file")
+  if [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "$service" ]; then
+   kill "$pid" || true
+   i=0
+   while kill -0 "$pid" 2>/dev/null; do
+    [ "$i" -lt 20 ] || return 1
+    sleep 0.1
+    i=$((i + 1))
+   done
+  fi
+  rm -f "$file"
+ done
 }
 
 case "${1:-start}" in
  start) start ;;
  stop) stop ;;
- restart) stop; sleep 0.2; start ;;
+ restart) stop; start ;;
 esac

@@ -13,14 +13,15 @@ PROFILE = ROOT / "profiles/subaru-impreza-rs"
 def inspect_profile(path):
     return subprocess.check_output(
         ["sh", USB, "profile", path], text=True,
-        env={**os.environ, "AA_MTP_DISCOVERY": "0"},
+        env={**os.environ, "AA_MTP_DISCOVERY": "0", "AA_VIDEO_RESUME_IN_PLACE": "1"},
     ).splitlines()
 
 
 class ImprezaProfileTests(unittest.TestCase):
     def test_parked_configuration(self):
         self.assertEqual(inspect_profile(PROFILE / "usb-profile"), [
-            "pre_accessory=1 legacy_mtp=1 aoa_protocol=2", "AA_MTP_DISCOVERY=1",
+            "pre_accessory=1 legacy_mtp=1 aoa_protocol=2 mtp_probe_retry=1 mtp_fallback_ms=12000",
+            "AA_MTP_DISCOVERY=1", "AA_VIDEO_RESUME_IN_PLACE=1",
         ])
         self.assertEqual((PROFILE / "options.txt").read_text(),
                          "max_resolution=480\ntouch=true\nassist_buttons=false\nauto_start=false\n")

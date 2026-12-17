@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tarmac · Owner sign-in</title><link rel="stylesheet" href="/owner.css"></head>
+<body>
+<header><span class="wordmark">TARMAC</span><small>Local access</small></header>
+<main><h1>Owner sign-in</h1>
+<p>Use the owner code saved when you prepared this device.</p>
+<section><form>
+<label for="code">Owner code</label>
+<input id="code" type="password" autocomplete="current-password" maxlength="128" required>
+<output role="alert"></output>
+<div class="actions"><button class="primary">Sign in</button></div>
+</form></section></main>
+<script>
+document.querySelector('form').onsubmit=async e=>{
+  e.preventDefault();
+  const field=document.getElementById('code'), error=document.querySelector('output');
+  try {
+    const res=await fetch('/session',{method:'POST',body:field.value});
+    field.value='';
+    if(res.ok) location.reload();
+    else error.textContent=await res.text();
+  } catch { error.textContent='Reconnect to the Tarmac hotspot, then try again.'; }
+};
+</script></body></html>

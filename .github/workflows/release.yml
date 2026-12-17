@@ -1,0 +1,141 @@
+name: Tarmac application release
+
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        type: choice
+        description: Prepare an unsigned ARM64 build or publish a signed build
+        required: true
+        options: [prepare, publish]
+      sequence:
+        type: string
+        description: Positive, increasing release sequence
+        required: true
+      prepare_run:
+        type: string
+        description: Workflow run ID from the prepare step (publish only)
+      signature:
+        type: string
+        description: Base64 detached Ed25519 signature (publish only, never a key)
+      redistribution_reviewed:
+        type: boolean
+        description: I have checked redistribution rights and corresponding source availability
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  SEQUENCE: ${{ inputs.sequence }}
+
+jobs:
+  prepare:
+    if: inputs.step == 'prepare'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build the tagged application on ARM64
+        env:
+          APPROVED: ${{ inputs.redistribution_reviewed }}
+        run: |
+          version=$(cat VERSION)
+          [[ "$APPROVED" == true ]]
+          [[ "$GITHUB_REF" == "refs/tags/tarmac-v$version" ]]
+          [[ "$SEQUENCE" =~ ^[1-9][0-9]*$ ]]
+          make image
+          make build
+          make test
+          cargo run --locked --manifest-path update-registry/Cargo.toml --bin tarmac-release -- \
+            prepare local/raspberrypi candidate "$version" "$SEQUENCE"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: tarmac-${{ github.sha }}-${{ inputs.sequence }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: inputs.step == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency: tarmac-stable
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    environment: tarmac-release
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check inputs and install pinned ORAS
+        env:
+          APPROVED: ${{ inputs.redistribution_reviewed }}
+          PREPARE_RUN: ${{ inputs.prepare_run }}
+        run: |
+          [[ "$GITHUB_REPOSITORY" == "alextac98/tarmac" && "$APPROVED" == true ]]
+          [[ "$GITHUB_REF" == "refs/tags/tarmac-v$(cat VERSION)" ]]
+          [[ "$PREPARE_RUN" =~ ^[1-9][0-9]*$ && "$SEQUENCE" =~ ^[1-9][0-9]*$ ]]
+          curl -fsSL --proto '=https' --max-time 60 \
+            https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz -o oras.tar.gz
+          echo 'a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6  oras.tar.gz' | sha256sum -c -
+          tar -xzf oras.tar.gz -C "$RUNNER_TEMP" oras
+          cargo build --locked --manifest-path update-registry/Cargo.toml --bin tarmac-release
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: tarmac-${{ github.sha }}-${{ inputs.sequence }}
+          path: candidate
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.prepare_run }}
+      - name: Authenticate all payloads before publication
+        env:
+          PUBLIC_KEY: ${{ vars.TARMAC_RELEASE_PUBLIC_KEY }}
+          SIGNATURE: ${{ inputs.signature }}
+        run: |
+          printf '%s\n' "$PUBLIC_KEY" > "$RUNNER_TEMP/release.pub"
+          printf '%s' "$SIGNATURE" | base64 -d > candidate/tarmac-app.json.sig
+          update-registry/target/debug/tarmac-release verify "$RUNNER_TEMP/release.pub" candidate "$(cat VERSION)" "$SEQUENCE"
+      - name: Publish candidate and verify an anonymous device pull before promotion
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="$RUNNER_TEMP:$PWD/update-registry/target/debug:$PATH"
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          printf '%s' "$GHCR_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          package=ghcr.io/alextac98/tarmac-app
+          version=$(cat VERSION)
+          key="$RUNNER_TEMP/release.pub"
+          expected=$(tarmac-release verify "$key" candidate "$version" "$SEQUENCE")
+          created=$(git show -s --format=%cI HEAD)
+          manifest="$RUNNER_TEMP/oci.json"
+          (
+            cd candidate
+            oras push "$package:candidate-$GITHUB_RUN_ID" \
+              --annotation "org.opencontainers.image.created=$created" \
+              --annotation "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --artifact-type application/vnd.tarmac.app.v1 --export-manifest "$manifest" \
+              tarmac-app.json:application/json tarmac-app.json.sig:application/octet-stream \
+              aa-phone:application/octet-stream catplay-aa-rx:application/octet-stream \
+              tarmac-settings:application/octet-stream tarmac-dashboard:application/octet-stream
+          )
+          digest="sha256:$(sha256sum "$manifest" | cut -d' ' -f1)"
+          actual=$(tarmac-release pull "$key" "$digest" "$RUNNER_TEMP/verified")
+          [[ "$actual" == "$expected" ]]
+          oras repo tags "$package" > "$RUNNER_TEMP/tags"
+          if grep -Fxq "$version" "$RUNNER_TEMP/tags"; then
+            [[ "$(oras resolve "$package:$version")" == "$digest" ]]
+          fi
+          if grep -Fxq stable "$RUNNER_TEMP/tags"; then
+            tarmac-release compare "$key" "$(oras resolve "$package:stable")" candidate
+          fi
+          oras tag "$package@$digest" "$version"
+          oras tag "$package@$digest" stable
+          [[ "$(oras resolve "$package:stable")" == "$digest" ]]

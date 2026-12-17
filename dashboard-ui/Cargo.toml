@@ -5,11 +5,16 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/alextac98/tarmac"
 
+[[bin]]
+name = "tarmac-dashboard"
+path = "src/main.rs"
+
 [features]
 default = []
 preview = ["slint/std", "slint/backend-default", "slint/renderer-femtovg"]
 
 [dependencies]
+tarmac-config = { path = "../bridge-aa/carplay-rx/config" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 slint = { version = "1.19.1", default-features = false, features = [
     "compat-1-2",

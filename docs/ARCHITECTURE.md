@@ -1,6 +1,10 @@
 # Architecture
 
-Tarmac inherits four components from CarFluxoid. They communicate over Unix domain sockets in `/run/carfluxoid` (preserved across restarts via `RuntimeDirectoryPreserve=yes`).
+Tarmac OS starts a native supervisor and four applications on a Raspberry
+Pi Zero 2 W. It retains the CarFluxoid USB driver, Android Auto transport,
+patched CatPlay protocols and their existing Unix sockets. The four apps
+are updated as a unit. A single boot selector and recovery service stay on
+the read-only base image.
 
 ---
 
@@ -8,6 +12,7 @@ Tarmac inherits four components from CarFluxoid. They communicate over Unix doma
 
 ### 1. Kernel USB Gadget (`bridge-aa/kernel/aa_bulk.c`)
 - Registers a USB High-Speed composite gadget (`18d1:2d00`, AOA transport profile 2) on the Raspberry Pi Zero 2 W’s DWC2 peripheral controller (`dtoverlay=dwc2,dr_mode=peripheral`).
+- The optional [Subaru profile](IMPREZA.md#opt-in-profile) starts in MTP discovery mode with no storage exposed. The head unit's accessory start request triggers re-enumeration in accessory mode.
 - Prequeues 8×4 KiB bulk OUT requests into a 128 KiB kernel FIFO so head-unit transfers never stall while userspace handles TLS/video/audio.
 - Tracks per-open USB connection generations so USB resets wake blocked readers cleanly with `-ENODEV`.
 
@@ -27,16 +32,113 @@ Tarmac inherits four components from CarFluxoid. They communicate over Unix doma
 | `ch=9` | Bluetooth | HU → Pi | Head unit Bluetooth MAC extracted from SDR (`video.sock.btmac`) |
 | `ch=11` | MediaPlaybackStatus | Pi → HU | Playback state (`0x8001`) and NowPlaying track metadata (`0x8003`) |
 
-### 3. Wireless CarPlay Receiver & Web Server (`bridge-aa/carplay-rx/`)
+### 3. Wireless CarPlay Receiver (`bridge-aa/carplay-rx/`)
 - Built on the pinned `catplay/` stack with `patches/catplay.patch` (4-worker Tokio runtime, RTP reorder recovery, non-blocking iAP2 flush, isolated iAP2 error handling).
 - **`main.rs`**: AirPlay/CarPlay RTSP session, video passthrough to `video.sock`, main & guidance (`AltAudio`, 3:1 48 kHz stereo → 16 kHz mono decimation) audio sinks, HID touch/media/telephony/rotary/Siri forwarding, OEM icon + safe-area viewport negotiation.
 - **`gps_iap2.rs`**: iAP2-over-AirPlay session (`GpsIap2Session` + `GpsHub`) converting car GPS & speed into NMEA 0183 (`$GPGGA`, `$GPRMC`, `$PASCD`), syncing UTC clock from `DeviceTimeUpdate`, and subscribing to `NowPlayingUpdate`.
 - **`microphone.rs`**: 16 kHz → 24/48 kHz linear resampler feeding CarPlay’s `AudioRecorderControl` only when CarPlay opens recording.
-- **`web.rs` + `assets/settings.html`**: HTTP server on port 80 (`GET /`, `POST /save`, `POST /logo`, `POST /reset`, `GET /diag`, `GET /logs`, `POST /ota` with Origin guard, tar path-traversal guard, `SHA256SUMS` verification, and `--self-test`).
+- [Session admission](../bridge-aa/carplay-rx/src/maintenance.rs) withdraws
+  the idle marker before accepting a session. The supervisor can check the
+  current radio PID and block new sessions while parked.
+- Invitations and projection sessions wait for `aa-phone` to publish the
+  selected canvas, total margins and advertised input grid atomically in
+  `video.sock.display`. The USB listener starts earlier. The receiver,
+  dashboard and settings use the [same geometry parser](../bridge-aa/carplay-rx/config/src/display.rs).
+  Older four-field snapshots have no input grid.
+- Automatic touch uses the visible rectangle. The bridge adds half the
+  total horizontal and vertical margins once to map into the full canvas.
+  A saved calibration for the negotiated geometry takes precedence.
+- Android Auto sensor 10 supplies a day/night flag. The bridge publishes
+  each change atomically before notifying the receiver. The receiver
+  includes the initial choice in `/info` and sends changes only after
+  the first video frame. A one-second check catches samples that arrived
+  during setup and changes to the owner's theme selection. Unknown readings
+  leave the phone's choice alone.
 
-### 4. Projected Dashboard & Diagnostics (`platforms/raspberrypi/`)
-- **`dashboard/dashboard.py`**: Renders an 800×480 / 720p / 1080p touchscreen UI into H.264 IDR frames aligned with CarPlay’s SPS/PPS (`tooling/waiting_iphone_config.py`), handles touch events, and triggers automatic CarPlay startup (`start-ap-trial.sh`) after a 2 s settle window.
-- **`car-diag.sh`**: Captures bounded snapshots (`+20s`, `+40s`, `+60s`, `+120s`) to `/var/lib/carfluxoid/car-diag.log` (and rotates previous boot to `car-diag.prev.log`).
+### 4. Projected dashboard
+
+[The Slint dashboard](../dashboard-ui/src/lib.rs) renders to a software
+framebuffer and uses FFmpeg to produce aligned menu and waiting H.264
+frames. It receives touch reports at `/run/carfluxoid-ui/input.sock` and
+handles the projection timer. Maintenance suppresses manual and automatic
+starts and supplies a status line. See [display regression tests](IMPREZA.md).
+The menu and pairing screen share the selected theme. Both follow the
+radio in Automatic and use dark colors while waiting for a reading.
+The rail opens CarPlay from any dashboard page. The CarPlay app opens the
+dashboard through RequestUI. Existing custom labels and artwork are kept.
+The default app is Tarmac. For Android Auto the bridge sets both the label
+and device name during service discovery. A radio may cache its own label.
+
+The dashboard checks the connection flag in `obd.json` because GPS can
+update that file without an OBD adapter. Disconnecting closes Performance
+and cancels any pending trouble-code confirmation. CPU temperature appears
+in Celsius under System. The Python dashboard in the Pi OS tooling is a
+legacy fallback.
+
+### 5. Settings and diagnostics
+
+[The settings service](../bridge-aa/carplay-rx/settings/src/web.rs) listens on
+`127.0.0.1:80` and serves options, logos, diagnostics, logs and OBD controls.
+[Shared configuration](../bridge-aa/carplay-rx/config/src/lib.rs) keeps
+validation and projection settings consistent. The supervisor proxies owner
+requests over the hotspot. Local dashboard calls stay on loopback.
+
+A [settings worker](../bridge-aa/carplay-rx/settings/src/web/connection.rs)
+reads USB counters, service starts and selected fields from recent traces.
+It atomically replaces `/data/connection-history.json` on the appliance,
+keeping one summary per kernel boot, up to four boots and 96 KiB total.
+It samples every five seconds. After two minutes it writes changes at most
+once per 15 seconds. Traffic counter changes alone trigger a save at most
+once per five minutes. `GET /logs?which=connection` samples again on demand
+and includes up to three older boots. Raw logs remain separate. No automatic
+upload occurs.
+
+During phone video the AA sender publishes a two-second sample atomically
+at `/run/carfluxoid/video.sock.rate`. Leaving projection clears the sample.
+The authenticated `GET /api/media` endpoint also expires samples older
+than five seconds. The Diagnostics tab polls only while visible. Measuring
+the encoded stream avoids adding an overlay or re-encoding the phone video.
+
+The receiver sends the primary input format to `video.sock.control` at
+stream setup. Byte 0 is 0x31, byte 1 identifies other (0), stereo PCM (1)
+or stereo AAC-LC (2), byte 2 holds the channel count, and bytes 3–6 hold
+the sample rate as a big-endian unsigned integer. The optional `pcm_music`
+setting removes MainHighAudio Media from the CarPlay formats and latency
+lists while keeping MainAudio Media at 48 kHz stereo PCM. The radio link
+carries decoded PCM16 either way.
+
+The authenticated settings endpoint `POST /api/projection` forwards
+session controls as a single byte to the bridge control
+socket for `restart-video` (11), `touch-auto` (12), `touch-grid` (13) or
+`touch-video` (14). For `touch-visible:<pixels>`, it sends byte 15 followed
+by a horizontal adjustment from −100 to +100 encoded with a bias of 100.
+This adjustment applies on top of the radio's left margin.
+
+The same endpoint accepts `calibrate-start` (16), `calibrate-cancel` (17)
+and `calibrate-clear` (18). The separate `refresh-picture` (19) command
+requests a new phone keyframe without resetting playback. A 202 confirms
+local delivery. The phone polls
+`GET /api/calibration` for progress, display dimensions and whether a
+mapping is saved. The dashboard renders one requested target at a time.
+The bridge consumes calibration touches locally and drains incoming video
+until the underlying screen can resume. It stores the fitted endpoints in
+`/data/settings/touch-v1-<canvas>-<margins>-<input>.txt` by atomic rename.
+Only the calibration state and mapping mode enter the connection report.
+The [parked test](IMPREZA.md#parked-test) covers loading and clearing a fit.
+
+### 6. Boot selection and maintenance
+
+[Boot scripts](../os/board/rpi02w/rootfs-overlay/etc/init.d/) mount the
+writable data partition and verify the committed generation before USB
+discovery. All four application launchers resolve `/run/tarmac/current`.
+The [supervisor](../supervisor/src/main.rs) serves owner HTTPS and the
+recovery page on `172.31.0.2:443`. The [hotspot script](../os/board/rpi02w/rootfs-overlay/etc/init.d/S30wifi)
+starts Avahi after assigning the hotspot address and stops it before the
+radio joins a maintenance network. Avahi publishes the IPv4 address as
+`tarmac.local` even when the wireless CarPlay receiver is unprovisioned.
+The supervisor owns the network transition, the
+[signed registry client](../update-registry/src/lib.rs), trial and rollback.
+See [remote updates](REMOTE_UPDATES.md) for the transaction and trust model.
 
 ---
 
@@ -49,6 +151,10 @@ Tarmac inherits four components from CarFluxoid. They communicate over Unix doma
 | `video.sock.guidance` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 16 kHz mono PCM16 guidance blocks |
 | `video.sock.mic` | `SOCK_DGRAM` | `aa-phone` → `catplay-aa-rx` | `[u32 rate][mono PCM16]` |
 | `video.sock.touch` | `SOCK_DGRAM` | `aa-phone` → `catplay-aa-rx` | Touch (`0/1`), keyframe (`0x10`), HID (`0x20..0x25`), Night (`0x26`), GPS (`0x27`), Speed (`0x28`) |
-| `video.sock.control` | `SOCK_DGRAM` | `catplay-aa-rx` / `dashboard.py` → `aa-phone` | Shell/mic events (`1..8`) & NowPlaying metadata (`0x30`) |
-| `video.sock.{display,night,btmac,gps,guidance.fmt}` | Files | `aa-phone` → `catplay-aa-rx` / `dashboard.py` | Negotiated head-unit state |
-| `session.log` | File | `aa-phone` | Compact `fsync`-persisted AA protocol trace |
+| `video.sock.control` | `SOCK_DGRAM` | `catplay-aa-rx` / `tarmac-dashboard` / `tarmac-settings` → `aa-phone` | Shell, mic and alert events (`1..10`), display recovery (`11..15`), calibration (`16..18`), NowPlaying metadata (`0x30`) |
+| `video.sock.display` | File | `aa-phone` → receiver, dashboard, settings | `width height margin_w margin_h touch_w touch_h`, with `0 0` for an unknown grid |
+| `video.sock.calibration` | File | `aa-phone` → `tarmac-settings` | `state saved` with a 0 or 1 flag |
+| `/run/carfluxoid-ui/input.sock` | `SOCK_DGRAM` | `aa-phone` → `tarmac-dashboard` | Five-byte touch or `0xc0`, step (1–3), then canvas width, height and target X, Y as little-endian u16 values |
+| `video.sock.{night,btmac,gps,guidance.fmt}` | Files | `aa-phone` → `catplay-aa-rx` / `tarmac-dashboard` | Negotiated head-unit state |
+| `session.log`, `session.log.old` | Files | `aa-phone` | Rolling AA protocol trace in RAM |
+| `video.sock.{ready,idle}` | Files | `catplay-aa-rx` → supervisor | PID of a ready or idle receiver |

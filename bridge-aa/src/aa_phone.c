@@ -33,6 +33,7 @@
 #include "h264_poc.h"
 
 #define CAP 65536
+#define DEVICE_NAME "Tarmac"
 static int buffered_test;
 static int diagnostic;
 #define TRACE(...) do { if(diagnostic) fprintf(stderr,__VA_ARGS__); } while(0)
@@ -51,10 +52,22 @@ static void capture_frame(int ch,int flags,const unsigned char *p,size_t n){
 }
 
 static uint64_t now_us(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000000+t.tv_nsec/1000;}
-/* Persist the AA sequence line by line: a head unit may cut VBUS right after a failure. */
+/* Keep two bounded traces in /run. A long drive must not silence later events. */
 static int trace_fd=-1;static unsigned trace_lines;static uint64_t trace_start;
+static int rotate_trace(const char *path){
+ char old[4096];int n=snprintf(old,sizeof old,"%s.old",path);
+ return n>0&&(size_t)n<sizeof old&&rename(path,old)==0;
+}
 static void session_trace(const char *fmt,...){
- if(trace_fd<0||trace_lines>=2000)return;
+ if(trace_fd<0)return;
+ if(trace_lines>=2000){
+  const char *path=getenv("AA_SESSION_TRACE");
+  close(trace_fd);trace_fd=-1;
+  if(!path||!rotate_trace(path))return;
+  trace_fd=open(path,O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0600);
+  if(trace_fd<0)return;
+  trace_lines=0;
+ }
  char line[200];va_list ap;int n=snprintf(line,sizeof line,"%llu ",(unsigned long long)((now_us()-trace_start)/1000));
  va_start(ap,fmt);int m=vsnprintf(line+n,sizeof line-(size_t)n-1,fmt,ap);va_end(ap);
  if(m>0)n+=m;if(n>(int)sizeof line-2)n=(int)sizeof line-2;line[n++]='\n';
@@ -62,7 +75,7 @@ static void session_trace(const char *fmt,...){
 }
 static void open_session_trace(void){
  const char *path=getenv("AA_SESSION_TRACE");if(!path||!*path)return;
- struct stat st;if(!stat(path,&st)&&st.st_size>65536){char old[4096];snprintf(old,sizeof old,"%s.old",path);rename(path,old);}
+ struct stat st;if(!stat(path,&st)&&st.st_size>65536&&!rotate_trace(path))return;
  trace_fd=open(path,O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0600);trace_start=now_us();
 }
 static const char *hex16(const unsigned char *p,size_t n){
@@ -157,23 +170,24 @@ static uint64_t value(const unsigned char *p,size_t n,unsigned wanted,uint64_t f
  while(i<n){if(field(p,n,&i,&t,&v,&b,&l))return fallback;if(t==wanted&&!b)return v;}return fallback;
 }
 static int selected_codec=3;
-static unsigned display_width=800,display_height=480;
+#include "touch_calibration.h"
+static struct display_geometry geometry={.width=800,.height=480};
 
 static unsigned char *waiting_video;
 static size_t waiting_size;
 static void load_waiting_video(void){
  const char *dir=getenv("AA_WAIT_SCREEN_DIR");if(!dir)return;
- char path[4096];snprintf(path,sizeof path,"%s/attente-%ux%u.h264",dir,display_width,display_height);
+ char path[4096];snprintf(path,sizeof path,"%s/attente-%ux%u.h264",dir,geometry.width,geometry.height);
  FILE *file=fopen(path,"rb");if(!file){fprintf(stderr,"WAIT_SCREEN unavailable %s\n",path);return;}
  if(fseek(file,0,SEEK_END)){fclose(file);return;}long n=ftell(file);rewind(file);
  if(n<=0||n>1024*1024){fclose(file);return;}
  waiting_video=malloc((size_t)n);if(!waiting_video){fclose(file);return;}
  waiting_size=fread(waiting_video,1,(size_t)n,file);fclose(file);
  if(waiting_size!=(size_t)n){free(waiting_video);waiting_video=NULL;waiting_size=0;return;}
- fprintf(stderr,"WAIT_SCREEN ready %ux%u bytes=%zu\n",display_width,display_height,waiting_size);
+ fprintf(stderr,"WAIT_SCREEN ready %ux%u bytes=%zu\n",geometry.width,geometry.height,waiting_size);
 }
 static int selected_video_config;
-static unsigned video_margin_w,video_margin_h;
+static unsigned selected_fps;
 static unsigned requested_resolution(void){
  const char *path=getenv("AA_SETTINGS_FILE");if(!path)path="/persist/aa-settings/options.txt";
  FILE *f=fopen(path,"r");if(!f)return 0;char line[256];unsigned cap=0;
@@ -190,7 +204,7 @@ static int h264_poc2_enabled(void){
 static int h264_poc2=1;
 static int find_video(const unsigned char *p,size_t n){
  unsigned cap=requested_resolution();size_t i=0,l;unsigned t;uint64_t v;const unsigned char *b;
- selected_video_config=0;
+ selected_video_config=0;selected_fps=0;
  while(i<n){if(field(p,n,&i,&t,&v,&b,&l))return -1;if(t!=1||!b)continue;
   int id=(int)value(b,l,1,0);size_t j=0,sl;unsigned st;uint64_t sv;const unsigned char *sb;
   while(j<l){if(field(b,l,&j,&st,&sv,&sb,&sl))return -1;if(st!=3||!sb)continue;
@@ -209,11 +223,18 @@ static int find_video(const unsigned char *p,size_t n){
    if(index&&choice<0)continue;
    if(choice<0){choice=0;chosen_res=480;}
    if(id<=0||id>=256)continue;
-   selected_video_config=choice;selected_codec=codec?codec:3;video_margin_w=video_margin_h=0;
-   /* Margins of the chosen configuration: the head unit hides them (Uconnect status bar). */
-   for(size_t mi=0,cfg=0;mi<sl;){if(field(sb,sl,&mi,&ct,&cv,&cb,&cl))break;if(ct!=4||!cb)continue;if((int)cfg++==choice){video_margin_w=(unsigned)value(cb,cl,3,0);video_margin_h=(unsigned)value(cb,cl,4,0);break;}}
-   display_height=chosen_res;display_width=chosen_res==480?800:chosen_res==720?1280:1920;
-   fprintf(stderr,"AA_VIDEO_SELECTED channel=%d codec=%d config=%d size=%ux%u requested_cap=%u\n",id,selected_codec,choice,display_width,display_height,cap);return id;
+   selected_video_config=choice;selected_codec=codec?codec:3;geometry.margin_w=geometry.margin_h=0;
+   /* Only the selected configuration describes the active canvas and frame rate. */
+   for(size_t mi=0,cfg=0;mi<sl;){
+    if(field(sb,sl,&mi,&ct,&cv,&cb,&cl))break;
+    if(ct!=4||!cb||(int)cfg++!=choice)continue;
+    uint64_t fps=value(cb,cl,2,0); /* Android Auto VideoFrameRate enum */
+    selected_fps=fps==1?60:fps==2?30:0;
+    geometry.margin_w=(unsigned)value(cb,cl,3,0);geometry.margin_h=(unsigned)value(cb,cl,4,0);
+    break;
+   }
+   geometry.height=chosen_res;geometry.width=chosen_res==480?800:chosen_res==720?1280:1920;
+   fprintf(stderr,"AA_VIDEO_SELECTED channel=%d codec=%d config=%d size=%ux%u requested_cap=%u\n",id,selected_codec,choice,geometry.width,geometry.height,cap);return id;
   }
  }return -1;
 }
@@ -243,6 +264,13 @@ static unsigned parse_audio_preroll(const char *s){
 }
 static unsigned audio_sent,audio_acks,audio_underflows,audio_stalls,audio_peak,audio_discarded,audio_session,ping_seen;
 static int audio_streaming;
+static unsigned source_codec,source_hz,source_channels;
+/* The receiver reports the primary stream once per open, separately from PCM. */
+static void source_format(const unsigned char *p){
+ uint32_t hz;memcpy(&hz,p+3,sizeof hz);hz=ntohl(hz);
+ if(p[1]>2||p[2]<1||p[2]>2||hz<8000||hz>192000)return;
+ source_codec=p[1];source_channels=p[2];source_hz=hz;
+}
 static uint64_t audio_full_at,audio_stats_at,audio_pump_at,audio_pump_gap_max;
 /* audio_focus: 0 none, 1 requested, 2 granted (GAIN, GAIN_TRANSIENT, LOSS_TRANSIENT_CAN_DUCK, GAIN_MEDIA_ONLY). */
 static int audio_focus,audio_paused_by_focus;static uint64_t audio_focus_at,audio_last;
@@ -353,6 +381,13 @@ static int pb_put_field_bytes(unsigned char *out,size_t cap,size_t *pos,unsigned
  if(*pos+len>cap)return -1;
  memcpy(out+*pos,s,len);*pos+=len;return 0;
 }
+static void send_service_discovery(void){
+ /* Radios may use either label_text (4) or device_name (5) in the device list. */
+ unsigned char msg[64];size_t pos=0;
+ for(unsigned field=4;field<=5;field++)
+  if(pb_put_field_bytes(msg,sizeof msg,&pos,field,(const unsigned char*)DEVICE_NAME,sizeof DEVICE_NAME-1))return;
+ send_msg(0,11,5,msg,pos);
+}
 static unsigned char media_meta_buf[512];
 static size_t media_meta_len;
 static unsigned media_elapsed_secs,media_logged_state;
@@ -362,7 +397,7 @@ static size_t media_logged_meta_len;
 static void send_default_media_meta(void){
  if(media_status_channel<=0||!media_status_ready||media_meta_len)return;
  unsigned char msg[64];size_t pos=0;
- const char *song="CarPlay",*artist="Tarmac";
+ const char *song="CarPlay",*artist=DEVICE_NAME;
  if(pb_put_field_bytes(msg,sizeof msg,&pos,1,(const unsigned char*)song,strlen(song)))return;
  if(pb_put_field_bytes(msg,sizeof msg,&pos,2,(const unsigned char*)artist,strlen(artist)))return;
  send_msg(media_status_channel,11,0x8003,msg,pos);
@@ -781,8 +816,52 @@ static uint64_t offered_input_keys(const unsigned char *data,size_t size){
  return mask;
 }
 
+/* Display resolution and touchscreen resolution are independent AA services.
+ * Both touch dimensions and pointer coordinates use varints 1 and 2. */
+enum touch_map { TOUCH_AUTO, TOUCH_GRID, TOUCH_VIDEO, TOUCH_VISIBLE, TOUCH_CALIBRATED };
+static const char *const touch_names[]={"auto","grid","video","visible","calibrated"};
+static enum touch_map touch_override,gesture_map;
+static int touch_trim,gesture_trim,gesture_pressed;
+static int restart_playback_on_return;
+static struct touch_transform saved_touch,gesture_transform;
+static struct point last_touch;
+static int has_calibration;
+static char calibration_status_path[4096];
+static struct {
+ unsigned step;
+ int shown,pressed;
+ enum { RESTORED, RESTORE_REQUESTED, RESTORE_AWAITING_FRAME } restore;
+ uint64_t deadline;
+ struct point taps[TARGET_COUNT];
+} calibration;
+static void calibration_input(unsigned action,unsigned x,unsigned y);
+static int touch_pair(const unsigned char *p,size_t n,unsigned *x,unsigned *y){
+ unsigned seen=0,tag;size_t i=0,len;const unsigned char *data;uint64_t v;
+ while(i<n){
+  unsigned wire_type=p[i]&7;
+  if(field(p,n,&i,&tag,&v,&data,&len))return 0;
+  if(tag!=1&&tag!=2)continue;
+  if(wire_type||v>UINT16_MAX||(seen&tag))return 0;
+  seen|=tag;
+  if(tag==1)*x=(unsigned)v;else *y=(unsigned)v;
+ }
+ return seen==3;
+}
+static void select_touchscreen(const unsigned char *p,size_t n){
+ geometry.touch_w=geometry.touch_h=0;
+ size_t i=0,len;unsigned tag,x=0,y=0;uint64_t v;const unsigned char *data;
+ while(i<n){
+  if(field(p,n,&i,&tag,&v,&data,&len))return;
+  if(tag==2&&data&&touch_pair(data,len,&x,&y)&&x>1&&y>1){
+   geometry.touch_w=x;geometry.touch_h=y;return;
+  }
+ }
+}
 static int find_input(const unsigned char *p,size_t n,uint64_t *keys){
  int selected=-1;
+ geometry.touch_w=geometry.touch_h=0;
+ touch_override=gesture_map=TOUCH_AUTO;has_calibration=0;
+ touch_trim=gesture_trim=gesture_pressed=0;
  *keys=0;
  size_t i=0,l;unsigned t;uint64_t v;const unsigned char *b;
  while(i<n){
@@ -798,6 +877,7 @@ static int find_input(const unsigned char *p,size_t n,uint64_t *keys){
   if(input&&id>0&&id<256&&(id==8||selected<0)){
    selected=id;
    *keys=offered_input_keys(input,input_len);
+   select_touchscreen(input,input_len);
    if(id==8)break;
   }
  }
@@ -877,15 +957,23 @@ static void forward_car_controls(const unsigned char *p,size_t n){
 static void update_night_mode(int night){
  night=night?1:0;
  if(car_night_mode==night)return;
- car_night_mode=night;
  const char *sock=getenv("AA_VIDEO_SOCKET");
  if(sock&&*sock){
-  char path[4096];
+  /* Publish a complete sample before waking the CarPlay receiver. */
+  char path[4096],tmp[4100];
   if(snprintf(path,sizeof path,"%s.night",sock)<(int)sizeof path){
-   FILE *f=fopen(path,"w");
-   if(f){fprintf(f,"%d\n",night);fclose(f);}
+   snprintf(tmp,sizeof tmp,"%s.new",path);
+   FILE *f=fopen(tmp,"w");
+   int ok=f&&fprintf(f,"%d\n",night)>0;
+   if(f&&fclose(f))ok=0;
+   if(ok&&!rename(tmp,path))car_night_mode=night;
+   else{
+    unlink(tmp);
+    car_night_mode=-1; /* Retry publication on the next reading. */
+    session_trace("AA_NIGHT_WRITE_FAILED");
+   }
   }
- }
+ }else car_night_mode=night;
  unsigned char report[]={0x26,(unsigned char)night};
  int forwarded=forward_input_report(report,sizeof report);
  fprintf(stderr,"AA_NIGHT_MODE night=%d forwarded=%d\n",night,forwarded);
@@ -1008,28 +1096,109 @@ static void parse_sensor_batch(const unsigned char *p,size_t n){
 }
 enum dashboard_surface { DASHBOARD_NONE, DASHBOARD_MENU, DASHBOARD_WAITING };
 static enum dashboard_surface dashboard_visible;
-static void dashboard_touch(unsigned action,unsigned x,unsigned y){
+static unsigned touch_events;
+static int dashboard_packet(const unsigned char *report,size_t length){
  const char *dir=getenv("AA_DASHBOARD_DIR");
- if(!dir)return;
+ if(!dir)return 0;
  struct sockaddr_un target={.sun_family=AF_UNIX};
- if(snprintf(target.sun_path,sizeof target.sun_path,"%s/input.sock",dir)>=(int)sizeof target.sun_path)return;
+ if(snprintf(target.sun_path,sizeof target.sun_path,"%s/input.sock",dir)>=(int)sizeof target.sun_path)return 0;
  int sock=socket(AF_UNIX,SOCK_DGRAM|SOCK_CLOEXEC,0);
- if(sock<0)return;
- unsigned char report[5]={action,x&255,x>>8,y&255,y>>8};
- sendto(sock,report,sizeof report,MSG_DONTWAIT,(struct sockaddr*)&target,sizeof target);
+ if(sock<0)return 0;
+ ssize_t sent=sendto(sock,report,length,MSG_DONTWAIT,(struct sockaddr*)&target,sizeof target);
  close(sock);
+ return sent==(ssize_t)length;
+}
+static int dashboard_touch(unsigned action,unsigned x,unsigned y){
+ unsigned char report[5]={action,x&255,x>>8,y&255,y>>8};
+ return dashboard_packet(report,sizeof report);
+}
+/* Map both endpoints exactly. Slint handles the insets within the frame. */
+static unsigned touch_pixel(unsigned point,unsigned extent,unsigned pixels){
+ return (unsigned)(((uint64_t)point*(pixels-1)+(extent-1)/2)/(extent-1));
+}
+/* The Android Auto DHU sends positions relative to the visible image.
+ * Both Slint and CarPlay HID use full-frame pixels. Add the origin once,
+ * even when the radio advertises a separate, smaller touchscreen grid. */
+static int visible_touch(unsigned action,unsigned *x,unsigned *y){
+ unsigned width=geometry.width-geometry.margin_w,height=geometry.height-geometry.margin_h;
+ if(action==0&&(*x>=width||*y>=height))return 0;
+ /* Keep drags and releases at the edge. Trim is in visible pixels. */
+ int local=(int)*x+gesture_trim;
+ if(local<0)local=0;
+ if((unsigned)local>=width)local=(int)width-1;
+ *x=geometry.margin_w/2+(unsigned)local;
+ *y=geometry.margin_h/2+(*y<height?*y:height-1);
+ return 1;
+}
+/* Freeze the mapping through release. A saved fit maps directly into the
+ * canvas, so neither the crop origin nor manual trim is applied to it. */
+static const char *map_touch(unsigned action,unsigned *x,unsigned *y){
+ int in_grid=*x<geometry.touch_w&&*y<geometry.touch_h;
+ int in_video=*x<geometry.width&&*y<geometry.height;
+ if(action==0){
+  gesture_map=touch_override;
+  if(gesture_map==TOUCH_AUTO)
+   gesture_map=has_calibration?TOUCH_CALIBRATED:TOUCH_VISIBLE;
+  if(gesture_map==TOUCH_VISIBLE&&!usable_display(geometry))gesture_map=TOUCH_VIDEO;
+  if(gesture_map==TOUCH_GRID&&!geometry.touch_w)gesture_map=TOUCH_VIDEO;
+  gesture_trim=touch_override==TOUCH_VISIBLE?touch_trim:0;
+  gesture_transform=saved_touch;
+  gesture_pressed=0;
+ }
+ if(gesture_map==TOUCH_CALIBRATED||gesture_map==TOUCH_VISIBLE){
+  if(action!=0&&!gesture_pressed)return "bounds";
+  int calibrated=gesture_map==TOUCH_CALIBRATED;
+  int valid=calibrated?calibrated_touch(geometry,gesture_transform,x,y):
+                       in_video&&visible_touch(action,x,y);
+  if(!valid){
+   /* A release beyond the bezel must still end an accepted gesture. */
+   if(action!=1)return calibrated?"bounds":in_video?"visible":"canvas";
+   *x=last_touch.x;*y=last_touch.y;
+  }
+  last_touch=(struct point){*x,*y};
+  gesture_pressed=action!=1;
+  return NULL;
+ }
+ if(gesture_map==TOUCH_AUTO)return "bounds"; /* no initial press */
+ if(gesture_map==TOUCH_VIDEO)return in_video?NULL:"canvas";
+ if(!in_grid)return in_video?"grid":"bounds";
+ *x=touch_pixel(*x,geometry.touch_w,geometry.width);
+ *y=touch_pixel(*y,geometry.touch_h,geometry.height);
+ return NULL;
 }
 static void forward_touch(const unsigned char *p,size_t n){
  size_t i=0,l;unsigned t;uint64_t v;const unsigned char *b;
  while(i<n){if(field(p,n,&i,&t,&v,&b,&l))return;if(t!=3||!b)continue;
-  uint64_t action=value(b,l,3,99);if(action>2)return;
+  /* Proto3 serializers may omit PRESS, the zero-valued action. Reject
+   * malformed fields instead of treating a parse failure as a press. */
+  uint64_t action=0;
+  for(size_t k=0;k<l;){
+   unsigned tag,wire_type=b[k]&7;uint64_t v;size_t len;const unsigned char *data;
+   if(field(b,l,&k,&tag,&v,&data,&len))return;
+   if(tag==3){if(wire_type||v>2)return;action=v;}
+  }
   size_t j=0,pl;unsigned pt;uint64_t pv;const unsigned char *pointer;
   while(j<l){if(field(b,l,&j,&pt,&pv,&pointer,&pl))return;if(pt!=1||!pointer)continue;
-   unsigned x=(unsigned)value(pointer,pl,1,99999),y=(unsigned)value(pointer,pl,2,99999);
-   if(x>=display_width||y>=display_height)return;
-   unsigned char report[5]={action!=1,x&255,x>>8,y&255,y>>8};
-   if(dashboard_visible)dashboard_touch((unsigned)action|(dashboard_visible==DASHBOARD_WAITING?0x80:0),x,y);
-   else forward_input_report(report,sizeof report);
+   unsigned x=0,y=0;
+   int parsed=touch_pair(pointer,pl,&x,&y);
+   if(calibration.step||calibration.restore){
+    if(calibration.step&&parsed)calibration_input((unsigned)action,x,y);
+    return;
+   }
+   const char *error=parsed?map_touch((unsigned)action,&x,&y):"format";
+   int sent=0;
+   if(!error){
+    unsigned char report[5]={action!=1,x&255,x>>8,y&255,y>>8};
+    if(dashboard_visible)sent=dashboard_touch((unsigned)action|(dashboard_visible==DASHBOARD_WAITING?0x80:0),x,y);
+    else sent=forward_input_report(report,sizeof report);
+   }
+   /* Count presses and releases without recording the user's taps. */
+   static enum dashboard_surface last_surface;
+   if(last_surface!=dashboard_visible){touch_events=0;last_surface=dashboard_visible;}
+   if(action!=2&&(++touch_events<=12||touch_events%100==0||!sent))
+    session_trace("AA_TOUCH action=%u target=%s valid=%d sent=%d map=%s result=%s",(unsigned)action,
+     dashboard_visible==DASHBOARD_WAITING?"waiting":dashboard_visible==DASHBOARD_MENU?"menu":"phone",!error,sent,
+     touch_names[gesture_map],error?error:sent?"ok":"socket");
    return;
   }
  }
@@ -1041,12 +1210,49 @@ static unsigned char live_buf[LIVE_MAX+12],video_message[LIVE_MAX+10];
 static size_t live_used;
 static int live_disconnected;
 static int live_lock=-1;
+/* A listening socket only means that aa-phone started. The receiver needs
+ * this session's selected video format before it can invite an iPhone. */
+static char display_path[4096],streaming_path[4096],rate_path[4096];
+static int streaming;
+/* The input socket can exist throughout a failed RTSP setup. Only publish
+ * video once a live keyframe has actually crossed the AA transport. */
+static void set_streaming(int active){
+ if(active==streaming)return;
+ streaming=active;
+ if(!active){unlink(streaming_path);return;}
+ int marker=open(streaming_path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
+ if(marker>=0)close(marker);else session_trace("VIDEO_STATUS_FAILED errno=%d",errno);
+}
+static void clear_display(void){
+ if(display_path[0])unlink(display_path);
+ if(rate_path[0])unlink(rate_path);
+ if(calibration_status_path[0])unlink(calibration_status_path);
+ set_streaming(0);
+}
+static void publish_display(void){
+ char tmp[sizeof display_path+4];
+ snprintf(tmp,sizeof tmp,"%s.new",display_path);
+ FILE *display=fopen(tmp,"w");
+ if(!display)die("Display negotiation file");
+ if(fprintf(display,"%u %u %u %u %u %u\n",geometry.width,geometry.height,geometry.margin_w,geometry.margin_h,geometry.touch_w,geometry.touch_h)<0||
+    fclose(display)||rename(tmp,display_path))die("Publish display negotiation");
+ session_trace("VIDEO_DISPLAY size=%ux%u margins=%ux%u config=%d fps=%u",geometry.width,geometry.height,geometry.margin_w,geometry.margin_h,selected_video_config,selected_fps);
+}
 static void reclaim_live_sockets(const char *path){
  char name[sizeof(((struct sockaddr_un *)0)->sun_path)];
  const char *suffixes[]={"",".audio",".control",".guidance"};
  if(snprintf(name,sizeof name,"%s.lock",path)>=(int)sizeof name){errno=ENAMETOOLONG;die("Live lock path");}
  live_lock=open(name,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);
  if(live_lock<0||flock(live_lock,LOCK_EX|LOCK_NB))die("Live sender already running or lock unavailable");
+ if(snprintf(display_path,sizeof display_path,"%s.display",path)>=(int)sizeof display_path)die("Display path");
+ if(snprintf(calibration_status_path,sizeof calibration_status_path,"%s.calibration",path)>=(int)sizeof calibration_status_path)die("Calibration path");
+ unlink(calibration_status_path);
+ if(unlink(display_path)&&errno!=ENOENT)die("Clear stale display");
+ if(snprintf(streaming_path,sizeof streaming_path,"%s.streaming",path)>=(int)sizeof streaming_path)die("Streaming path");
+ if(unlink(streaming_path)&&errno!=ENOENT)die("Clear stale streaming status");
+ if(snprintf(rate_path,sizeof rate_path,"%s.rate",path)>=(int)sizeof rate_path)die("Rate path");
+ unlink(rate_path);
+ if(atexit(clear_display))die("Display cleanup");
  for(unsigned i=0;i<4;i++){
   struct stat st;
   if(snprintf(name,sizeof name,"%s%s",path,suffixes[i])>=(int)sizeof name){errno=ENAMETOOLONG;die("Live socket path");}
@@ -1081,6 +1287,14 @@ static void open_live_input(const char *path){
  }
  fprintf(stderr,"LIVE_VIDEO_READY %s\n",path);
 }
+static void stop_live_audio(void){
+ unsigned char stale[8192];while(audio_fd>=0&&recv(audio_fd,stale,sizeof stale,MSG_DONTWAIT)>0){}
+ while(guidance_fd>=0&&recv(guidance_fd,stale,sizeof stale,MSG_DONTWAIT)>0){}
+ audio_stop("carplay_disconnected");
+ source_codec=source_channels=source_hz=0;
+ guidance_stop("carplay_disconnected");
+ mic_wanted=0;microphone_request();
+}
 static void poll_live_disconnect(void){
   if(live_peer>=0){unsigned char peek;ssize_t n=recv(live_peer,&peek,1,MSG_PEEK|MSG_DONTWAIT);
    if(n==0||(n<0&&errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR)){close(live_peer);live_peer=-1;live_used=0;live_disconnected=1;}
@@ -1088,7 +1302,6 @@ static void poll_live_disconnect(void){
 }
 static int next_live_frame(size_t *length,uint64_t *stamp){
  if(live_peer<0){live_peer=accept(live_listener,NULL,NULL);if(live_peer<0)return 0;fcntl(live_peer,F_SETFL,O_NONBLOCK);live_used=0;
-  if(car_night_mode>=0){unsigned char report[]={0x26,(unsigned char)car_night_mode};forward_input_report(report,sizeof report);}
  }
  size_t needed=12;
  for(;;){
@@ -1161,7 +1374,7 @@ struct dashboard_picture {
  int units,next,changed;
  uint64_t last_sent;
 };
-static struct dashboard_picture menu_picture,wait_picture;
+static struct dashboard_picture menu_picture,wait_picture,calibration_picture;
 
 enum projection_screen { PROJECTION_MENU, PROJECTION_WAITING, PROJECTION_CARPLAY };
 
@@ -1181,7 +1394,7 @@ static int dashboard_refresh(struct dashboard_picture *picture,const char *name)
  const char *dir=getenv("AA_DASHBOARD_DIR");
  if(!dir)return 0;
  char path[4096];
- if(snprintf(path,sizeof path,"%s/%s-%ux%u.h264",dir,name,display_width,display_height)>=(int)sizeof path)return 0;
+ if(snprintf(path,sizeof path,"%s/%s-%ux%u.h264",dir,name,geometry.width,geometry.height)>=(int)sizeof path)return 0;
  struct stat st;
  if(stat(path,&st)||st.st_size<=0||st.st_size>LIVE_MAX)return 0;
  if(picture->units&&st.st_ino==picture->stamp.st_ino&&st.st_mtim.tv_sec==picture->stamp.st_mtim.tv_sec&&
@@ -1203,6 +1416,72 @@ static int dashboard_refresh(struct dashboard_picture *picture,const char *name)
  picture->changed=1;picture->next%=units;
  return 1;
 }
+/* Calibration owns touch only while the corresponding target is on screen.
+ * All normal video and input return to the same AA session on exit. */
+static char calibration_name[48];
+static void calibration_status(const char *state){
+ session_trace("AA_CALIBRATION state=%s saved=%d",state,has_calibration);
+ if(!calibration_status_path[0])return;
+ char tmp[sizeof calibration_status_path+8];
+ snprintf(tmp,sizeof tmp,"%s.new",calibration_status_path);
+ int f=open(tmp,O_CREAT|O_TRUNC|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0600);
+ if(f<0)return;
+ int ok=dprintf(f,"%s %d\n",state,has_calibration)>0;
+ if(close(f)||!ok||rename(tmp,calibration_status_path))unlink(tmp);
+}
+static void calibration_finish(const char *state){
+ if(calibration_picture.units){
+  if(menu_picture.units)menu_picture.next=calibration_picture.next%menu_picture.units;
+  if(wait_picture.units)wait_picture.next=calibration_picture.next%wait_picture.units;
+ }
+ free(calibration_picture.video);
+ calibration_picture=(struct dashboard_picture){0};
+ memset(&calibration,0,sizeof calibration);
+ calibration.restore=RESTORE_REQUESTED;
+ calibration_status(state);
+}
+static void calibration_begin_step(unsigned step){
+ if(!usable_display(geometry)){calibration_finish("inactive");return;}
+ struct point target=calibration_target(geometry,step-1);
+ const char *dir=getenv("AA_DASHBOARD_DIR");
+ char path[4096];
+ snprintf(calibration_name,sizeof calibration_name,"calibration-%u",step);
+ if(!dir||snprintf(path,sizeof path,"%s/%s-%ux%u.h264",dir,calibration_name,geometry.width,geometry.height)>=(int)sizeof path||
+    (unlink(path)&&errno!=ENOENT)){calibration_finish("unavailable");return;}
+ /* Carry the alternating IDR picture id through each target change. */
+ int next=calibration_picture.next;
+ if(step==1){
+  calibration.restore=RESTORED;
+  gesture_pressed=0;
+  next=dashboard_visible==DASHBOARD_WAITING?wait_picture.next:menu_picture.next;
+  if(dashboard_visible==DASHBOARD_NONE){next=0;codec_config_pending=1;}
+ }
+ free(calibration_picture.video);
+ calibration_picture=(struct dashboard_picture){.next=next};
+ calibration.step=step;calibration.pressed=calibration.shown=0;
+ /* Thirty seconds per target, including dashboard rendering time. */
+ calibration.deadline=now_us()+30000000;
+ unsigned char request[]={0xc0,step,geometry.width,geometry.width>>8,geometry.height,geometry.height>>8,
+                          target.x,target.x>>8,target.y,target.y>>8};
+ if(!dashboard_packet(request,sizeof request)){calibration_finish("unavailable");return;}
+ calibration_status("preparing");
+}
+static void calibration_input(unsigned action,unsigned x,unsigned y){
+ if(!calibration.shown||sensor_last_speed_e3>0||now_us()>=calibration.deadline)return;
+ if(action==0&&!calibration.pressed){
+  calibration.taps[calibration.step-1]=(struct point){x,y};
+  calibration.pressed=1;
+ }
+ if(action!=1||!calibration.pressed)return;
+ if(calibration.step<TARGET_COUNT){calibration_begin_step(calibration.step+1);return;}
+ struct touch_transform fit;
+ if(!fit_touch(calibration.taps,&fit)){calibration_finish("invalid");return;}
+ if(!store_touch(geometry,&fit)){calibration_finish("write_failed");return;}
+ saved_touch=fit;has_calibration=1;
+ touch_override=TOUCH_AUTO;touch_trim=0;touch_events=0;
+ calibration_finish("saved");
+}
+
 static int send_video(int ch,const unsigned char *data,size_t length,uint64_t stamp,uint64_t start){
  uint64_t prepare_started=now_us();
  if(selected_codec==3){size_t config_size;length=split_parameter_sets(data,length,video_message+10,LIVE_MAX,&config_size);
@@ -1254,13 +1533,88 @@ static int has_idr(const unsigned char *p,size_t n){
  size_t at=annexb_next(p,n,0);while(at<n){size_t code=p[at+2]==1?3:4;if(at+code<n&&(p[at+code]&31)==5)return 1;at=annexb_next(p,n,at+code);}return 0;
 }
 static void request_keyframe(void){
- if(keyframe_asked&&now_us()-keyframe_asked<1000000)return;keyframe_asked=now_us();
+ if(keyframe_asked&&now_us()-keyframe_asked<1000000)return;
+ keyframe_asked=now_us();
  const char *video_path=getenv("AA_VIDEO_SOCKET");if(!video_path)return;
  struct sockaddr_un target={0};target.sun_family=AF_UNIX;
  if(snprintf(target.sun_path,sizeof target.sun_path,"%s.touch",video_path)>=(int)sizeof target.sun_path)return;
  int ask_fd=socket(AF_UNIX,SOCK_DGRAM,0);if(ask_fd<0)return;unsigned char ask=0x10;
- if(sendto(ask_fd,&ask,1,0,(struct sockaddr*)&target,sizeof target)==1)session_trace("TX keyframe_request");
+ if(sendto(ask_fd,&ask,1,MSG_DONTWAIT,(struct sockaddr*)&target,sizeof target)==1)session_trace("TX keyframe_request");
  close(ask_fd);
+}
+/* Count complete incoming phone frames, submitted pictures and acknowledged
+ * pictures only during projected phone video. A still screen may go quiet. */
+struct video_sample {
+ uint64_t since,full_since,full_us;
+ unsigned received,sent,acked,peak_tenths;
+ uint64_t bytes;
+};
+/* Publish from the existing sampling interval, including zero on still images.
+ * Best effort on tmpfs. Never interrupt projection for a diagnostic failure. */
+static void publish_rate(const struct video_sample *s,uint64_t ms){
+ if(!rate_path[0])return;
+ char tmp[sizeof rate_path+5],json[512];
+ snprintf(tmp,sizeof tmp,"%s.tmp",rate_path);
+ int n=snprintf(json,sizeof json,
+  "{\"ms\":%llu,\"phone\":%u,\"sent\":%u,\"acked\":%u,\"full_ms\":%llu,\"bytes\":%llu,"
+  "\"fps\":%u,\"peak_tenths\":%u,\"audio\":%s,\"codec\":%u,\"hz\":%u,\"channels\":%u,"
+  "\"underflows\":%u,\"stalls\":%u}\n",
+  (unsigned long long)ms,s->received,s->sent,s->acked,(unsigned long long)(s->full_us/1000),
+  (unsigned long long)s->bytes,selected_fps,s->peak_tenths,audio_streaming?"true":"false",
+  source_codec,source_hz,source_channels,audio_underflows,audio_stalls);
+ if(n<0||n>=(int)sizeof json)return;
+ int out=open(tmp,O_CREAT|O_TRUNC|O_WRONLY|O_CLOEXEC|O_NOFOLLOW,0600);
+ if(out<0)return;
+ ssize_t written=write(out,json,(size_t)n);
+ if(close(out)||written!=n||rename(tmp,rate_path))unlink(tmp);
+}
+static void sample_video(struct video_sample *s,int active,int full,uint64_t now){
+ if(!active){
+  if(s->since&&rate_path[0])unlink(rate_path);
+  *s=(struct video_sample){0};return;
+ }
+ if(!s->since)s->since=now;
+ if(s->full_since)s->full_us+=now-s->full_since;
+ s->full_since=full?now:0;
+ uint64_t duration=now-s->since;
+ if(duration<2000000)return;
+ if(s->received||s->sent||s->acked||s->full_us)
+  session_trace("VIDEO_RATE ms=%llu phone=%u sent=%u acked=%u full_ms=%llu bytes=%llu",
+   (unsigned long long)(duration/1000),s->received,s->sent,s->acked,(unsigned long long)(s->full_us/1000),
+   (unsigned long long)s->bytes);
+ unsigned tenths=(unsigned)((s->received*10000000ULL+duration/2)/duration);
+ if(tenths>s->peak_tenths)s->peak_tenths=tenths;
+ publish_rate(s,duration/1000);
+ *s=(struct video_sample){.since=now,.full_since=full?now:0,.peak_tenths=s->peak_tenths};
+}
+/* A video channel can stay configured across Home while the radio tears
+ * down playback. Give a stable return a new media session without asking
+ * for focus. Continue draining the phone and servicing audio meanwhile. */
+struct video_playback {
+ unsigned session;
+ int stopped;
+ uint64_t restart_at,setup_deadline;
+};
+static void start_playback(int ch,struct video_playback *play){
+ unsigned char begin[16];size_t n=0;
+ play->session=play->session>=INT32_MAX?1:play->session+1;
+ pb_put_field_varint(begin,sizeof begin,&n,1,play->session);
+ pb_put_field_varint(begin,sizeof begin,&n,2,(unsigned)selected_video_config);
+ send_msg(ch,11,0x8001,begin,n);
+ play->stopped=0;play->restart_at=play->setup_deadline=0;
+ codec_config_pending=1;
+ session_trace("VIDEO_START session=%u config=%d",play->session,selected_video_config);
+}
+static void stop_playback(int ch,struct video_playback *play){
+ if(!play->stopped){
+  send_msg(ch,11,0x8002,"",0);
+  session_trace("VIDEO_STOP session=%u",play->session);
+ }
+ play->stopped=1;play->restart_at=0;
+}
+static void setup_video(int ch){
+ unsigned char setup[]={8,(unsigned char)selected_codec};
+ send_msg(ch,11,0x8000,setup,sizeof setup);
 }
 static void configure_tls(const char *certfile,const char *keyfile){
  static mbedtls_ssl_config cfg;static mbedtls_entropy_context entropy;static mbedtls_ctr_drbg_context rng;static mbedtls_x509_crt cert;static mbedtls_pk_context key;
@@ -1448,8 +1802,8 @@ static void open_ffs(const char *mountpoint){
   {9,4,0,0,2,255,255,0,1, 7,5,0x81,2,64,0,0, 7,5,2,2,64,0,0},
   {9,4,0,0,2,255,255,0,1, 7,5,0x81,2,0,2,0, 7,5,2,2,0,2,0}};
  if(write(ep0,&desc,sizeof desc)!=(ssize_t)sizeof desc)die("FunctionFS descriptors");
- struct __attribute__((packed)){uint32_t magic,length,count,langs;uint16_t lang;char name[15];}
- strings={2,sizeof strings,1,1,0x409,"CatPlay AA Lab"};
+ struct __attribute__((packed)){uint32_t magic,length,count,langs;uint16_t lang;char name[sizeof DEVICE_NAME];}
+ strings={2,sizeof strings,1,1,0x409,DEVICE_NAME};
  if(write(ep0,&strings,sizeof strings)!=(ssize_t)sizeof strings)die("FunctionFS strings");
  snprintf(path,sizeof path,"%s/ep1",mountpoint);out_fd=open(path,O_WRONLY);if(out_fd<0)die("FunctionFS IN");
  snprintf(path,sizeof path,"%s/ep2",mountpoint);fd=open(path,O_RDONLY);if(fd<0)die("FunctionFS OUT");
@@ -1552,6 +1906,12 @@ int main(int argc,char **argv){
  configure_tls(argv[3],argv[4]);check(mbedtls_ssl_handshake(&ssl),"TLS handshake");if(flush_handshake())die("TLS flight write");handshake=0;fprintf(stderr,"AA TLS 1.2 established cipher=%s\n",mbedtls_ssl_get_ciphersuite(&ssl));
  session_trace("TLS_OK");
  int video_ch=-1,running=0,focused=0,unacked=0,max_unacked=1,frames=0,lost_focus=0;
+ const char *resume_mode=getenv("AA_VIDEO_RESUME_IN_PLACE");
+ restart_playback_on_return=resume_mode&&!strcmp(resume_mode,"1");
+ struct video_playback play={0};
+ struct video_sample rate={0};
+ uint64_t resume_until=0,focus_at=0,first_sent_at=0,full_at=0;
+ int stall_logged=0;
  unsigned video_acks=0;
  uint64_t input_offer=0;
  uint64_t start=now_us(),next_test=0;
@@ -1562,30 +1922,77 @@ int main(int argc,char **argv){
   * iPhone's own SPS/PPS (tooling/waiting_iphone_config.py) and starts at once. */
  uint64_t waiting_delay=getenv("AA_WAITING_DELAY_MS")?strtoull(getenv("AA_WAITING_DELAY_MS"),NULL,10)*1000:0;
  uint64_t next_waiting=start+waiting_delay;
+ int alert_flash_return=0;
  while(!stop&&(getenv("AA_AUTONOMOUS")||now_us()-start<(live_listener>=0?600000000ULL:120000000ULL))){
   poll_live_disconnect();
-   if(live_disconnected){
-    live_disconnected=0;unacked=0;need_idr=1;codec_config_pending=1;
+  if(live_disconnected){
+   live_disconnected=0;alert_flash_return=0;
+   stop_live_audio();set_streaming(0);
+   /* EOF belongs to this video peer. Leave an unrelated dashboard's ACK
+    * window and decoder alone if the peer never took over projection. */
+   if(screen==PROJECTION_CARPLAY){
+    unacked=0;need_idr=1;codec_config_pending=1;
     screen=projection_after_disconnect(screen,dashboard_enabled);
     next_waiting=0;menu_picture.changed=1;
-    unsigned char stale[8192];while(audio_fd>=0&&recv(audio_fd,stale,sizeof stale,MSG_DONTWAIT)>0){}
-    while(guidance_fd>=0&&recv(guidance_fd,stale,sizeof stale,MSG_DONTWAIT)>0){}
-    audio_stop("carplay_disconnected");
-    guidance_stop("carplay_disconnected");
-    mic_wanted=0;microphone_request();
     const char *destination=screen==PROJECTION_MENU?"menu":"waiting";
     fprintf(stderr,"CARPLAY_DISCONNECTED: returning to %s\n",destination);
     session_trace("CARPLAY_DISCONNECTED screen=%s",destination);
    }
+  }
   if(control_fd>=0&&video_ch>0){unsigned char ctrl[512];
-   static int alert_flash_return=0;
    ssize_t cn=recv(control_fd,ctrl,sizeof ctrl,MSG_DONTWAIT);
    if(cn>=8&&ctrl[0]==0x30){
     media_metadata_on_control(ctrl,(size_t)cn);
+   }else if(cn==7&&ctrl[0]==0x31){
+    source_format(ctrl);
+   }else if(cn==1&&ctrl[0]==16){
+    if(!calibration.step){
+     if(!dashboard_enabled||input_channel<0||!running||!focused||play.stopped||alert_flash_return)
+      calibration_status("inactive");
+     else if(sensor_last_speed_e3>0)calibration_status("moving");
+     else calibration_begin_step(1);
+    }
+   }else if(cn==1&&ctrl[0]==17){
+    if(calibration.step)calibration_finish("cancelled");
+   }else if(cn==1&&ctrl[0]==18){
+    if(!calibration.step){
+     if(store_touch(geometry,NULL)){
+      has_calibration=0;touch_override=TOUCH_AUTO;touch_trim=0;
+      calibration_status("cleared");
+     }else calibration_status("write_failed");
+    }
+   }else if(calibration.step&&cn>=1&&((ctrl[0]>=11&&ctrl[0]<=15)||ctrl[0]==1||(ctrl[0]>=5&&ctrl[0]<=8))){
+    /* A pending manual control cannot take over the target screen. */
+   }else if(cn==2&&ctrl[0]==15&&ctrl[1]<=200){
+    touch_override=TOUCH_VISIBLE;touch_trim=(int)ctrl[1]-100;
+    touch_events=0;
+    session_trace("AA_TOUCH_MAP mode=visible detected=0 shift=%d",(int)(geometry.margin_w/2)+touch_trim);
    }else if(cn==1){
     unsigned char event=ctrl[0];
     if(event==2||event==3){mic_wanted=event==2;session_trace("AA_MIC_CTRL wanted=%d ready=%d ch=%d open=%d",mic_wanted,mic_ready,mic_channel,mic_open);microphone_request();}
-    else if(event==4){if(live_peer>=0)close(live_peer);live_peer=-1;live_used=0;live_disconnected=1;alert_flash_return=0;}
+    /* Owner-requested recovery leaves USB and phone pairing intact. */
+    else if(event==19){
+     /* Ask the phone for a fresh picture without stopping playback or
+      * discarding usable deltas if the phone ignores the request. */
+     if(streaming&&focused&&running&&!play.stopped&&!calibration.step&&screen==PROJECTION_CARPLAY){
+      session_trace("VIDEO_REFRESH_REQUEST");
+      request_keyframe();
+     }
+    }else if(event==11){
+     if(focused&&running&&!play.stopped){
+      stop_playback(video_ch,&play);setup_video(video_ch);
+      play.setup_deadline=now_us()+1000000;play.restart_at=now_us();
+      unacked=0;full_at=0;stall_logged=0;first_sent_at=0;focus_at=now_us();
+      session_trace("VIDEO_MANUAL_SETUP");
+     }else session_trace("VIDEO_MANUAL_SKIPPED");
+    }else if(event>=12&&event<=14){
+     touch_override=event==12?TOUCH_AUTO:event==13?TOUCH_GRID:TOUCH_VIDEO;
+     touch_trim=0;touch_events=0;
+     session_trace("AA_TOUCH_MAP mode=%s detected=0",touch_names[touch_override]);
+    }
+    /* Session-end datagrams can be from an audio-only setup or a previous
+     * receiver. Never let one close another session's video stream. */
+    else if(event==4){if(live_peer<0)stop_live_audio();}
     else if(dashboard_enabled&&event==9&&screen==PROJECTION_CARPLAY){
      alert_flash_return=1;screen=PROJECTION_MENU;dashboard_visible=DASHBOARD_NONE;menu_picture.changed=1;
      codec_config_pending=1;
@@ -1596,6 +2003,7 @@ int main(int argc,char **argv){
      if(live_peer>=0)request_keyframe();
      session_trace("ALERT_FLASH_HIDE");
     }else if(dashboard_enabled&&(event==1||(event==8&&screen==PROJECTION_WAITING))){
+     set_streaming(0);
      alert_flash_return=0;screen=PROJECTION_MENU;dashboard_visible=DASHBOARD_NONE;menu_picture.changed=1;
      codec_config_pending=1;
      session_trace(event==8?"CARPLAY_WAIT_CANCELLED":"DASHBOARD_OPEN");
@@ -1609,23 +2017,69 @@ int main(int argc,char **argv){
      alert_flash_return=0;
      unsigned char native[]={0x10,2,0x18,4};
      send_msg(video_ch,11,0x8007,native,sizeof native);
-     focused=0;dashboard_visible=0;
+     if(restart_playback_on_return&&running&&focused&&frames>0)stop_playback(video_ch,&play);
+     focused=0;lost_focus=frames>0;dashboard_visible=0;
      session_trace("CAR_RETURN native focus requested");
     }
    }
   }
   {uint64_t pump_now=now_us();audio_pump(pump_now,start);guidance_pump(pump_now,start);}
+  if(play.setup_deadline&&now_us()>=play.setup_deadline){
+   /* Some radios never answer SETUP twice. Reuse the known configuration. */
+   play.setup_deadline=0;session_trace("VIDEO_SETUP_TIMEOUT");
+  }
+  if(focused&&play.restart_at&&now_us()>=play.restart_at&&!play.setup_deadline){
+   start_playback(video_ch,&play);
+   need_idr=live_listener>=0;keyframe_asked=resume_until=0;
+   menu_picture.changed=1;next_waiting=0;
+  }
+  int video_active=running&&focused&&!play.stopped;
+  if(calibration.step){
+   if(!video_active||alert_flash_return)calibration_finish("cancelled");
+   else if(sensor_last_speed_e3>0)calibration_finish("moving");
+   else if(now_us()>=calibration.deadline)calibration_finish("timeout");
+  }
+  if(calibration.restore==RESTORE_REQUESTED){
+   /* Resume the underlying surface, which may have changed while pairing. */
+   codec_config_pending=1;menu_picture.changed=1;next_waiting=0;
+   if(screen==PROJECTION_CARPLAY){need_idr=1;keyframe_asked=resume_until=0;}
+   calibration.restore=RESTORE_AWAITING_FRAME;
+  }
   /* Without video focus the relay must still be drained, or its 2 s write timeout ends CarPlay video. */
-  if(live_listener>=0&&(!(running&&focused)||screen==PROJECTION_MENU)){size_t dl;uint64_t ds;unsigned dropped=0;
+  if(live_listener>=0&&(!video_active||calibration.step||screen==PROJECTION_MENU)){size_t dl;uint64_t ds;unsigned dropped=0;
    while(dropped<8&&next_live_frame(&dl,&ds)){live_used=0;dropped++;}
    if(dropped){if(!need_idr)session_trace("VIDEO_DROP hidden frames=%u",dropped);need_idr=1;}
   }
-  if(running&&focused&&unacked<max_unacked&&(live_listener>=0||now_us()>=next_test)){
+  int before_send=frames;
+  if(calibration.step){
+   if(video_active&&unacked<max_unacked&&
+      (!calibration.shown||now_us()-calibration_picture.last_sent>=1000000)&&
+      dashboard_refresh(&calibration_picture,calibration_name)){
+    int sent=send_dashboard_picture(video_ch,&calibration_picture,start);
+    if(sent&&!calibration.shown){
+     calibration.shown=1;
+     calibration_status(calibration.step==1?"first":calibration.step==2?"second":"third");
+    }
+    unacked+=sent;frames+=sent;
+   }
+  }else if(video_active&&unacked<max_unacked&&(live_listener>=0||now_us()>=next_test)){
    size_t length=vn;uint64_t stamp=now_us()-start;
    int live_ready=live_listener>=0&&screen!=PROJECTION_MENU?next_live_frame(&length,&stamp):0;
+   /* During native focus the relay drains pictures, including any IDR.
+    * Ask only once the decoder can accept it. A static phone may send no
+    * frames to trigger a retry, so also drive the rate limiter from here. */
+   if(screen==PROJECTION_CARPLAY&&need_idr&&live_peer>=0){
+    if(!resume_until)resume_until=now_us()+4000000;
+    if(now_us()<resume_until){if(!live_ready)request_keyframe();}
+    else{
+     resume_until=0;screen=PROJECTION_WAITING;next_waiting=0;
+     set_streaming(0);session_trace("VIDEO_RESUME_WAITING: no keyframe");
+    }
+   }else resume_until=0;
+   if(live_ready){rate.received++;rate.bytes+=length;}
    if(live_ready&&screen==PROJECTION_WAITING)need_idr=1;
    if(live_ready&&need_idr){
-    if(has_idr(live_buf+12,length)){need_idr=0;session_trace("VIDEO_RESUME_IDR bytes=%zu",length);}
+    if(has_idr(live_buf+12,length)){need_idr=0;resume_until=0;session_trace("VIDEO_RESUME_IDR bytes=%zu",length);}
     else{live_used=0;live_ready=0;request_keyframe();}
    }
    if(live_listener<0||live_ready){
@@ -1636,6 +2090,7 @@ int main(int argc,char **argv){
     if(live_ready){
      live_used=0;
      if(sent){
+      rate.sent++;set_streaming(1);
       if(screen==PROJECTION_WAITING)session_trace("CARPLAY_FIRST_FRAME after_waiting=%d",frames>0);
       screen=PROJECTION_CARPLAY;dashboard_visible=0;
      }
@@ -1664,6 +2119,21 @@ int main(int argc,char **argv){
     if(sent&&(frames<=5||!(frames%50)))session_trace("TX video n=%d bytes=%zu unacked=%d src=waiting unit=%d",frames,waiting_unit_len[unit],unacked,unit);
    }
   }
+  /* A receiver can acknowledge a frame even when its screen stays black.
+   * Track transport progress after focus changes without resetting the decoder. */
+  if(calibration.restore==RESTORE_AWAITING_FRAME&&frames>before_send)calibration.restore=RESTORED;
+  if(focus_at&&frames>before_send){
+   first_sent_at=now_us();
+   session_trace("VIDEO_FOCUS_FRAME source=%s delay_ms=%llu",screen==PROJECTION_MENU?"menu":screen==PROJECTION_WAITING?"waiting":"phone",
+    (unsigned long long)((first_sent_at-focus_at)/1000));
+   focus_at=0;
+  }
+  sample_video(&rate,video_active&&!calibration.step&&screen==PROJECTION_CARPLAY,unacked>=max_unacked,now_us());
+  if(!video_active||unacked<max_unacked){full_at=0;stall_logged=0;}
+  else if(!full_at)full_at=now_us();
+  else if(!stall_logged&&now_us()-full_at>=2000000){
+   session_trace("VIDEO_ACK_STALL unacked=%d window=%d",unacked,max_unacked);stall_logged=1;
+  }
   fd_set set;FD_ZERO(&set);FD_SET(fd,&set);struct timeval wait={0,screen==PROJECTION_MENU?15000:100000};
   if(!mbedtls_ssl_get_bytes_avail(&ssl)&&!left){
    if(!(usb_mode&&usb_pos<usb_len)){
@@ -1674,7 +2144,7 @@ int main(int argc,char **argv){
     if(guidance_ready&&guidance_unacked<guidance_max_unacked&&guidance_fd>=0){FD_SET(guidance_fd,&set);if(guidance_fd>max_fd)max_fd=guidance_fd;}
     /* A readable video socket cannot make progress while the AA window is full.
      * Stop waking on it until an ACK arrives on the USB input. */
-    if(video_fd>=0&&(screen==PROJECTION_MENU||!(running&&focused)||unacked<max_unacked)){
+    if(video_fd>=0&&(screen==PROJECTION_MENU||calibration.step||!video_active||unacked<max_unacked)){
      FD_SET(video_fd,&set);
      if(video_fd>max_fd)max_fd=video_fd;
     }
@@ -1687,8 +2157,7 @@ int main(int argc,char **argv){
     session_trace("RX plain ch=%d flags=%02x len=%zu %s",rx_ch,incoming_flags,incoming_len,hex16(incoming,incoming_len));
     if(rx_ch==0&&incoming_len>=2&&incoming[0]==0&&incoming[1]==4){
      if(value(incoming+2,incoming_len-2,1,999)!=0){fprintf(stderr,"AA authentication rejected\n");return 1;}
-     unsigned char name[]={0x22,10,'C','a','r','F','l','u','x','o','i','d'};
-     send_msg(0,11,5,name,sizeof name);
+     send_service_discovery();
     }
     continue;
    }
@@ -1699,11 +2168,16 @@ int main(int argc,char **argv){
   int id=(plain[0]<<8)|plain[1];const unsigned char *body=plain+2;size_t len=(size_t)r-2;TRACE("RX ch=%d msg=%04x bytes=%zu\n",rx_ch,id,len);
   if(rx_ch==video_ch&&id==0x8004){if(++video_acks<=5||!(video_acks%50))session_trace("RX video ack n=%u",video_acks);}
   else if(!(rx_ch==mic_channel&&id<2)&&!(rx_ch==audio_channel&&(id==0x8004||id==0x800b))&&!(rx_ch==guidance_channel&&(id==0x8004||id==0x800b))&&!(rx_ch==input_channel&&id==0x8001)&&!(rx_ch==sensor_channel&&id==0x8003)&&!(rx_ch==0&&id==0x0b&&ping_seen++%10))session_trace("RX ch=%d id=%04x len=%zu %s",rx_ch,id,len,hex16(body,len));
-  if(rx_ch==0&&id==4){unsigned char name[]={0x22,10,'C','a','r','F','l','u','x','o','i','d'};send_msg(0,11,5,name,sizeof name);}
-  else if(rx_ch==0&&id==6){char bt_mac[18]={0};input_channel=find_input(body,len,&input_offer);video_ch=find_video(body,len);audio_channel=live_listener>=0?find_media_audio(body,len):-1;guidance_channel=live_listener>=0?find_guidance_audio(body,len):-1;mic_channel=live_listener>=0?find_microphone(body,len):-1;media_status_channel=live_listener>=0?find_media_status(body,len):-1;sensor_channel=live_listener>=0?find_sensor(body,len,&sensor_mask):-1;int has_bt=live_listener>=0&&find_bluetooth_mac(body,len,bt_mac);if(live_listener>=0&&selected_codec!=3){fprintf(stderr,"Live CarPlay requires an H264 receiver\n");return 1;}if(video_ch<0){fprintf(stderr,"No H264 video service\n");return 1;}fprintf(stderr,"Selected video service=%d codec=%d AA_DISPLAY=%ux%u\n",video_ch,selected_codec,display_width,display_height);
- load_waiting_video();index_waiting_units();session_trace("SERVICES video=%d input=%d audio=%d guidance=%d mic=%d media_st=%d sensor=%d(0x%x) bt=%s waiting_units=%d margins=%ux%u",video_ch,input_channel,audio_channel,guidance_channel,mic_channel,media_status_channel,sensor_channel,sensor_mask,has_bt?bt_mac:"none",waiting_units,video_margin_w,video_margin_h);
+  if(rx_ch==0&&id==4)send_service_discovery();
+  else if(rx_ch==0&&id==6){char bt_mac[18]={0};input_channel=find_input(body,len,&input_offer);video_ch=find_video(body,len);audio_channel=live_listener>=0?find_media_audio(body,len):-1;guidance_channel=live_listener>=0?find_guidance_audio(body,len):-1;mic_channel=live_listener>=0?find_microphone(body,len):-1;media_status_channel=live_listener>=0?find_media_status(body,len):-1;sensor_channel=live_listener>=0?find_sensor(body,len,&sensor_mask):-1;int has_bt=live_listener>=0&&find_bluetooth_mac(body,len,bt_mac);if(live_listener>=0&&selected_codec!=3){fprintf(stderr,"Live CarPlay requires an H264 receiver\n");return 1;}if(video_ch<0){fprintf(stderr,"No H264 video service\n");return 1;}fprintf(stderr,"Selected video service=%d codec=%d AA_DISPLAY=%ux%u\n",video_ch,selected_codec,geometry.width,geometry.height);
+ if(input_channel>0)session_trace("AA_TOUCH_DISPLAY input=%ux%u canvas=%ux%u",geometry.touch_w,geometry.touch_h,geometry.width,geometry.height);
+ load_waiting_video();index_waiting_units();session_trace("SERVICES video=%d input=%d audio=%d guidance=%d mic=%d media_st=%d sensor=%d(0x%x) bt=%s waiting_units=%d margins=%ux%u",video_ch,input_channel,audio_channel,guidance_channel,mic_channel,media_status_channel,sensor_channel,sensor_mask,has_bt?bt_mac:"none",waiting_units,geometry.margin_w,geometry.margin_h);
  for(size_t o=0;o<len;o+=48)session_trace("SDR %zu %s",o,hex64(body+o,len-o<48?len-o:48));
- if(getenv("AA_VIDEO_SOCKET")){char path[4096];snprintf(path,sizeof path,"%s.display",getenv("AA_VIDEO_SOCKET"));FILE *display=fopen(path,"w");if(!display)die("Display negotiation file");fprintf(display,"%u %u %u %u\n",display_width,display_height,video_margin_w,video_margin_h);fclose(display);
+ if(getenv("AA_VIDEO_SOCKET")){char path[4096];
+  memset(&calibration,0,sizeof calibration);
+  has_calibration=usable_display(geometry)&&load_touch(geometry,&saved_touch);
+  calibration_status(has_calibration?"loaded":"ready");
+  publish_display();
   if(has_bt){snprintf(path,sizeof path,"%s.btmac",getenv("AA_VIDEO_SOCKET"));FILE *bf=fopen(path,"w");if(bf){fprintf(bf,"%s\n",bt_mac);fclose(bf);}fprintf(stderr,"AA_BT_MAC mac=%s\n",bt_mac);}
  }if(selected_codec==7){char path[4096];snprintf(path,sizeof path,"%s.hevc",argv[5]);FILE *hf=fopen(path,"rb");if(!hf)die("HEVC test frame");vn=fread(video,1,sizeof video,hf);if(!vn||!feof(hf)){fclose(hf);return 1;}fclose(hf);}open_video(video_ch);if(input_channel>0)open_video(input_channel);if(audio_channel>0)open_video(audio_channel);if(guidance_channel>0)open_video(guidance_channel);if(mic_channel>0)open_video(mic_channel);if(media_status_channel>0)open_video(media_status_channel);if(sensor_channel>0)open_video(sensor_channel);}
   else if(rx_ch==0&&id==11){if(ping_seen==1)fprintf(stderr,"AA_PING_RX active\n");send_msg(0,11,12,body,len);}
@@ -1786,21 +2260,63 @@ int main(int argc,char **argv){
    if(status)fprintf(stderr,"AA_INPUT_BINDING_REJECTED status=%d\n",status);
   }
   else if(rx_ch==input_channel&&id==0x8001){forward_car_controls(body,len);forward_touch(body,len);}
-  else if(rx_ch==video_ch&&id==8){if(value(body,len,1,999)!=0){fprintf(stderr,"Channel open rejected\n");return 1;}unsigned char setup[]={8,(unsigned char)selected_codec};send_msg(video_ch,11,0x8000,setup,sizeof setup);}
-  else if(rx_ch==video_ch&&id==0x8003){if(value(body,len,1,0)!=2){fprintf(stderr,"Video not ready\n");return 1;}uint64_t announced=value(body,len,2,1);max_unacked=video_window(announced);session_trace("VIDEO_READY window=%d announced=%llu",max_unacked,(unsigned long long)announced);unsigned char begin[]={8,1,16,(unsigned char)selected_video_config},focus[]={16,1};send_msg(video_ch,11,0x8001,begin,sizeof begin);send_msg(video_ch,11,0x8007,focus,sizeof focus);running=1;}
-  else if(rx_ch==video_ch&&id==0x8008){focused=value(body,len,1,0)==1;
-   if(!focused){codec_config_pending=1;lost_focus=frames>0;}
+  else if(rx_ch==video_ch&&id==8){
+   if(value(body,len,1,999)!=0){fprintf(stderr,"Channel open rejected\n");return 1;}
+   setup_video(video_ch);
+  }
+  else if(rx_ch==video_ch&&id==0x8003){
+   /* A late response to a timed-out manual setup must not steal focus. */
+   if(running&&!play.setup_deadline)continue;
+   if(value(body,len,1,0)!=2){
+    if(play.setup_deadline){play.setup_deadline=0;session_trace("VIDEO_SETUP_REFUSED");continue;}
+    fprintf(stderr,"Video not ready\n");return 1;
+   }
+   uint64_t announced=value(body,len,2,1);
+   max_unacked=video_window(announced);
+   session_trace("VIDEO_READY window=%d announced=%llu",max_unacked,(unsigned long long)announced);
+   if(play.setup_deadline){play.setup_deadline=0;continue;}
+   play.session=0;start_playback(video_ch,&play);running=1;
+   unsigned char focus[]={16,1};send_msg(video_ch,11,0x8007,focus,sizeof focus);
+  }
+  else if(rx_ch==video_ch&&id==0x8008){int was_focused=focused;focused=value(body,len,1,0)==1;
+   if(focused!=was_focused){focus_at=focused?now_us():0;first_sent_at=0;touch_events=0;}
+   if(!focused){
+    codec_config_pending=1;lost_focus=frames>0;resume_until=0;
+    if(restart_playback_on_return&&running&&lost_focus)stop_playback(video_ch,&play);
+   }
    else if(lost_focus){
-    /* Back from the native screen the Uconnect waits for a new video SETUP (its focus manager enters
-     * WAITING_AA_GAL_VIDEO_SETUP); CONFIG then restarts the stream from a fresh IDR. */
-    lost_focus=0;running=0;unacked=0;codec_config_pending=1;need_idr=live_listener>=0;
-    unsigned char setup[]={8,(unsigned char)selected_codec};send_msg(video_ch,11,0x8000,setup,sizeof setup);session_trace("VIDEO_RESETUP");
-    if(need_idr)request_keyframe();
+    lost_focus=0;unacked=0;codec_config_pending=1;need_idr=live_listener>=0;
+    menu_picture.changed=1;next_waiting=0;
+    if(restart_playback_on_return&&running){
+     /* Observed projected -> native reversals only 3 ms apart. */
+     play.restart_at=now_us()+200000;
+     session_trace("VIDEO_RESUME_PENDING");
+    }else{
+     /* Uconnect VP2 enters WAITING_AA_GAL_VIDEO_SETUP on the native screen. */
+     running=0;
+     setup_video(video_ch);session_trace("VIDEO_RESETUP");
+    }
+    if(screen==PROJECTION_CARPLAY&&need_idr){keyframe_asked=0;resume_until=0;}
    }
    fprintf(stderr,"AA_VIDEO_FOCUS %s\n",focused?"projected":"native");
    session_trace("VIDEO_FOCUS %s",focused?"projected":"native");
   }
-  else if(rx_ch==video_ch&&id==0x8004){int ack=(int)value(body,len,2,1);unacked=ack>unacked?0:unacked-ack;}
+  else if(rx_ch==video_ch&&id==0x8004){
+   uint64_t session=value(body,len,1,play.session);
+   if(play.stopped||(session&&session!=play.session)){
+    if(!play.stopped)session_trace("VIDEO_STALE_ACK session=%llu",(unsigned long long)session);
+    continue;
+   }
+   uint64_t count=value(body,len,2,1);
+   int ack=count>(unsigned)unacked?unacked:(int)count;
+   if(ack>0){
+    if(screen==PROJECTION_CARPLAY)rate.acked+=(unsigned)ack;
+    if(first_sent_at){session_trace("VIDEO_FOCUS_ACK delay_ms=%llu",(unsigned long long)((now_us()-first_sent_at)/1000));first_sent_at=0;}
+    if(stall_logged)session_trace("VIDEO_ACK_RECOVERED delay_ms=%llu",(unsigned long long)((now_us()-full_at)/1000));
+    full_at=0;stall_logged=0;
+   }
+   unacked-=ack;
+  }
  }
  mic_wanted=0;microphone_request();
  session_trace("SESSION_END frames=%d stop=%d",frames,(int)stop);

@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+mod controller;
+mod https;
+mod store;
+mod update;
+
+use controller::Controller;
+use std::sync::Arc;
+use store::{Result, Store, atomic};
+
+fn run() -> Result<()> {
+    let store = Store::system();
+    match std::env::args().nth(1).as_deref() {
+        Some("boot") => {
+            let _lock = store.lock()?;
+            let message = store.boot()?;
+            atomic(&store.run.join("status.txt"), message.as_bytes()).map_err(|e| e.to_string())
+        }
+        Some("serve") => {
+            let app = Arc::new(Controller::new(store));
+            app.store.resume(&*app)?;
+            app.refresh();
+            https::serve(app)
+        }
+        Some(action @ ("check" | "fetch")) => {
+            if !store.marker().exists() || store.lock().is_ok() {
+                return Err("No exclusive maintenance session.".into());
+            }
+            let result = store.fetch(action == "fetch");
+            let data = serde_json::to_vec(&result).map_err(|e| e.to_string())?;
+            atomic(&store.run.join("fetch.json"), &data).map_err(|e| e.to_string())
+        }
+        _ => Err("Usage: tarmac-supervisor boot|serve".into()),
+    }
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("Tarmac supervisor: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests;

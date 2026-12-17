@@ -1,0 +1,302 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Only run via scripts/dev-update-rehearsal.sh in a disposable Docker root."""
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import ssl
+import struct
+import subprocess
+import time
+
+import provision
+
+IP = "172.31.0.2"
+CLIENT = "172.31.0.12"
+DATA = Path("/data/tarmac")
+RUN = Path("/run/tarmac")
+ETC = Path("/etc/tarmac")
+FACTORY = Path("/usr/share/carfluxoid/bin")
+BLOBS = Path("/tmp/blobs")
+APP = "/input/tarmac-supervisor"
+COOKIE = {}
+NAMES = ("aa-phone", "catplay-aa-rx", "tarmac-settings", "tarmac-dashboard")
+
+
+def setup():
+    if (not Path("/.dockerenv").exists() or socket.if_nameindex() != [(1, "lo")]
+            or Path.cwd() != Path("/input") or os.getuid() != 0):
+        raise SystemExit("Run scripts/dev-update-rehearsal.sh")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        # Model a DHCP client separately from the AP, keeping loopback for settings.
+        for alias, addr in [(b"lo:ap", IP), (b"lo:phone", CLIENT)]:
+            fcntl.ioctl(sock, 0x8916, struct.pack("16sH2x4s16x", alias, socket.AF_INET,
+                                                 socket.inet_aton(addr)))
+    for directory in (DATA, RUN, ETC, FACTORY, BLOBS):
+        directory.mkdir(mode=0o700 if directory == DATA else 0o755, parents=True)
+    (ETC / "version").write_text("0.1.0-dev")
+    (ETC / "sequence").write_text("0")
+    subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", "/tmp/lab.key"], check=True)
+    subprocess.run(["openssl", "pkey", "-in", "/tmp/lab.key", "-pubout", "-out", ETC / "release.pub"], check=True)
+    # This guest never gets permission to change the host clock.
+    subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-o", "/tmp/clock.so", "-"],
+                   input=b"int clock_settime(int c, const void *t) {return 0;}", check=True)
+    subprocess.run(["cc", "-x", "c", "-o", "/tmp/fixture", "-"], check=True, input=b"""
+        #include <string.h>
+        #include <unistd.h>
+        int main(int argc, char **argv) {
+            return argc != 2 || strcmp(argv[1], "--self-test") ||
+                geteuid() != 65534 || getegid() != 65534;
+        }
+    """)
+    os.umask(0o077)
+    provision.prepare(Path("/tmp/device"))
+    shutil.copy("/tmp/device/boot/https.pem", DATA / "https.pem")
+    shutil.copy("/tmp/device/boot/owner-code.txt", DATA / "owner-code")
+    os.umask(0o022)
+    script = Path("/usr/sbin/tarmac-services")
+    script.write_text("""#!/bin/sh
+set -eu
+cd /run/tarmac
+test -e maintenance
+echo "$1" >> actions
+case "$1" in
+ enter) touch entered ;;
+ online) touch station ;;
+ offline) rm -f station ;;
+ stop)
+  touch apps-stopped
+  if test -f pause-rollback; then
+   touch rolling-back
+   while test -f pause-rollback; do sleep 0.05; done
+  fi ;;
+ start)
+  if test -f fail-start; then rm fail-start; touch pause-rollback; exit 1; fi
+  rm -f apps-stopped ;;
+ health)
+  if test -f pause-health; then
+   touch checking-health
+   while test -f pause-health; do sleep 0.05; done
+  fi
+  test ! -f station && test -x current/tarmac-settings ;;
+ leave) rm -f entered ;;
+ *) exit 1 ;;
+esac
+""")
+    script.chmod(0o755)
+    curl = Path("/usr/bin/curl")
+    curl.write_text("""#!/bin/sh
+set -eu
+test "$(id -u)" = 65534
+read -r _ _ url
+cd /tmp/blobs
+if test -f stall; then
+ echo "$PPID" > /tmp/fetch.pid
+ while test -f stall; do sleep 0.1; done
+fi
+case "$url" in
+ *'/token?'*) file=token ;;
+ *'/manifests/stable'*) file=stable ;;
+ *'/blobs/sha256:'*) file=${url##*:}; file=${file%?} ;;
+ *) exit 1 ;;
+esac
+printf 'HTTP/1.1 200 OK\\r\\nDocker-Content-Digest: sha256:%s\\r\\n\\r\\n' "$(sha256sum "$file" | cut -d' ' -f1)"
+cat "$file"
+""")
+    curl.chmod(0o755)
+    (BLOBS / "token").write_text('{"token":"lab"}')
+
+
+def publish(seq):
+    layers = []
+
+    def layer(name, payload):
+        sha = hashlib.sha256(payload).hexdigest()
+        (BLOBS / sha).write_bytes(payload)
+        layers.append({"mediaType": "application/json" if name.endswith(".json") else "application/octet-stream",
+                       "digest": "sha256:" + sha, "size": len(payload),
+                       "annotations": {"org.opencontainers.image.title": name}})
+        return {"name": name, "sha256": sha, "size": len(payload)}
+
+    files = [layer(name, Path(name if name == "tarmac-settings" else "/tmp/fixture").read_bytes())
+             for name in NAMES]
+    manifest = json.dumps(dict(schema=1, product="tarmac", board="rpi02w", arch="aarch64",
+                               base_abi=1, channel="stable", sequence=seq, version=f"1.0.{seq}",
+                               files=files)).encode()
+    layer("tarmac-app.json", manifest)
+    Path("/tmp/manifest").write_bytes(manifest)
+    layer("tarmac-app.json.sig", subprocess.check_output(
+        ["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", "/tmp/lab.key", "-in", "/tmp/manifest"]))
+    (BLOBS / "stable").write_text(json.dumps({
+        "schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "artifactType": "application/vnd.tarmac.app.v1", "layers": layers}))
+
+
+def request(path, method="GET", body=None, expected=200, host="tarmac.local", origin=None):
+    context = ssl.create_default_context(cafile="/tmp/device/https.crt")
+    conn = http.client.HTTPSConnection(host, context=context, timeout=4, source_address=(CLIENT, 0))
+    conn.request(method, path, body, {"Origin": origin or "https://" + host, **COOKIE})
+    res = conn.getresponse()
+    data = res.read()
+    conn.close()
+    assert res.status == expected, (path, res.status, data[:160])
+    if res.getheader("Set-Cookie"):
+        COOKIE["Cookie"] = res.getheader("Set-Cookie").split(";")[0]
+    return data
+
+
+def launch():
+    proc = subprocess.Popen([APP, "serve"], env={"LD_PRELOAD": "/tmp/clock.so"})
+    COOKIE.clear()
+    for _ in range(50):
+        try:
+            assert b"Owner sign-in" in request("/")
+            break
+        except ConnectionRefusedError:
+            time.sleep(0.1)
+    request("/api/update/status", expected=401)
+    request("/logs?which=connection", expected=401)
+    request("/api/projection", "POST", "restart-video", expected=401)
+    request("/api/media", expected=401)
+    request("/api/calibration", expected=401)
+    request("/api/projection", "POST", "calibrate-start", expected=401)
+    assert b"Owner sign-in" in request("/", host=IP)
+    request("/session", "POST", (DATA / "owner-code").read_text().strip())
+    # A request from the IP origin may not sign out the hostname's session.
+    request("/session", "DELETE", expected=400, origin="https://" + IP)
+    assert request("/health") == b"Tarmac settings ready"
+    request("/api/projection", "POST", "restart-video", expected=503)
+    assert json.loads(request("/api/media")) is None
+    assert json.loads(request("/api/calibration"))["state"] == "offline"
+    request("/api/projection", "POST", "calibrate-start", expected=503)
+    assert b"/maintenance" in request("/")
+    report = request("/logs?which=connection")
+    assert report.startswith(b"Tarmac connection report") and b"Current boot" in report
+    assert b"Warning: automatic history unavailable" not in report
+    assert b"Software updates" in request("/maintenance")
+    request("/ota", "POST", expected=404)
+    return proc
+
+
+def begin(action):
+    intent = json.dumps(dict(parked=True, stable_power=True, unix=int(time.time())))
+    request("/api/update/" + action, "POST", intent, 202)
+
+
+def run(action, interrupt=False, cancel_at_health=False):
+    if cancel_at_health:
+        (RUN / "pause-health").touch()
+    begin(action)
+    for _ in range(140):
+        time.sleep(0.2)
+        status = json.loads(request("/api/update/status"))
+        if not status["busy"]:
+            print(status["message"])
+            assert not interrupt
+            assert not (RUN / "pause-health").exists()
+            return status
+        if cancel_at_health and (RUN / "checking-health").exists():
+            request("/api/update/cancel", "POST")
+            (RUN / "pause-health").unlink()
+            (RUN / "checking-health").unlink()
+            continue
+        if (RUN / "rolling-back").exists() and (RUN / "pause-rollback").exists():
+            # A real service failure has already selected rollback. A late
+            # cancel must not make the failed release eligible for a retry.
+            request("/api/update/cancel", "POST", expected=409)
+            assert json.loads(request("/api/update/status"))["finalizing"]
+            (RUN / "pause-rollback").unlink()
+            continue
+        if status["challenge"]:
+            assert not (RUN / "station").exists()
+            if interrupt and json.loads((DATA / "state.json").read_text())["pending"]:
+                return
+            request("/api/update/rejoin", "POST", status["challenge"])
+    raise TimeoutError(status["message"])
+
+
+def main():
+    setup()
+    publish(1)
+    subprocess.run([APP, "boot"], check=True)
+    settings = subprocess.Popen(["/input/tarmac-settings"], env={**os.environ, "AA_DIAG_DIR": "/data"})
+    proc = launch()
+    # Non-hotspot sources are rejected before the TLS handshake.
+    with socket.create_connection((IP, 443), timeout=2, source_address=("127.0.0.1", 0)) as other:
+        assert other.recv(1) == b""
+    request("/api/update/network", "PUT", json.dumps(dict(ssid="lab", password="test-only")))
+    assert run("check")["available"] == "1.0.1"
+    assert not (DATA / "apps").exists()
+    # Pause the registry response and kill the parent in mid-download.
+    # An orphaned worker must never be able to write a later session's files.
+    (BLOBS / "stall").touch()
+    begin("install")
+    pidfile = Path("/tmp/fetch.pid")
+    for _ in range(80):
+        if pidfile.is_file() and pidfile.stat().st_size:
+            break
+        time.sleep(0.1)
+    worker = Path("/proc") / pidfile.read_text().strip() / "stat"
+    assert worker.read_text().split()[2] != "Z"
+    proc.kill()
+    proc.wait()
+    for _ in range(30):
+        try:
+            if worker.read_text().split()[2] == "Z":
+                break
+        except FileNotFoundError:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("Download worker outlived the supervisor")
+    (BLOBS / "stall").unlink()
+    proc = launch()
+    assert not (RUN / "station").exists() and not (RUN / "maintenance").exists()
+    # The service reports success after Cancel has already returned HTTP 200.
+    # Nothing may be committed or quarantined, and a retry should work.
+    assert "Cancelled" in run("install", cancel_at_health=True)["message"]
+    state = json.loads((DATA / "state.json").read_text())
+    assert state["committed"] is state["pending"] is state["failed"] is None
+    assert (RUN / "current").resolve() == FACTORY
+    request("/api/update/cancel", "POST", expected=409)
+    assert run("install")["running"] == "1.0.1"
+    assert run("install")["message"] == "Already up to date."
+    previous = (RUN / "current").resolve()
+    publish(2)
+    (RUN / "fail-start").touch()
+    assert "restored" in run("install")["message"]
+    (RUN / "rolling-back").unlink()
+    assert not (RUN / "pause-rollback").exists()
+    assert (RUN / "current").resolve() == previous
+    state = json.loads((DATA / "state.json").read_text())
+    assert state["failed"] == hashlib.sha256(Path("/tmp/manifest").read_bytes()).hexdigest()
+    assert "failed a previous trial" in run("install")["message"]
+    publish(3)
+    run("install", interrupt=True)
+    proc.kill()
+    proc.wait()
+    proc = launch()
+    status = json.loads(request("/api/update/status"))
+    assert status["running"] == "1.0.1" and "interrupted" in status["message"], status
+    assert not (RUN / "maintenance").exists()
+    assert (RUN / "current").resolve() == previous
+    assert (DATA.parent / "connection-history.json").stat().st_mode & 0o777 == 0o600
+    settings.terminate()
+    settings.wait()
+    assert b"Software updates" in request("/")
+    request("/session", "DELETE")
+    request("/api/update/status", expected=401)
+    proc.terminate()
+    proc.wait()
+    (RUN / "current").unlink()
+    subprocess.run([APP, "boot"], check=True)
+    assert (RUN / "current").resolve() == previous
+    print("PASS owner HTTPS, settings proxy, check, install, rollback, process death, offline boot")
+
+
+if __name__ == "__main__":
+    main()

@@ -12,52 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const VALID_SIZES: [(u32, u32); 3] = [(800, 480), (1280, 720), (1920, 1080)];
-
-/// AA reports total margins in physical pixels, split across opposite edges.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DisplayGeometry {
-    pub width: u32,
-    pub height: u32,
-    margin_w: u32,
-    margin_h: u32,
-}
-
-impl Default for DisplayGeometry {
-    fn default() -> Self {
-        Self { width: 800, height: 480, margin_w: 0, margin_h: 0 }
-    }
-}
-
-impl DisplayGeometry {
-    pub fn parse(description: &str) -> Self {
-        let mut fields = description.split_whitespace().map(|s| s.parse::<u32>().ok());
-        let (Some(Some(width)), Some(Some(height))) = (fields.next(), fields.next()) else {
-            return Self::default();
-        };
-        if !VALID_SIZES.contains(&(width, height)) {
-            return Self::default();
-        }
-        // Discard malformed or implausibly small viewports from a partial update.
-        let (margin_w, margin_h) = match (fields.next(), fields.next()) {
-            (Some(Some(x)), Some(Some(y))) if x <= width - 320 && y <= height - 240 => (x, y),
-            _ => (0, 0),
-        };
-        Self { width, height, margin_w, margin_h }
-    }
-
-    pub fn scale(self) -> f32 {
-        // The native 16:9 layout spans 800 x 450 logical pixels. Keep at least
-        // that much room *inside* the cropped head-unit viewport.
-        ((self.width - self.margin_w) as f32 / 800.0)
-            .min((self.height - self.margin_h) as f32 / 450.0)
-    }
-
-    pub fn safe_insets(self) -> (f32, f32) {
-        let divisor = 2.0 * self.scale();
-        (self.margin_w as f32 / divisor, self.margin_h as f32 / divisor)
-    }
-}
+pub use tarmac_config::display::DisplayGeometry;
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -65,6 +20,7 @@ pub struct Paths {
     pub assets: PathBuf,
     pub runtime: PathBuf,
     pub bridge: PathBuf,
+    pub supervisor: PathBuf,
 }
 
 impl Default for Paths {
@@ -74,6 +30,7 @@ impl Default for Paths {
             assets: PathBuf::from("/opt/carfluxoid/assets"),
             runtime: PathBuf::from("/run/carfluxoid-ui"),
             bridge: PathBuf::from("/run/carfluxoid"),
+            supervisor: PathBuf::from("/run/tarmac"),
         }
     }
 }
@@ -84,8 +41,6 @@ pub struct Telemetry {
     pub build: String,
     pub cpu_temp: String,
     pub gps_status: String,
-    pub night_status: String,
-    pub night_is_dark: bool,
     pub display_status: String,
 }
 
@@ -316,54 +271,7 @@ fn extract_dtc_codes(text: &str) -> Vec<String> {
     out
 }
 
-pub fn describe_dtc(code: &str) -> &'static str {
-    match code {
-        "P0087" => "Fuel rail pressure too low",
-        "P0088" => "Fuel rail pressure too high",
-        "P0089" => "Fuel pressure regulator performance",
-        "P0090" | "P0091" | "P0092" => "Fuel pressure regulator control circuit",
-        "P0093" => "Large fuel system leak detected",
-        "P0100" | "P0101" | "P0102" | "P0103" => "Mass airflow sensor",
-        "P0105" | "P0106" | "P0107" | "P0108" => "Manifold pressure sensor",
-        "P0110" | "P0111" | "P0112" | "P0113" => "Intake air temperature sensor",
-        "P0128" => "Coolant below thermostat regulating temperature",
-        "P0190" | "P0191" | "P0192" | "P0193" => "Fuel rail pressure sensor",
-        "P0115" | "P0116" | "P0117" | "P0118" => "Engine coolant temperature sensor",
-        "P0201" => "Cylinder 1 injector",
-        "P0202" => "Cylinder 2 injector",
-        "P0203" => "Cylinder 3 injector",
-        "P0204" => "Cylinder 4 injector",
-        "P0234" => "Turbo overboost",
-        "P0235" | "P0236" | "P0237" | "P0238" => "Boost pressure sensor",
-        "P0299" => "Turbo underboost",
-        "P0300" => "Random or multiple cylinder misfire",
-        "P0301" | "P0302" | "P0303" | "P0304" => "Cylinder misfire",
-        "P0335" | "P0336" => "Crankshaft position sensor",
-        "P0340" | "P0341" => "Camshaft position sensor",
-        "P0380" | "P0670" => "Glow plug circuit",
-        "P0401" => "Insufficient EGR flow",
-        "P0402" => "Excessive EGR flow",
-        "P0403" | "P0404" => "EGR valve control",
-        "P0420" => "Catalyst efficiency below threshold",
-        "P0480" | "P0481" => "Cooling fan control circuit",
-        "P0500" => "Vehicle speed sensor",
-        "P0560" => "System voltage malfunction",
-        "P0562" => "Low system voltage",
-        "P0563" => "High system voltage",
-        "P2002" => "DPF efficiency below threshold",
-        "P242F" => "Restricted DPF",
-        "P2452" | "P2453" | "P2454" | "P2455" => "DPF differential pressure sensor",
-        "P2463" => "Excess DPF soot",
-        "P2563" => "VGT position sensor",
-        _ if code.starts_with('U') => "Network communication fault",
-        _ if code.starts_with('B') => "Body system trouble code",
-        _ if code.starts_with('C') => "Chassis trouble code",
-        _ if code.starts_with("P040") => "EGR system",
-        _ if code.starts_with("P1") => "Manufacturer-specific powertrain code",
-        _ if code.starts_with('P') => "Powertrain trouble code",
-        _ => "Unknown trouble code",
-    }
-}
+pub use tarmac_config::describe_dtc;
 
 pub struct DashboardController {
     pub paths: Paths,
@@ -376,7 +284,7 @@ pub struct DashboardController {
     pub shift: bool,
     pub notice: String,
     pub display: DisplayGeometry,
-    pub waiting_key: Option<(DisplayGeometry, String)>,
+    pub waiting_key: Option<(DisplayGeometry, String, bool)>,
     carplay_job: Option<Child>,
     auto_started_key: Option<(u64, i64, i64)>,
     auto_start_pending: Option<((u64, i64, i64), Instant)>,
@@ -487,7 +395,7 @@ impl DashboardController {
 
     pub fn negotiated_display(&self) -> DisplayGeometry {
         Self::read_trimmed(&self.paths.bridge.join("video.sock.display"))
-            .map(|s| DisplayGeometry::parse(&s))
+            .and_then(|s| DisplayGeometry::parse(&s))
             .unwrap_or_default()
     }
 
@@ -940,35 +848,18 @@ impl DashboardController {
         formatted
     }
 
-    /// Reads real live Wi-Fi AP SSID & WPA2 passphrase (from /run/hostapd.conf or /data/radio.env)
-    /// to build a standard scannable iPhone/Android Wi-Fi QR code payload.
-    pub fn wifi_qr_payload(&self) -> String {
-        let mut ssid = self.radio_name("wifi");
-        let mut pass = String::new();
-        if let Ok(conf) = fs::read_to_string("/run/hostapd.conf") {
-            for line in conf.lines() {
-                if let Some(v) = line.strip_prefix("ssid=") {
-                    let s = v.trim();
-                    if !s.is_empty() { ssid = s.to_string(); }
-                } else if let Some(v) = line.strip_prefix("wpa_passphrase=") {
-                    pass = v.trim().to_string();
-                }
-            }
-        }
-        if pass.is_empty() {
-            if let Ok(env) = fs::read_to_string("/data/radio.env") {
-                for line in env.lines() {
-                    if let Some(v) = line.strip_prefix("AA_WIFI_PASSWORD=") {
-                        pass = v.trim().to_string();
-                    }
-                }
-            }
-        }
-        if pass.is_empty() {
-            pass = "c@rfluxoid".into();
-        }
-        let esc = |s: &str| s.replace('\\', "\\\\").replace(';', "\\;").replace(':', "\\:");
-        format!("WIFI:T:WPA;S:{};P:{};;", esc(&ssid), esc(&pass))
+    /// Only show the actual hotspot credentials. The station configuration
+    /// belongs to the supervisor and is never part of the dashboard.
+    pub fn wifi_qr_payload(&self) -> Option<String> {
+        let conf = fs::read_to_string("/run/hostapd.conf").unwrap_or_default();
+        let ssid = conf.lines().find_map(|l| l.strip_prefix("ssid="))
+            .map(str::to_owned).unwrap_or_else(|| self.radio_name("wifi"));
+        let pass = conf.lines().find_map(|l| l.strip_prefix("wpa_passphrase="))
+            .map(str::to_owned).or_else(|| {
+                fs::read_to_string("/data/radio.env").ok()?.lines()
+                    .find_map(|l| l.strip_prefix("AA_WIFI_PASSWORD=").map(str::to_owned))
+            })?;
+        wifi_payload(&ssid, &pass)
     }
 
     /// Evaluates live OBD telemetry for critical CarPlay alert flashes (4.5 s overlay).
@@ -1161,20 +1052,22 @@ impl DashboardController {
         }
     }
 
-    pub fn oem_name(&self) -> String {
-        Self::read_trimmed(&self.paths.settings.join("name.txt"))
-            .filter(|s| valid_radio_name(s))
-            .unwrap_or_else(|| "Radio".into())
+    pub fn obd_connected(&self) -> bool {
+        Self::read_trimmed(&self.paths.bridge.join("obd.json"))
+            .is_some_and(|raw| json_bool(&raw, "connected"))
+    }
+
+    pub fn leave_disconnected_obd(&mut self) {
+        if self.active_page == "perf" && !self.obd_connected() {
+            self.active_page = "home".into();
+            self.dtc_clear_armed = false;
+            self.diag_feedback.clear();
+        }
     }
 
     pub fn radio_name(&self, kind: &str) -> String {
-        let default = if kind == "wifi" {
-            "CarFluxoid-Pi_AP"
-        } else {
-            "Tarmac"
-        };
         Self::read_trimmed(&self.paths.settings.join(format!("{kind}-name.txt")))
-            .unwrap_or_else(|| default.into())
+            .unwrap_or_else(|| "Tarmac".into())
     }
 
     fn read_options(&self) -> BTreeMap<String, String> {
@@ -1211,7 +1104,11 @@ impl DashboardController {
         {
             self.notice = format!("Could not save · {err}");
         } else {
-            self.notice = "Saved. Restart CarPlay to apply.".into();
+            self.notice = if key == "theme" {
+                "Theme saved.".into()
+            } else {
+                "Saved. Restart CarPlay to apply.".into()
+            };
         }
     }
 
@@ -1229,27 +1126,14 @@ impl DashboardController {
 
         let cpu_temp = Self::read_trimmed(Path::new("/sys/class/thermal/thermal_zone0/temp"))
             .and_then(|s| s.parse::<f64>().ok())
-            .map(|mc| format!("{:.0} °F", fahrenheit(mc / 1000.0)))
+            .map(|mc| format!("{:.0} °C", mc / 1000.0))
             .unwrap_or_else(|| {
                 if self.dry_run {
-                    "108 °F".into()
+                    "42 °C".into()
                 } else {
                     "—".into()
                 }
             });
-
-        let (night_status, night_is_dark) =
-            match Self::read_trimmed(&self.paths.bridge.join("video.sock.night")).as_deref() {
-                Some("1") => ("Night".into(), true),
-                Some("0") => ("Day".into(), false),
-                _ => {
-                    if self.dry_run {
-                        ("Night (auto)".into(), true)
-                    } else {
-                        ("Auto".into(), true)
-                    }
-                }
-            };
 
         let gps_status = Self::read_trimmed(&self.paths.bridge.join("video.sock.gps_cp"))
             .or_else(|| {
@@ -1270,18 +1154,15 @@ impl DashboardController {
             build,
             cpu_temp,
             gps_status,
-            night_status,
-            night_is_dark,
             display_status: format!("{w} × {h}"),
         }
     }
 
-    pub fn effective_day_mode(&self, tel: &Telemetry) -> bool {
-        match self.option("theme", "auto").as_str() {
-            "day" => true,
-            "night" => false,
-            _ => !tel.night_is_dark,
-        }
+    pub fn lighting(&self) -> (String, Option<bool>) {
+        let theme = self.option("theme", "auto");
+        let radio = tarmac_config::radio_night(self.paths.bridge.join("video.sock.night"));
+        let night = tarmac_config::effective_night_mode(&theme, radio);
+        (theme, night)
     }
 
     pub fn cancel_pending_auto_start(&mut self) {
@@ -1309,8 +1190,29 @@ impl DashboardController {
         }
     }
 
+    // maintenance.lock is a persistent flock file. Only this transient
+    // marker represents an active session. The AP helper also takes the lock.
+    pub fn maintenance_active(&self) -> bool {
+        !self.dry_run && self.paths.supervisor.join("maintenance").try_exists().unwrap_or(true)
+    }
+
+    pub fn update_status(&self) -> String {
+        if !self.dry_run {
+            if let Some(line) = Self::read_trimmed(&self.paths.supervisor.join("status.txt"))
+                .filter(|s| s != "Ready")
+            {
+                return line.lines().next().unwrap_or_default().chars().take(160).collect();
+            }
+        }
+        "Tap for QR codes to check for updates on your phone.".into()
+    }
+
     pub fn start_carplay(&mut self, restart: bool) {
         self.cancel_pending_auto_start();
+        if self.maintenance_active() {
+            self.notice = "CarPlay is paused for maintenance.".into();
+            return;
+        }
         if self.dry_run {
             self.active_page = "home".into();
             self.shell_action(if restart { 7 } else { 5 });
@@ -1389,6 +1291,13 @@ impl DashboardController {
         if self.auto_started_key == Some(key) {
             return false;
         }
+        // Do not restart projection when an update finishes on this same
+        // connection. The next head-unit connection gets a fresh timer.
+        if self.maintenance_active() {
+            self.auto_start_pending = None;
+            self.auto_started_key = Some(key);
+            return false;
+        }
         let now = Instant::now();
         match self.auto_start_pending {
             Some((pending_key, started)) if pending_key == key => {
@@ -1441,6 +1350,24 @@ impl DashboardController {
     }
 }
 
+fn wifi_payload(ssid: &str, pass: &str) -> Option<String> {
+    if ssid.is_empty() || ssid.len() > 32 || !(8..=63).contains(&pass.len()) {
+        return None;
+    }
+    // Preserve spaces and escape the separators in a Wi-Fi QR payload.
+    let escape = |s: &str| {
+        let mut escaped = String::new();
+        for c in s.chars() {
+            if matches!(c, '\\' | ';' | ':' | ',' | '"') {
+                escaped.push('\\');
+            }
+            escaped.push(c);
+        }
+        escaped
+    };
+    Some(format!("WIFI:T:WPA;S:{};P:{};;", escape(ssid), escape(pass)))
+}
+
 pub fn valid_radio_name(s: &str) -> bool {
     let bytes = s.as_bytes();
     if bytes.is_empty() || bytes.len() > 32 {
@@ -1480,10 +1407,10 @@ mod tests {
 
     #[test]
     fn display_geometry_handles_vertical_and_invalid_margins() {
-        let vertical = DisplayGeometry::parse("800 480 0 32");
+        let vertical = DisplayGeometry::parse("800 480 0 32").unwrap();
         assert_eq!(vertical.safe_insets().1 * vertical.scale(), 16.0);
         for bad in ["", "800", "0 0", "123 456", "800 480 4", "800 480 900 0", "800 480 0 -4"] {
-            assert_eq!(DisplayGeometry::parse(bad), DisplayGeometry::default());
+            assert!(DisplayGeometry::parse(bad).is_none());
         }
     }
 
@@ -1508,10 +1435,20 @@ mod tests {
         let data = r#"{"connected":true,"speed_kmh":96.56064,"coolant_c":80,"torque_nm":100,
             "fuel_l_per_100km":10,"active_trip":{"distance_km":16.09344,"avg_l_per_100km":8}}"#;
         fs::write(bridge.join("obd.json"), data).unwrap();
-        let ctrl = DashboardController::new(Paths { settings, bridge: bridge.clone(), ..Paths::default() }, true);
+        let mut ctrl = DashboardController::new(Paths { settings, bridge: bridge.clone(), ..Paths::default() }, true);
+        ctrl.active_page = "perf".into();
+        ctrl.dtc_clear_armed = true;
+        ctrl.leave_disconnected_obd();
+        assert_eq!(ctrl.active_page, "perf");
         let hud = ctrl.obd_hud();
         let perf = ctrl.perf_hud();
+        fs::write(bridge.join("obd.json"), r#"{"connected":false}"#).unwrap();
+        ctrl.leave_disconnected_obd();
+        assert_eq!(ctrl.active_page, "home");
+        assert!(!ctrl.dtc_clear_armed);
         fs::remove_file(bridge.join("obd.json")).unwrap();
+        assert!(!ctrl.obd_connected());
+        assert!(ctrl.telemetry().cpu_temp.ends_with(" °C"));
         fs::remove_dir(bridge).unwrap();
         assert!(!ctrl.auto_start_enabled());
         assert_eq!(perf.fuel_type, "petrol");
@@ -1525,8 +1462,52 @@ mod tests {
     }
 
     #[test]
+    fn wifi_payload_preserves_owner_password_and_requires_credentials() {
+        assert_eq!(wifi_payload("Tarmac", ""), None);
+        assert_eq!(
+            wifi_payload("Tarmac", r#" a,;:\1234" "#).unwrap(),
+            r#"WIFI:T:WPA;S:Tarmac;P: a\,\;\:\\1234\" ;;"#,
+        );
+        let generated = wifi_payload("Tarmac", &"a".repeat(32)).unwrap();
+        assert!(crate::qr::QrMatrix::encode(&generated).is_some());
+    }
+
+    #[test]
+    fn maintenance_suppresses_manual_and_scheduled_projection() {
+        let dir = std::env::temp_dir().join(format!("dashboard-maintenance-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        for name in ["video.sock.display", "video.sock.control", "maintenance.lock"] {
+            fs::write(dir.join(name), "").unwrap();
+        }
+        let mut ctrl = DashboardController::new(Paths {
+            settings: dir.clone(),
+            supervisor: dir.clone(),
+            bridge: dir.clone(),
+            ..Paths::default()
+        }, false);
+        assert!(!ctrl.maintenance_active());
+        fs::write(dir.join("status.txt"), "Ready").unwrap();
+        assert!(ctrl.update_status().contains("QR codes"));
+        assert!(!ctrl.maybe_auto_start());
+        assert!(ctrl.auto_start_pending.is_some());
+        fs::write(dir.join("maintenance"), "").unwrap();
+        fs::write(dir.join("status.txt"), "Checking for updates…\nIgnored").unwrap();
+        assert!(ctrl.maintenance_active());
+        assert_eq!(ctrl.update_status(), "Checking for updates…");
+        assert!(!ctrl.maybe_auto_start());
+        assert!(ctrl.auto_start_pending.is_none());
+        ctrl.start_carplay(true);
+        assert!(ctrl.carplay_job.is_none());
+        assert!(ctrl.notice.contains("maintenance"));
+        fs::remove_file(dir.join("maintenance")).unwrap();
+        assert!(!ctrl.maybe_auto_start());
+        assert!(ctrl.auto_start_pending.is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn validates_radio_names() {
-        assert!(valid_radio_name("CarFluxoid-Pi_AP"));
+        assert!(valid_radio_name("Tarmac-Pi_AP"));
         assert!(valid_radio_name("Fiat Tipo 356"));
         assert!(!valid_radio_name(""));
         assert!(!valid_radio_name(" leading"));

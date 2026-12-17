@@ -1,5 +1,5 @@
 #!/bin/sh
-# Persists bounded CarFluxoid diagnostics to SD card so vehicle logs survive power-off.
+# Persists bounded Tarmac diagnostics to SD card so vehicle logs survive power-off.
 set -u
 DIR=/var/lib/carfluxoid
 LOG="$DIR/car-diag.log"

@@ -115,19 +115,19 @@ int main(void){
  assert(annexb_next(sc,sizeof sc,12)==sizeof sc);
  char path[100];snprintf(path,sizeof path,"/tmp/aa-video-options-%ld",(long)getpid());setenv("AA_SETTINGS_FILE",path,1);
  /* Synthetic offer with the observed Subaru total horizontal margins. */
- unsigned char offer[]={10,24,8,2,26,20,8,3,34,5,8,3,24,0x9e,7,34,5,8,1,24,0xb8,1,34,2,8,2};
+ unsigned char offer[]={10,28,8,2,26,24,8,3,34,7,8,3,16,2,24,0x9e,7,34,5,8,1,24,0xb8,1,34,4,8,2,16,1};
  FILE *f=fopen(path,"w");assert(f);fputs("max_resolution=480\n",f);fclose(f);
- assert(find_video(offer,sizeof offer)==2&&selected_video_config==1&&display_width==800&&display_height==480);
- assert(video_margin_w==184&&video_margin_h==0);
+ assert(find_video(offer,sizeof offer)==2&&selected_video_config==1&&selected_fps==0&&geometry.width==800&&geometry.height==480);
+ assert(geometry.margin_w==184&&geometry.margin_h==0);
  f=fopen(path,"w");fputs("max_resolution=720\n",f);fclose(f);
- assert(find_video(offer,sizeof offer)==2&&selected_video_config==2&&display_width==1280&&display_height==720);
- assert(video_margin_w==0&&video_margin_h==0);
+ assert(find_video(offer,sizeof offer)==2&&selected_video_config==2&&selected_fps==60&&geometry.width==1280&&geometry.height==720);
+ assert(geometry.margin_w==0&&geometry.margin_h==0);
  f=fopen(path,"w");fputs("max_resolution=0\n",f);fclose(f);
- assert(find_video(offer,sizeof offer)==2&&selected_video_config==0&&display_width==1920&&display_height==1080);
- assert(video_margin_w==926&&video_margin_h==0);
+ assert(find_video(offer,sizeof offer)==2&&selected_video_config==0&&selected_fps==30&&geometry.width==1920&&geometry.height==1080);
+ assert(geometry.margin_w==926&&geometry.margin_h==0);
  unsigned char only720[]={10,10,8,2,26,6,8,3,34,2,8,2};
  f=fopen(path,"w");fputs("max_resolution=480\n",f);fclose(f);
- assert(find_video(only720,sizeof only720)==2&&selected_video_config==0&&display_height==720);
+ assert(find_video(only720,sizeof only720)==2&&selected_video_config==0&&geometry.height==720);
  unsigned char unknown[]={10,10,8,2,26,6,8,3,34,2,8,99};assert(find_video(unknown,sizeof unknown)==-1);
  unsigned char hevc_first[]={10,10,8,3,26,6,8,7,34,2,8,2,10,10,8,6,26,6,8,3,34,2,8,1};
  setenv("AA_VIDEO_SOCKET","test",1);

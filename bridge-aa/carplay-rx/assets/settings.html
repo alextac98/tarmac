@@ -1,33 +1,817 @@
-<!doctype html><html lang="en-US"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tarmac · Settings & Diagnostics</title>
-<style>:root{color-scheme:dark}*{box-sizing:border-box}body{font:16px system-ui;background:#0b1424;color:#f3f6fb;max-width:680px;margin:0 auto;padding:24px 18px 48px}h1{font-size:30px;margin:0 0 8px}h2{font-size:20px;margin:0 0 16px}.intro,small{color:#b1bfd2;line-height:1.5}.ver{display:inline-block;margin-top:4px;padding:4px 10px;border-radius:999px;background:#142137;border:1px solid #2b3d58;color:#8edaff;font:13px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace}nav{display:flex;gap:8px;margin:18px 0 8px}nav button{flex:1;background:#142137;color:#c8d5e5;border:1px solid #2b3d58}nav button.active{background:#67c9ff;color:#102030;border-color:#67c9ff}.tab{display:none}.tab.active{display:block}section{background:#142137;border:1px solid #2b3d58;border-radius:18px;padding:22px;margin:18px 0}label{display:block;margin:16px 0 8px}input,select,button{font:inherit;padding:12px;border-radius:10px;border:1px solid #56657b}input[type=text],select{width:100%;background:#0b1424;color:#f3f6fb}input[type=file]{width:100%;padding:10px;font-size:14px}input[type=checkbox]{width:20px;height:20px;margin:0 10px 0 0;vertical-align:middle}button{background:#67c9ff;color:#102030;cursor:pointer;font-weight:650}button:disabled{opacity:.5;cursor:wait}.secondary{background:transparent;color:#c8d5e5}img{width:104px;height:104px;object-fit:contain;border-radius:20px;background:#23334b}small{display:block;margin-top:10px;font-size:14px}#status,#ota_status{min-height:44px;line-height:1.5;color:#8edaff;white-space:pre-wrap}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.check{display:flex;align-items:center;line-height:1.4}#fileinfo{font-size:14px;color:#8edaff}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.card{background:#0b1424;border:1px solid #253650;border-radius:12px;padding:12px}.card span{display:block;font-size:12px;color:#93a6c0;margin-bottom:4px}.card strong{font-size:15px;word-break:break-word}pre{background:#09111f;border:1px solid #253650;border-radius:12px;padding:12px;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-word;margin:12px 0}</style>
-<h1>Tarmac</h1><p class="intro">CarPlay settings, live vehicle diagnostics and software updates.</p><div id="ver_badge" class="ver">Version…</div>
-<nav><button id="tab_settings_btn" class="active" type="button">Settings</button><button id="tab_diag_btn" type="button">Diagnostics &amp; Updates</button><button type="button" onclick="location.href='/sim'">OBD Simulator</button></nav>
-<div id="tab_settings" class="tab active">
-<section><h2>Return to radio</h2><img id="preview" src="/logo.png" alt="Current logo"><label for="name">Button name</label><input id="name" type="text" maxlength="32" placeholder="Subaru"><label for="logo">Upload a logo</label><input id="logo" type="file" accept="image/png,image/jpeg,image/webp"><small>Choose a PNG, JPEG or WebP up to 8 MB. The image will fit inside a square PNG up to 256 × 256 pixels without stretching.</small><p id="fileinfo"></p><label class="check"><input id="return_button" type="checkbox">Show the return button</label></section>
-<section><h2>Display and controls</h2><label class="check"><input id="auto_start" type="checkbox">Start CarPlay automatically</label><small>Start CarPlay when the radio connects. Leave this off to open the dashboard first.</small><label for="sidebar">CarPlay sidebar position</label><select id="sidebar"><option value="left">Left</option><option value="right">Right</option><option value="bottom">Bottom</option></select><label for="theme">Theme</label><select id="theme"><option value="auto">Automatic (headlights)</option><option value="day">Day</option><option value="night">Night</option></select><label for="scale_percent">CarPlay scale</label><select id="scale_percent"><option value="75">75 % — smallest</option><option value="85">85 % — compact</option><option value="100">100 % — default</option><option value="115">115 % — larger</option><option value="125">125 % — large</option><option value="150">150 % — largest</option></select><small>Changes the screen size reported to your iPhone. Resolution and touch coordinates stay the same. iOS chooses the final layout. Reconnect CarPlay after saving.</small><label for="max_resolution">Preferred maximum resolution</label><select id="max_resolution"><option value="0">Automatic</option><option value="480">800 × 480 — lower CPU load</option><option value="720">1280 × 720</option><option value="1080">1920 × 1080</option></select><small>The radio must offer this resolution. If all formats exceed the limit, the smallest available format is used. Restart the adapter after saving.</small><label for="fps">Frame rate</label><select id="fps"><option value="10">Prioritize audio — 10 fps</option><option value="15">Balanced — 15 fps</option><option value="20">Intermediate — 20 fps</option><option value="30">Smooth video — 30 fps</option></select><label for="inset_top">Top inset</label><select id="inset_top"><option value="auto">Automatic — use radio margin</option><option value="0">0 px</option><option value="10">10 px</option><option value="20">20 px</option><option value="30">30 px</option><option value="40">40 px</option><option value="50">50 px</option><option value="60">60 px</option><option value="70">70 px</option><option value="80">80 px</option><option value="90">90 px</option><option value="100">100 px</option><option value="110">110 px</option><option value="120">120 px</option></select><label for="inset_bottom">Bottom inset</label><select id="inset_bottom"><option value="auto">Automatic — use radio margin</option><option value="0">0 px</option><option value="10">10 px</option><option value="20">20 px</option><option value="30">30 px</option><option value="40">40 px</option><option value="50">50 px</option><option value="60">60 px</option><option value="70">70 px</option><option value="80">80 px</option><option value="90">90 px</option><option value="100">100 px</option><option value="110">110 px</option><option value="120">120 px</option></select><small>Use the height of the area hidden by the radio to keep CarPlay buttons visible. Reconnect CarPlay after saving.</small><label class="check"><input id="h264_poc2" type="checkbox">Uconnect video compatibility</label><small>Adapts the iPhone video stream to the radio decoder without re-encoding. Restart the adapter after saving.</small><label class="check"><input id="assist_buttons" type="checkbox">Assisted touch</label><small>Turn off for direct, high-precision touch.</small></section>
-<div class="actions"><button id="save">Save</button><button id="reset" class="secondary">Reset</button></div><p id="status" role="status"></p><small>Reconnect CarPlay after saving. Stay connected to the adapter hotspot during logo uploads.</small>
-</div>
-<div id="tab_diag" class="tab">
-<section><h2>Live status</h2><div class="grid" id="diag_grid"></div><div class="actions"><button id="diag_refresh" type="button">Refresh</button></div></section>
-<section><h2>Vehicle logs</h2><label for="log_which">Log source</label><select id="log_which"><option value="prev">Previous trip (car-diag.prev.log)</option><option value="current">Current trip (car-diag.log)</option><option value="web">OBD / DPF / DTC (carfluxoid-web.log)</option><option value="dashboard">Dashboard (carfluxoid-dashboard.log)</option><option value="session">Android Auto session (session.log)</option></select><div class="actions"><button id="log_load" type="button">Load</button><button id="log_copy" class="secondary" type="button">Copy</button><button id="log_dl" class="secondary" type="button">Download .txt</button></div><pre id="log_out">Select Load to view logs.</pre></section>
-<section><h2>Software update</h2><label for="ota_file">Tarmac archive (.tar.gz)</label><input id="ota_file" type="file" accept=".tar.gz,.tgz,application/gzip,application/x-gzip"><small>Only use a trusted local build. The included SHA-256 checksums cannot authenticate its publisher. Keep power connected during installation and restart.</small><div class="actions"><button id="ota_send" type="button">Install update</button></div><p id="ota_status" role="status"></p></section>
-</div>
-<script>
-const el=id=>document.getElementById(id),status=el('status');let preparedLogo=null,lastLog='';
-function showTab(name){const isDiag=name==='diag';el('tab_settings').classList.toggle('active',!isDiag);el('tab_diag').classList.toggle('active',isDiag);el('tab_settings_btn').classList.toggle('active',!isDiag);el('tab_diag_btn').classList.toggle('active',isDiag);if(isDiag)loadDiag();}
-el('tab_settings_btn').onclick=()=>showTab('settings');el('tab_diag_btn').onclick=()=>showTab('diag');
-async function request(path,options={},timeoutMs=20000){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);try{const r=await fetch(path,{...options,signal:controller.signal});if(!r.ok)throw Error((await r.text())||'Request rejected');return r}catch(e){if(e instanceof TypeError||e.name==='AbortError')throw Error('Connection lost. Stay connected to the adapter hotspot and try again.');throw e}finally{clearTimeout(timer)}}
-async function load(){el('name').value=await(await request('/name')).text();const o=await(await request('/options')).json();for(const key of ['sidebar','theme','fps','max_resolution','scale_percent','inset_top','inset_bottom'])el(key).value=String(o[key]);for(const key of ['return_button','assist_buttons','h264_poc2','auto_start'])el(key).checked=o[key]}
-async function png(file){if(file.size>8*1024*1024)throw Error('Choose an image up to 8 MB.');const url=URL.createObjectURL(file),im=new Image();try{await new Promise((ok,no)=>{im.onload=ok;im.onerror=()=>no(Error('Choose a valid PNG, JPEG or WebP image.'));im.src=url});for(const size of [256,192,128,64]){const canvas=document.createElement('canvas');canvas.width=canvas.height=size;const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';const scale=Math.min(size/im.width,size/im.height);ctx.drawImage(im,(size-im.width*scale)/2,(size-im.height*scale)/2,im.width*scale,im.height*scale);const blob=await new Promise(ok=>canvas.toBlob(ok,'image/png'));if(blob&&blob.size<=128*1024)return blob}throw Error('The image exceeds available storage.')}finally{URL.revokeObjectURL(url)}}
-el('logo').onchange=async()=>{preparedLogo=null;const file=el('logo').files[0];if(!file)return;el('save').disabled=true;status.textContent='Preparing PNG…';try{preparedLogo=await png(file);el('preview').src=URL.createObjectURL(preparedLogo);el('fileinfo').textContent='PNG ready · '+Math.ceil(preparedLogo.size/1024)+' KiB';status.textContent='Logo ready. Select Save.'}catch(e){status.textContent=e.message;el('logo').value=''}finally{el('save').disabled=false}};
-el('save').onclick=async()=>{el('save').disabled=true;try{const name=el('name').value.trim();if(!name)throw Error('Enter a button name.');status.textContent='Saving…';if(preparedLogo){const bytes=await preparedLogo.arrayBuffer();await request('/logo.png',{method:'PUT',headers:{'Content-Type':'image/png'},body:bytes})}await request('/name',{method:'PUT',body:name});const options=['scale_percent='+el('scale_percent').value,'max_resolution='+el('max_resolution').value,'sidebar='+el('sidebar').value,'return_button='+el('return_button').checked,'touch=true','assist_buttons='+el('assist_buttons').checked,'fps='+el('fps').value,'theme='+el('theme').value,'inset_top='+el('inset_top').value,'inset_bottom='+el('inset_bottom').value,'h264_poc2='+(el('h264_poc2').checked?1:0),'auto_start='+el('auto_start').checked].join('\n');await request('/options',{method:'PUT',body:options});preparedLogo=null;el('logo').value='';el('preview').src='/logo.png?t='+Date.now();status.textContent='Saved. Reconnect CarPlay to apply changes.'}catch(e){status.textContent=e.message}finally{el('save').disabled=false}};
-el('reset').onclick=async()=>{try{await request('/reset',{method:'POST'});await load();preparedLogo=null;el('logo').value='';el('fileinfo').textContent='';el('preview').src='/logo.png?t='+Date.now();status.textContent='Defaults restored. Reconnect CarPlay.'}catch(e){status.textContent=e.message}};
-function setVersionBadge(d){el('ver_badge').textContent='v'+(d.version||'?')+' · build '+(d.build||'?')+' · '+(d.slot||'Standard')}
-async function loadDiag(){const grid=el('diag_grid');try{const d=await(await request('/diag')).json();setVersionBadge(d);const fmtUp=s=>Math.floor(s/60)+' min '+(s%60)+' s';const items=[['Version','v'+(d.version||'?')],['Build',d.build||'?'],['System',d.slot||'Standard'],['CPU temperature',Number.isFinite(+d.temp_c)?Math.round(+d.temp_c*1.8+32)+' °F':'n/a'],['CarPlay / AirPlay',d.airplay_active?'Streaming AirPlay video':(d.carplay_active?'CarPlay connected':'Waiting')],['Radio display',d.display],['Headlights (auto)',d.night_mode],['Vehicle GPS',d.gps.replace(/([\d.]+) km\/h/,(_,k)=>Math.round(k/1.609344)+' mph')],['GPS → CarPlay',d.gps_carplay||'Not requested'],['Guidance audio',d.guidance],['Radio Bluetooth',d.bt_mac],['USB AOA',d.accessory_active+' / '+d.usb_online],['Pi uptime',fmtUp(d.uptime_s)],['Services',`AA:${d.services.aa} · Radio:${d.services.radio}`]];grid.innerHTML='';for(const [k,v] of items){const c=document.createElement('div');c.className='card';const sp=document.createElement('span');sp.textContent=k;const st=document.createElement('strong');st.textContent=v;c.append(sp,st);grid.append(c)}return d}catch(e){grid.textContent=e.message;return null}}
-async function loadLogs(){const out=el('log_out');out.textContent='Loading…';try{const which=el('log_which').value;lastLog=await(await request('/logs?which='+encodeURIComponent(which))).text();out.textContent=lastLog}catch(e){out.textContent=e.message}}
-el('diag_refresh').onclick=loadDiag;el('log_load').onclick=loadLogs;el('log_which').onchange=loadLogs;
-el('log_copy').onclick=async()=>{if(!lastLog)await loadLogs();try{await navigator.clipboard.writeText(lastLog);el('ota_status').textContent='Logs copied to clipboard.'}catch{el('ota_status').textContent='Clipboard unavailable. Use Download .txt.'}};
-el('log_dl').onclick=async()=>{if(!lastLog)await loadLogs();const blob=new Blob([lastLog],{type:'text/plain;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='tarmac-'+el('log_which').value+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
-el('ota_send').onclick=async()=>{const f=el('ota_file').files[0];if(!f){el('ota_status').textContent='Choose a .tar.gz archive.';return}if(f.size>24*1024*1024){el('ota_status').textContent='Archive exceeds 24 MiB.';return}el('ota_send').disabled=true;el('ota_status').textContent='Uploading and checking SHA-256…';try{const prevBuild=el('ver_badge').textContent;const buf=await f.arrayBuffer();const msg=await(await request('/ota',{method:'POST',headers:{'Content-Type':'application/gzip'},body:buf},120000)).text();el('ota_status').textContent=msg;el('ota_file').value='';for(let i=0;i<15;i++){await new Promise(r=>setTimeout(r,2000));try{const d=await(await request('/diag',{},4000)).json();setVersionBadge(d);if(el('ver_badge').textContent!==prevBuild||i>=4){await loadDiag();el('ota_status').textContent='Reported version · v'+(d.version||'?')+' (build '+(d.build||'?')+')';break}}catch{}}}catch(e){el('ota_status').textContent=e.message}finally{el('ota_send').disabled=false}};
-load().catch(e=>status.textContent=e.message);request('/diag').then(r=>r.json()).then(setVersionBadge).catch(()=>{});
-</script></html>
+<!doctype html>
+<html lang="en-US">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Tarmac · Settings and diagnostics</title>
+    <link rel="stylesheet" href="/owner.css" />
+    <style>
+      .maintenance {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 1rem;
+        border: 1px solid var(--edge);
+        border-radius: 17px;
+        background: var(--panel);
+        padding: 16px 20px;
+        margin: 20px 0;
+      }
+      .maintenance small {
+        margin-top: 4px;
+        overflow-wrap: anywhere;
+      }
+      .maintenance > span:last-child {
+        font-size: 1.5rem;
+      }
+      .tabs button {
+        flex: 1;
+        padding-inline: 8px;
+      }
+      .tabs button.active {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      .tab {
+        display: none;
+      }
+      .tab.active {
+        display: block;
+      }
+      select {
+        display: block;
+        font: inherit;
+        color: inherit;
+        padding: 11px 12px;
+        width: 100%;
+        min-height: 47px;
+        background: var(--bg);
+        border: 1px solid var(--edge);
+        border-radius: 9px;
+      }
+      select:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      input[type="file"] {
+        padding: 10px;
+        font-size: 0.87rem;
+      }
+      img {
+        width: 104px;
+        height: 104px;
+        object-fit: contain;
+        border-radius: 20px;
+        background: var(--bg);
+        margin-top: 12px;
+      }
+      small {
+        display: block;
+        margin-top: 8px;
+      }
+      .check {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      #status,
+      #log_status,
+      #fileinfo {
+        color: var(--accent);
+        overflow-wrap: anywhere;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+        gap: 10px;
+        margin-top: 14px;
+      }
+      .card,
+      pre {
+        background: var(--bg);
+        border: 1px solid var(--edge);
+        border-radius: 12px;
+        padding: 12px;
+        overflow-wrap: anywhere;
+      }
+      .card span {
+        display: block;
+        font-size: 0.8rem;
+        color: var(--muted);
+        margin-bottom: 4px;
+      }
+      .card strong {
+        font-size: 0.94rem;
+      }
+      pre {
+        font:
+          12px/1.45 ui-monospace,
+          monospace;
+        max-height: 360px;
+        overflow: auto;
+        white-space: pre-wrap;
+        margin: 12px 0;
+      }
+      @media (max-width: 380px) {
+        section {
+          padding: 16px;
+        }
+        header {
+          gap: 6px;
+        }
+        header nav {
+          gap: 10px;
+        }
+        header a,
+        header button.link {
+          font-size: 0.84rem;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="wordmark">TARMAC</span>
+      <nav>
+        <a href="/sim">OBD simulator</a>
+        <button class="link" id="logout">Sign out</button>
+      </nav>
+    </header>
+    <main>
+      <h1>Settings and diagnostics</h1>
+      <small id="ver_badge">Reading version…</small>
+      <output id="owner_error" role="alert"></output>
+      <a class="maintenance" href="/maintenance">
+        <span>
+          <strong>Parked maintenance</strong>
+          <small id="update_status" role="status">Check for signed software updates</small>
+        </span>
+        <span aria-hidden="true">→</span>
+      </a>
+      <nav class="tabs" aria-label="Device settings">
+        <button id="tab_settings_btn" class="active" aria-pressed="true" type="button">Settings</button>
+        <button id="tab_diag_btn" aria-pressed="false" type="button">Diagnostics</button>
+      </nav>
+      <div id="tab_settings" class="tab active">
+        <section>
+          <h2>CarPlay app</h2>
+          <img id="preview" src="/logo.png" alt="Current logo" />
+          <label for="name">App name</label>
+          <input id="name" type="text" maxlength="32" placeholder="Tarmac" />
+          <label for="logo">Upload a logo</label>
+          <input id="logo" type="file" accept="image/png,image/jpeg,image/webp" />
+          <small>
+            Choose a PNG, JPEG or WebP up to 8 MB. The image will fit inside a square PNG up to 256 × 256
+            pixels without stretching.
+          </small>
+          <p id="fileinfo"></p>
+          <label class="check">
+            <input id="return_button" type="checkbox" />
+            Show the app in CarPlay to open the Tarmac dashboard
+          </label>
+        </section>
+        <section>
+          <h2>Music</h2>
+          <label class="check">
+            <input id="pcm_music" type="checkbox" />
+            Offer only uncompressed music (PCM)
+          </label>
+          <small>Experimental. Reconnect CarPlay to compare with automatic audio. PCM uses more Wi-Fi bandwidth. Turn this off and reconnect if music stops or video stutters.</small>
+        </section>
+        <section>
+          <h2>Display and controls</h2>
+          <label class="check">
+            <input id="auto_start" type="checkbox" />
+            Start CarPlay automatically
+          </label>
+          <small>Start CarPlay when the radio connects. Leave this off to open the dashboard first.</small>
+          <label for="sidebar">CarPlay sidebar position</label>
+          <select id="sidebar">
+            <option value="left">Left</option>
+            <option value="right">Right</option>
+            <option value="bottom">Bottom</option>
+          </select>
+          <label for="theme">Theme</label>
+          <select id="theme">
+            <option value="auto">Automatic (follow radio)</option>
+            <option value="day">Day</option>
+            <option value="night">Night</option>
+          </select>
+          <small>Automatic follows the radio’s day or night signal. Save to apply the theme while connected.</small>
+          <label for="scale_percent">CarPlay scale</label>
+          <select id="scale_percent">
+            <option value="75">75 % — smallest</option>
+            <option value="85">85 % — compact</option>
+            <option value="100">100 % — default</option>
+            <option value="115">115 % — larger</option>
+            <option value="125">125 % — large</option>
+            <option value="150">150 % — largest</option>
+          </select>
+          <small>
+            Changes the screen size reported to your iPhone. Resolution and touch coordinates stay the same.
+            iOS chooses the final layout. Reconnect CarPlay after saving.
+          </small>
+          <label for="max_resolution">Preferred maximum resolution</label>
+          <select id="max_resolution">
+            <option value="0">Automatic</option>
+            <option value="480">800 × 480 — lower CPU load</option>
+            <option value="720">1280 × 720</option>
+            <option value="1080">1920 × 1080</option>
+          </select>
+          <small>
+            The radio must offer this resolution. If all formats exceed the limit, the smallest available
+            format is used. Restart the adapter after saving.
+          </small>
+          <label for="fps">Frame rate</label>
+          <select id="fps">
+            <option value="10">Prioritize audio — 10 fps</option>
+            <option value="15">Balanced — 15 fps</option>
+            <option value="20">Intermediate — 20 fps</option>
+            <option value="30">Smooth video — 30 fps</option>
+          </select>
+          <label for="inset_top">Top inset</label>
+          <select id="inset_top">
+            <option value="auto">Automatic — use radio margin</option>
+            <option value="0">0 px</option>
+            <option value="10">10 px</option>
+            <option value="20">20 px</option>
+            <option value="30">30 px</option>
+            <option value="40">40 px</option>
+            <option value="50">50 px</option>
+            <option value="60">60 px</option>
+            <option value="70">70 px</option>
+            <option value="80">80 px</option>
+            <option value="90">90 px</option>
+            <option value="100">100 px</option>
+            <option value="110">110 px</option>
+            <option value="120">120 px</option>
+          </select>
+          <label for="inset_bottom">Bottom inset</label>
+          <select id="inset_bottom">
+            <option value="auto">Automatic — use radio margin</option>
+            <option value="0">0 px</option>
+            <option value="10">10 px</option>
+            <option value="20">20 px</option>
+            <option value="30">30 px</option>
+            <option value="40">40 px</option>
+            <option value="50">50 px</option>
+            <option value="60">60 px</option>
+            <option value="70">70 px</option>
+            <option value="80">80 px</option>
+            <option value="90">90 px</option>
+            <option value="100">100 px</option>
+            <option value="110">110 px</option>
+            <option value="120">120 px</option>
+          </select>
+          <small>
+            Use the height of the area hidden by the radio to keep CarPlay buttons visible. Reconnect CarPlay
+            after saving.
+          </small>
+          <label class="check">
+            <input id="h264_poc2" type="checkbox" />
+            Uconnect video compatibility
+          </label>
+          <small>
+            Adapts the iPhone video stream to the radio decoder without re-encoding. Restart the adapter after
+            saving.
+          </small>
+          <label class="check">
+            <input id="assist_buttons" type="checkbox" />
+            Assisted touch
+          </label>
+          <small>Turn off for direct, high-precision touch.</small>
+        </section>
+        <div class="actions">
+          <button class="primary" id="save" disabled>Save</button>
+          <button id="reset" class="secondary">Reset</button>
+        </div>
+        <p id="status" role="status"></p>
+        <small>
+          Reconnect CarPlay after saving. Stay connected to the adapter hotspot during logo uploads.
+        </small>
+      </div>
+      <div id="tab_diag" class="tab">
+        <section>
+          <h2>Live video &amp; audio</h2>
+          <small id="media_status">Waiting for phone video…</small>
+          <div class="grid" id="media_grid"></div>
+          <small>While parked, scroll a list for a few seconds. Still screens can send zero frames. Radio acknowledgments confirm delivery, not what appeared on screen.</small>
+        </section>
+        <section>
+          <h2>Touch calibration</h2>
+          <small>Try Automatic first. If taps miss, park and keep Android Auto open. Start calibration here, then tap the center of each ring on the car display. Tarmac saves the result for this display setup.</small>
+          <small id="cal_geometry"></small>
+          <div class="actions">
+            <button type="button" class="primary" id="cal_start" disabled>Calibrate touch</button>
+            <button type="button" id="cal_cancel" hidden>Cancel calibration</button>
+            <button type="button" id="cal_clear" hidden>Clear calibration</button>
+          </div>
+          <small role="status" id="cal_status"></small>
+        </section>
+        <section>
+          <h2>Vehicle logs</h2>
+          <label for="log_which">Log source</label>
+          <select id="log_which">
+            <option value="connection">Connection report · current and recent boots</option>
+            <option value="prev">Previous saved snapshot (raw)</option>
+            <option value="current">Current boot snapshot (raw)</option>
+            <option value="web">Settings service</option>
+            <option value="dashboard">Dashboard</option>
+            <option value="session">Android Auto session (session.log)</option>
+          </select>
+          <small id="log_help">Includes this boot and up to three earlier boots. Omits GPS, Bluetooth addresses and credentials.</small>
+          <div class="actions">
+            <button id="log_dl" class="primary" type="button">Download report</button>
+            <button id="log_load" type="button">Load</button>
+            <button id="log_copy" class="secondary" type="button">Copy</button>
+          </div>
+          <pre id="log_out">Select Load to preview. Download always fetches a fresh copy.</pre>
+          <small role="status" id="log_status"></small>
+        </section>
+        <section>
+          <h2>Display recovery</h2>
+          <small>While parked, try Refresh picture if CarPlay looks blurry. It requests a new full frame from the phone. Use Restart video if the screen stays black after Home.</small>
+          <div class="actions">
+            <button id="refresh_picture" type="button">Refresh picture</button>
+            <button id="restart_video" type="button">Restart video</button>
+          </div>
+          <label for="touch_map">Touch coordinates</label>
+          <select id="touch_map">
+            <option value="touch-auto">Automatic</option>
+            <option value="touch-visible">Visible area · adjust horizontally</option>
+            <option value="touch-video">Video pixels</option>
+            <option value="touch-grid">Radio touch grid</option>
+          </select>
+          <small>Automatic uses the visible video area unless you’ve saved a calibration for this display. Other modes last until Android Auto reconnects.</small>
+          <div id="touch_adjust" hidden>
+            <label for="touch_trim">Horizontal adjustment · <span id="touch_amount">0 px</span></label>
+            <input id="touch_trim" type="range" min="-100" max="100" step="1" value="0" />
+            <small>Zero accounts for the hidden edges. If taps land left of your finger, move the slider right, then apply and test again.</small>
+          </div>
+          <div class="actions">
+            <button id="apply_touch" type="button">Apply touch setting</button>
+          </div>
+          <small role="status" id="projection_status"></small>
+        </section>
+        <section>
+          <h2>Live status</h2>
+          <div class="grid" id="diag_grid"></div>
+          <div class="actions"><button id="diag_refresh" type="button">Refresh</button></div>
+        </section>
+      </div>
+    </main>
+    <script>
+      const el = (id) => document.getElementById(id),
+        status = el("status");
+      let preparedLogo = null;
+      function showTab(name) {
+        const isDiag = name === "diag";
+        el("tab_settings").classList.toggle("active", !isDiag);
+        el("tab_diag").classList.toggle("active", isDiag);
+        el("tab_settings_btn").classList.toggle("active", !isDiag);
+        el("tab_diag_btn").classList.toggle("active", isDiag);
+        el("tab_settings_btn").setAttribute("aria-pressed", String(!isDiag));
+        el("tab_diag_btn").setAttribute("aria-pressed", String(isDiag));
+        updateMedia();
+        if (isDiag) {
+          loadDiag();
+          refreshCalibration();
+        } else {
+          clearTimeout(calTimer);
+          calRequest++;
+        }
+      }
+      el("tab_settings_btn").onclick = () => showTab("settings");
+      el("tab_diag_btn").onclick = () => showTab("diag");
+      async function request(path, options = {}, timeoutMs = 20000) {
+        const controller = new AbortController(),
+          timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const r = await fetch(path, { ...options, signal: controller.signal });
+          if (r.status === 401) {
+            location.replace("/");
+            throw Error("Sign in again.");
+          }
+          if (!r.ok) throw Error((await r.text()) || "Request rejected");
+          return r;
+        } catch (e) {
+          if (e instanceof TypeError || e.name === "AbortError")
+            throw Error("Connection lost. Stay connected to the adapter hotspot and try again.");
+          throw e;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      el("logout").onclick = async () => {
+        try {
+          await request("/session", { method: "DELETE" });
+          location.replace("/");
+        } catch (e) {
+          el("owner_error").textContent = e.message;
+        }
+      };
+      async function load() {
+        el("name").value = await (await request("/name")).text();
+        const o = await (await request("/options")).json();
+        for (const key of [
+          "sidebar",
+          "theme",
+          "fps",
+          "max_resolution",
+          "scale_percent",
+          "inset_top",
+          "inset_bottom",
+        ])
+          el(key).value = String(o[key]);
+        for (const key of ["return_button", "assist_buttons", "h264_poc2", "auto_start", "pcm_music"])
+          el(key).checked = o[key];
+        el("save").disabled = false;
+      }
+      async function png(file) {
+        if (file.size > 8 * 1024 * 1024) throw Error("Choose an image up to 8 MB.");
+        const url = URL.createObjectURL(file),
+          im = new Image();
+        try {
+          await new Promise((ok, no) => {
+            im.onload = ok;
+            im.onerror = () => no(Error("Choose a valid PNG, JPEG or WebP image."));
+            im.src = url;
+          });
+          for (const size of [256, 192, 128, 64]) {
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = size;
+            const ctx = canvas.getContext("2d");
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = "high";
+            const scale = Math.min(size / im.width, size / im.height);
+            ctx.drawImage(
+              im,
+              (size - im.width * scale) / 2,
+              (size - im.height * scale) / 2,
+              im.width * scale,
+              im.height * scale,
+            );
+            const blob = await new Promise((ok) => canvas.toBlob(ok, "image/png"));
+            if (blob && blob.size <= 128 * 1024) return blob;
+          }
+          throw Error("The image exceeds available storage.");
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      }
+      el("logo").onchange = async () => {
+        preparedLogo = null;
+        const file = el("logo").files[0];
+        if (!file) return;
+        el("save").disabled = true;
+        status.textContent = "Preparing PNG…";
+        try {
+          preparedLogo = await png(file);
+          el("preview").src = URL.createObjectURL(preparedLogo);
+          el("fileinfo").textContent = "PNG ready · " + Math.ceil(preparedLogo.size / 1024) + " KiB";
+          status.textContent = "Logo ready. Select Save.";
+        } catch (e) {
+          status.textContent = e.message;
+          el("logo").value = "";
+        } finally {
+          el("save").disabled = false;
+        }
+      };
+      el("save").onclick = async () => {
+        el("save").disabled = true;
+        try {
+          const name = el("name").value.trim();
+          if (!name) throw Error("Enter an app name.");
+          status.textContent = "Saving…";
+          if (preparedLogo) {
+            const bytes = await preparedLogo.arrayBuffer();
+            await request("/logo.png", {
+              method: "PUT",
+              headers: { "Content-Type": "image/png" },
+              body: bytes,
+            });
+          }
+          await request("/name", { method: "PUT", body: name });
+          const options = [
+            "scale_percent=" + el("scale_percent").value,
+            "max_resolution=" + el("max_resolution").value,
+            "sidebar=" + el("sidebar").value,
+            "return_button=" + el("return_button").checked,
+            "touch=true",
+            "assist_buttons=" + el("assist_buttons").checked,
+            "fps=" + el("fps").value,
+            "theme=" + el("theme").value,
+            "inset_top=" + el("inset_top").value,
+            "inset_bottom=" + el("inset_bottom").value,
+            "h264_poc2=" + (el("h264_poc2").checked ? 1 : 0),
+            "auto_start=" + el("auto_start").checked,
+            "pcm_music=" + el("pcm_music").checked,
+          ].join("\n");
+          await request("/options", { method: "PUT", body: options });
+          preparedLogo = null;
+          el("logo").value = "";
+          el("preview").src = "/logo.png?t=" + Date.now();
+          status.textContent = "Saved. Theme changes apply now. Reconnect CarPlay for other changes.";
+        } catch (e) {
+          status.textContent = e.message;
+        } finally {
+          el("save").disabled = false;
+        }
+      };
+      el("reset").onclick = async () => {
+        try {
+          await request("/reset", { method: "POST" });
+          await load();
+          preparedLogo = null;
+          el("logo").value = "";
+          el("fileinfo").textContent = "";
+          el("preview").src = "/logo.png?t=" + Date.now();
+          status.textContent = "Defaults restored. Reconnect CarPlay.";
+        } catch (e) {
+          status.textContent = e.message;
+        }
+      };
+      function setVersionBadge(d) {
+        el("ver_badge").textContent =
+          "v" + (d.version || "?") + " · build " + (d.build || "?") + " · " + (d.slot || "Standard");
+      }
+      function showCards(grid, items) {
+        grid.innerHTML = "";
+        for (const [k, v] of items) {
+          const c = document.createElement("div");
+          c.className = "card";
+          const sp = document.createElement("span");
+          sp.textContent = k;
+          const st = document.createElement("strong");
+          st.textContent = v;
+          c.append(sp, st);
+          grid.append(c);
+        }
+      }
+      let mediaTimer, readingMedia = false;
+      function mediaVisible() {
+        return !document.hidden && el("tab_diag").classList.contains("active");
+      }
+      function mediaCards(s) {
+        const fps = count => (count * 1000 / s.ms).toFixed(1) + " fps";
+        const codec = ["Other", "PCM", "AAC"][s.codec];
+        const input = s.hz ? codec + " · " + s.hz / 1000 + " kHz · " + (s.channels === 2 ? "stereo" : "mono") : "Unknown";
+        return [
+          ["From phone", fps(s.phone)],
+          ["Sent to radio", fps(s.sent)],
+          ["Acknowledged", fps(s.acked)],
+          ["Peak from phone", (s.peak_tenths / 10).toFixed(1) + " fps"],
+          ["Video bitrate", (s.bytes * 8 / s.ms / 1000).toFixed(2) + " Mbps"],
+          ["Waiting for radio", Math.round(s.full_ms * 100 / s.ms) + "%"],
+          ["Phone audio", s.audio ? input : "Idle"],
+          ["Radio audio", s.audio ? "PCM · 48 kHz · stereo" : "Idle"],
+          ["Audio underflows", String(s.underflows)],
+          ["Audio ACK stalls", String(s.stalls)],
+        ];
+      }
+      async function updateMedia() {
+        clearTimeout(mediaTimer);
+        if (readingMedia || !mediaVisible()) return;
+        readingMedia = true;
+        const grid = el("media_grid"), label = el("media_status");
+        try {
+          const s = await (await request("/api/media", {}, 3500)).json();
+          label.textContent = s
+            ? (s.fps ? "Radio format " + s.fps + " fps · " : "") + "Last " + (s.ms / 1000).toFixed(1) + " s · Audio counters since USB connection"
+            : "Open CarPlay or AirPlay and wait two seconds for video.";
+          showCards(grid, s ? mediaCards(s) : []);
+        } catch (e) {
+          grid.textContent = "";
+          label.textContent = e.message;
+        } finally {
+          readingMedia = false;
+          if (mediaVisible()) mediaTimer = setTimeout(updateMedia, 2000);
+        }
+      }
+      document.addEventListener("visibilitychange", updateMedia);
+      async function loadDiag() {
+        const grid = el("diag_grid");
+        try {
+          const d = await (await request("/diag")).json();
+          setVersionBadge(d);
+          const fmtUp = (s) => Math.floor(s / 60) + " min " + (s % 60) + " s";
+          const items = [
+            ["Version", "v" + (d.version || "?")],
+            ["Build", d.build || "?"],
+            ["System", d.slot || "Standard"],
+            [
+              "CPU temperature",
+              Number.isFinite(+d.temp_c) ? Math.round(+d.temp_c) + " °C" : "n/a",
+            ],
+            [
+              "CarPlay / AirPlay",
+              d.airplay_active
+                ? "Streaming AirPlay video"
+                : d.carplay_active
+                  ? "Streaming CarPlay video"
+                  : d.carplay_connecting
+                    ? "CarPlay setup · waiting for video"
+                    : d.airplay_connecting
+                      ? "AirPlay setup · waiting for video"
+                      : "Waiting for phone",
+            ],
+            ["Radio display", d.display],
+            ["Radio day/night", d.night_mode],
+            ["Requested theme", d.requested_mode + " (" + d.theme + ")"],
+            ["Vehicle GPS", d.gps.replace(/([\d.]+) km\/h/, (_, k) => Math.round(k / 1.609344) + " mph")],
+            ["GPS → CarPlay", d.gps_carplay || "Not requested"],
+            ["Guidance audio", d.guidance],
+            ["Radio Bluetooth", d.bt_mac],
+            ["USB AOA", d.accessory_active + " / " + d.usb_online],
+            ["Pi uptime", fmtUp(d.uptime_s)],
+            ["Services", `AA:${d.services.aa} · Radio:${d.services.radio}`],
+          ];
+          showCards(grid, items);
+          return d;
+        } catch (e) {
+          grid.textContent = e.message;
+          return null;
+        }
+      }
+      const calMessages = {
+        offline: "Open Android Auto to calibrate.",
+        ready: "Automatic uses the radio’s video margins. No calibration needed if taps line up.",
+        loaded: "Calibration loaded for this display.",
+        preparing: "Preparing the next ring…",
+        first: "1 of 3 · Tap the upper left ring in the car.",
+        second: "2 of 3 · Tap the upper right ring in the car.",
+        third: "3 of 3 · Tap the lower center ring in the car.",
+        saved: "Calibration saved. Try the dashboard and CarPlay.",
+        cleared: "Calibration cleared. Automatic uses the radio’s video margins again.",
+        invalid: "The taps didn’t align. Try again, tapping once in the center of each ring.",
+        timeout: "Calibration timed out. Start again when ready.",
+        cancelled: "Calibration canceled.",
+        inactive: "Keep Android Auto open and try again.",
+        moving: "Calibration stopped. Park before trying again.",
+        unavailable: "The dashboard isn’t ready. Try again in a few seconds.",
+        write_failed: "Couldn’t update the saved calibration. Check the SD card.",
+      };
+      let calTimer, calState, calRequest = 0;
+      async function refreshCalibration(command) {
+        clearTimeout(calTimer);
+        const id = ++calRequest, status = el("cal_status");
+        let retry = false;
+        try {
+          if (command) {
+            el("cal_start").disabled = el("cal_cancel").disabled = el("cal_clear").disabled = true;
+            el("refresh_picture").disabled = el("restart_video").disabled = el("apply_touch").disabled = true;
+            status.textContent = "Sending request…";
+            await request("/api/projection", { method: "POST", body: command });
+          }
+          // The POST confirms socket delivery. The bridge can still be showing
+          // the previous state while it handles the command.
+          let data;
+          for (let attempt = 0; attempt < 8; attempt++) {
+            if (command) await new Promise((resolve) => setTimeout(resolve, 250));
+            if (id !== calRequest) return;
+            data = await (await request("/api/calibration", {}, 4000)).json();
+            if (id !== calRequest) return;
+            if (!command || data.state !== calState) break;
+          }
+          const {state, saved, canvas, visible, input} = data;
+          calState = state;
+          const active = ["preparing", "first", "second", "third"].includes(state);
+          retry = active || state === "offline";
+          el("cal_geometry").textContent = canvas
+            ? "Video " + canvas.join("×") + " · Visible " + visible.join("×") +
+              (input ? " · Reported touch " + input.join("×") : "") : "";
+          status.textContent = calMessages[state] || "Checking calibration…";
+          el("cal_start").hidden = active;
+          el("cal_start").disabled = state === "offline";
+          el("cal_start").textContent = saved ? "Recalibrate touch" : "Calibrate touch";
+          el("cal_cancel").hidden = !active;
+          el("cal_clear").hidden = active || !saved;
+          el("cal_cancel").disabled = el("cal_clear").disabled = false;
+          el("refresh_picture").disabled = el("restart_video").disabled = el("apply_touch").disabled = active;
+          if (state === "saved" || state === "cleared") {
+            el("touch_map").value = "touch-auto";
+            el("touch_map").onchange();
+          }
+        } catch (e) {
+          if (id !== calRequest) return;
+          status.textContent = e.message;
+          el("cal_start").disabled = el("cal_cancel").disabled = el("cal_clear").disabled = false;
+          retry = true;
+        }
+        if (retry) calTimer = setTimeout(refreshCalibration, 1000);
+      }
+      el("cal_start").onclick = () => refreshCalibration("calibrate-start");
+      el("cal_cancel").onclick = () => refreshCalibration("calibrate-cancel");
+      el("cal_clear").onclick = () => {
+        if (confirm("Clear the saved calibration for this display?")) refreshCalibration("calibrate-clear");
+      };
+      async function projectionControl(command) {
+        const message = el("projection_status");
+        el("refresh_picture").disabled = el("restart_video").disabled = el("apply_touch").disabled = true;
+        message.textContent = "Sending request…";
+        try {
+          await request("/api/projection", { method: "POST", body: command });
+          message.textContent = command === "restart-video"
+            ? "Restart requested. Leave Android Auto open for a few seconds."
+            : command === "refresh-picture"
+              ? "Picture refresh requested. Check the car display."
+              : "Touch setting sent. Try a new tap on the car display.";
+        } catch (e) {
+          message.textContent = e.message;
+        } finally {
+          el("refresh_picture").disabled = el("restart_video").disabled = el("apply_touch").disabled = false;
+        }
+      }
+      el("refresh_picture").onclick = () => projectionControl("refresh-picture");
+      el("restart_video").onclick = () => projectionControl("restart-video");
+      el("touch_map").onchange = () => {
+        el("touch_adjust").hidden = el("touch_map").value !== "touch-visible";
+      };
+      el("touch_trim").oninput = () => {
+        const n = Number(el("touch_trim").value);
+        const amount = n === 0 ? "0 px" : Math.abs(n) + " px " + (n > 0 ? "right" : "left");
+        el("touch_amount").textContent = amount;
+        el("touch_trim").setAttribute("aria-valuetext", amount);
+      };
+      el("apply_touch").onclick = () => {
+        const mode = el("touch_map").value;
+        return projectionControl(mode === "touch-visible" ? mode + ":" + el("touch_trim").value : mode);
+      };
+      let logRequest = 0;
+      async function loadLogs(action) {
+        const out = el("log_out"), message = el("log_status");
+        const which = el("log_which").value, id = ++logRequest;
+        message.textContent = "";
+        out.textContent = "Loading…";
+        try {
+          const text = await (await request("/logs?which=" + encodeURIComponent(which))).text();
+          if (id !== logRequest) return;
+          out.textContent = text;
+          if (action === "download") {
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+            a.download = "tarmac-" + which + ".txt";
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+          } else if (action === "copy") {
+            try {
+              await navigator.clipboard.writeText(text);
+              if (id === logRequest) message.textContent = "Copied to clipboard.";
+            } catch {
+              if (id === logRequest) message.textContent = "Clipboard unavailable. Use Download.";
+            }
+          }
+        } catch (e) {
+          if (id === logRequest) out.textContent = e.message;
+        }
+      }
+      el("diag_refresh").onclick = loadDiag;
+      el("log_load").onclick = () => loadLogs();
+      el("log_which").onchange = () => {
+        const report = el("log_which").value === "connection";
+        el("log_help").textContent = report
+          ? "Includes this boot and up to three earlier boots. Omits GPS, Bluetooth addresses and credentials."
+          : "Raw logs can contain location and device details. Review before sharing.";
+        el("log_dl").textContent = report ? "Download report" : "Download .txt";
+        loadLogs();
+      };
+      el("log_copy").onclick = () => loadLogs("copy");
+      el("log_dl").onclick = () => loadLogs("download");
+      async function loadUpdateStatus() {
+        if (location.protocol === "http:") {
+          document.querySelector(".maintenance").hidden = true;
+          el("logout").hidden = true;
+          return;
+        }
+        const line = el("update_status");
+        try {
+          const update = await (await request("/api/update/status", {}, 5000)).json();
+          if (update.busy) {
+            location.replace("/maintenance");
+            return;
+          }
+          if (!update.trusted) {
+            line.textContent = "Updates unavailable. Open maintenance for details.";
+          } else if (update.available) {
+            line.textContent = "Version " + update.available + " available";
+          } else if (!update.configured) {
+            line.textContent = "Set up Wi-Fi to check for updates.";
+          } else {
+            line.textContent =
+              update.message && update.message !== "Ready"
+                ? update.message
+                : "Check for signed software updates";
+          }
+        } catch {
+          line.textContent = "Update status unavailable. Open maintenance to retry.";
+        }
+      }
+      window.addEventListener("pageshow", loadUpdateStatus);
+      load().catch((e) => (status.textContent = e.message));
+      request("/diag")
+        .then((r) => r.json())
+        .then(setVersionBadge)
+        .catch(() => {});
+    </script>
+  </body>
+</html>

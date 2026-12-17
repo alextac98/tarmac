@@ -1,69 +1,66 @@
 #!/bin/sh
-# Minimal crash-recovery supervisor for CarFluxoidOS services.
-# Usage: carfluxoid-supervise start|stop|restart <name> [delay_s] [-- cmd args...]
+# BusyBox process monitor. Keep the service PID and restart count in RAM.
 set -eu
-
-SVC_DIR=/run/carfluxoid-svc
-LOG_DIR=/var/log
-mkdir -p "$SVC_DIR" "$LOG_DIR"
-
-action=${1:-}
-name=${2:-}
-[ -n "$action" ] && [ -n "$name" ] || { echo "Usage: $0 start|stop|restart <name> [delay] -- cmd..." >&2; exit 2; }
+umask 077
+dir=/run/carfluxoid-svc
+mkdir -p "$dir" /var/log
+action=$1
+name=$2
 shift 2
-
-sup_pid="$SVC_DIR/$name.sup.pid"
-child_pid="$SVC_DIR/$name.pid"
-log_file="$LOG_DIR/$name.log"
+prefix=$dir/$name
+log=/var/log/$name.log
 
 stop_svc() {
- if [ -r "$sup_pid" ]; then
-  pid=$(cat "$sup_pid" 2>/dev/null || true)
-  [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
-  rm -f "$sup_pid"
- fi
- if [ -r "$child_pid" ]; then
-  pid=$(cat "$child_pid" 2>/dev/null || true)
-  [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
-  sleep 0.2
-  [ -n "$pid" ] && kill -9 "$pid" 2>/dev/null || true
-  rm -f "$child_pid"
- fi
+ # Capture both PIDs before signalling the monitor. Its TERM handler may
+ # run immediately, including while the application is still shutting down.
+ sup=$(cat "$prefix.sup.pid" 2>/dev/null || true)
+ child=$(cat "$prefix.pid" 2>/dev/null || true)
+ for pid in $sup $child; do
+  kill "$pid" 2>/dev/null || true
+ done
+ i=0
+ while :; do
+  alive=
+  for pid in $sup $child; do
+   if kill -0 "$pid" 2>/dev/null; then
+    alive=$pid
+    if [ "$i" -eq 20 ]; then kill -9 "$pid" 2>/dev/null || true; fi
+   fi
+  done
+  [ -n "$alive" ] || break
+  # Refuse to switch generations while an old service is still alive.
+  [ "$i" -lt 30 ] || return 1
+  sleep 0.1
+  i=$((i + 1))
+ done
+ rm -f "$prefix.sup.pid" "$prefix.pid" "$prefix.count"
 }
 
 case "$action" in
- stop)
-  stop_svc
-  exit 0
-  ;;
- start|restart)
-  delay=0.2
-  if [ "${1:-}" != "--" ]; then
-   delay=$1
-   shift
-  fi
-  [ "${1:-}" = "--" ] && shift
-  [ $# -gt 0 ] || { echo "Missing command for $name" >&2; exit 2; }
-  stop_svc
-  (
-   trap 'if [ -r "'"$child_pid"'" ]; then kill "$(cat "'"$child_pid"'")" 2>/dev/null || true; fi; rm -f "'"$child_pid"'" "'"$sup_pid"'"; exit 0' TERM INT
-   while :; do
-    # Cap per-service tmpfs log around 512 KiB
-    if [ -f "$log_file" ] && [ "$(wc -c < "$log_file" 2>/dev/null || echo 0)" -gt 524288 ]; then
-     tail -c 262144 "$log_file" > "$log_file.tmp" && mv -f "$log_file.tmp" "$log_file"
-    fi
-    "$@" >> "$log_file" 2>&1 &
-    pid=$!
-    echo "$pid" > "$child_pid"
-    wait "$pid" || true
-    rm -f "$child_pid"
-    sleep "$delay"
-   done
-  ) >/dev/null 2>&1 &
-  echo "$!" > "$sup_pid"
-  ;;
- *)
-  echo "Unknown action: $action" >&2
-  exit 2
-  ;;
+ stop) stop_svc; exit 0 ;;
+ start|restart) stop_svc ;;
+ *) exit 2 ;;
 esac
+delay=$1
+[ "$2" = -- ] && [ "$#" -ge 3 ] || exit 2
+shift 2
+(
+ pid=
+ trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi; exit 0' TERM INT
+ count=0
+ while :; do
+  if [ -f "$log" ] && [ "$(wc -c < "$log")" -gt 524288 ]; then
+   tail -c 262144 "$log" > "$log.tmp" && mv -f "$log.tmp" "$log"
+  fi
+  count=$((count + 1))
+  echo "$count" > "$prefix.count"
+  "$@" >> "$log" 2>&1 &
+  pid=$!
+  echo "$pid" > "$prefix.pid"
+  wait "$pid" || true
+  pid=
+  rm -f "$prefix.pid"
+  sleep "$delay"
+ done
+) </dev/null >/dev/null 2>&1 &
+echo "$!" > "$prefix.sup.pid"

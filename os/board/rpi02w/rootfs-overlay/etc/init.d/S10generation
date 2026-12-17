@@ -1,0 +1,13 @@
+#!/bin/sh
+# Boot selection never associates with another network.
+set -eu
+[ "${1:-start}" = start ] || exit 0
+install -d -m 700 /run/tarmac
+if ! grep -q '^/dev/mmcblk0p4 /data ext4 rw,' /proc/mounts ||
+   ! /usr/sbin/tarmac-supervisor boot ||
+   [ ! -d /run/tarmac/current ]; then
+ rm -f /run/tarmac/current
+ ln -s /usr/share/carfluxoid/bin /run/tarmac/current
+ touch /run/tarmac/repair
+ echo "Tarmac started factory recovery" >&2
+fi

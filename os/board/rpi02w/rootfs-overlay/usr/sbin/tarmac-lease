@@ -1,0 +1,26 @@
+#!/bin/sh
+# A single IPv4 lease scoped to the short update window. Accept only a
+# directly connected gateway and one numeric resolver. No DHCP hooks.
+set -eu
+[ "$1" = bound ] || exit 0
+[ "$interface" = wlan0 ] && [ -f /run/tarmac/station ] || exit 1
+
+ipv4() {
+ printf '%s\n' "$1" | awk -F. '
+  NR != 1 || NF != 4 {exit 1}
+  {for (i = 1; i <= 4; i++) if ($i !~ /^(0|[1-9][0-9]?[0-9]?)$/ || $i > 255) exit 1}
+ '
+}
+
+gateway=${router%% *}
+resolver=${dns%% *}
+ipv4 "$ip"
+ipv4 "$gateway"
+ipv4 "$resolver"
+[ "$mask" -ge 1 ] && [ "$mask" -le 30 ] || exit 1
+[ "$ip" != 172.31.0.2 ] || exit 1
+ip -4 address replace "$ip/$mask" dev wlan0
+ip -4 route replace default via "$gateway" dev wlan0
+printf 'nameserver %s\n' "$resolver" > /run/resolv.conf.new
+chmod 644 /run/resolv.conf.new
+mv -f /run/resolv.conf.new /run/resolv.conf

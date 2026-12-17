@@ -36,16 +36,16 @@ component NavRailButton inherits Rectangle {
     in property <string> label;
     in property <string> icon-commands;
     in property <bool> active: false;
-    in property <bool> danger: false;
+    in property <bool> pinned: false;
     callback clicked();
 
     height: 62px;
     border-radius: 14px;
     background: ta.pressed ? Palette.surface-hover
         : active ? Palette.accent-bg
-        : danger ? Palette.surface-alt
+        : pinned ? Palette.surface-alt
         : transparent;
-    border-width: active ? 1.5px : (danger ? 1px : 0px);
+    border-width: active ? 1.5px : (pinned ? 1px : 0px);
     border-color: active ? Palette.accent-border : Palette.border;
 
     VerticalLayout {
@@ -66,7 +66,7 @@ component NavRailButton inherits Rectangle {
                 viewbox-width: 24;
                 viewbox-height: 24;
                 commands: root.icon-commands;
-                stroke: active ? Palette.accent : (danger ? Palette.ink : Palette.muted);
+                stroke: active ? Palette.accent : (pinned ? Palette.ink : Palette.muted);
                 stroke-width: 2px;
                 stroke-line-cap: round;
                 stroke-line-join: round;
@@ -78,7 +78,7 @@ component NavRailButton inherits Rectangle {
             text: root.label;
             font-size: 11px;
             font-weight: active ? 700 : 600;
-            color: active ? Palette.accent : (danger ? Palette.ink : Palette.muted);
+            color: active ? Palette.accent : (pinned ? Palette.ink : Palette.muted);
             horizontal-alignment: center;
             overflow: elide;
         }
@@ -354,6 +354,11 @@ export component DashboardWindow inherits Window {
 
     // Active surface & navigation
     in-out property <bool> waiting-mode: false;
+    in property <int> calibration-step: 0;
+    in property <length> target-x;
+    in property <length> target-y;
+    // The USB bridge can show a static pairing frame before the UI is ready.
+    in property <bool> static-wait: false;
     in-out property <string> active-page: "home"; // home | obd | settings | network | system | keyboard
     in-out property <bool> day-mode: false;
     // Safe-area insets matching CarPlay CP_VIEW_AREA margins (e.g. Uconnect 7": y=16px top/bottom)
@@ -361,17 +366,19 @@ export component DashboardWindow inherits Window {
     in property <length> safe-inset-y: 0px;
 
     // Live telemetry & branding
-    in property <string> oem-name: "Radio";
     in property <image> car-logo;
     in property <bool> has-car-logo: false;
     in property <string> version-text: "v1.0.2";
     in property <string> build-text: "local";
-    in property <string> cpu-temp: "108 °F";
+    in property <string> cpu-temp: "42 °C";
     in property <string> gps-status: "Waiting";
     in property <string> night-status: "Auto";
     in property <string> display-status: "800 × 480";
-    in property <string> web-url: "192.168.50.2";
+    in property <string> web-url: "tarmac.local";
+    private property <bool> ssh-settings: root.web-url == "";
     in property <string> notice: "";
+    in property <string> update-status: "";
+    in property <bool> maintenance-active: false;
 
     // CarPlay & Radio settings
     in property <bool> auto-start: true;
@@ -379,7 +386,7 @@ export component DashboardWindow inherits Window {
     in property <string> theme: "auto";       // auto | day | night
     in property <string> fps: "30";           // 10 | 15 | 20 | 30
     in property <string> scale-percent: "85"; // 75 | 85 | 100 | 115 | 125
-    in property <string> wifi-name: "CarFluxoid-Pi_AP";
+    in property <string> wifi-name: "Tarmac";
     in property <string> bluetooth-name: "Tarmac";
 
     // Keyboard state
@@ -476,7 +483,6 @@ export component DashboardWindow inherits Window {
     callback test-alert-flash();
     callback start-carplay();
     callback restart-carplay();
-    callback return-radio();
     callback wait-back();
     callback toggle-auto-start();
     callback set-sidebar(string);
@@ -497,13 +503,18 @@ export component DashboardWindow inherits Window {
     // =========================================================================
     // WAITING SCREEN (CarPlay pairing / connecting)
     // =========================================================================
-    if root.waiting-mode: Rectangle {
+    // Background menu renders can occur mid-tap. Keep the waiting button
+    // alive so Slint can deliver the release to the original TouchArea.
+    Rectangle {
+        visible: root.waiting-mode;
         x: root.safe-inset-x;
         y: root.safe-inset-y;
         width: root.width - root.safe-inset-x * 2;
         height: root.height - root.safe-inset-y * 2;
         clip: true;
-        background: @linear-gradient(155deg, #07131d 0%, #0b1e29 52%, #07111a 100%);
+        background: root.day-mode
+            ? @linear-gradient(155deg, Palette.bg 0%, Palette.blue-bg 52%, Palette.bg-deep 100%)
+            : @linear-gradient(155deg, #07131d 0%, #0b1e29 52%, #07111a 100%);
 
         // Subtle ambient accent bar at top
         Rectangle {
@@ -521,9 +532,9 @@ export component DashboardWindow inherits Window {
             width: 712px;
             height: 318px;
             border-radius: 24px;
-            background: #0e1c2b;
+            background: Palette.surface;
             border-width: 1.5px;
-            border-color: #214e55;
+            border-color: Palette.border;
 
             HorizontalLayout {
                 padding: 32px;
@@ -565,33 +576,33 @@ export component DashboardWindow inherits Window {
                     horizontal-stretch: 1;
 
                     Text {
-                        text: "STARTING CARPLAY";
+                        text: "WIRELESS CARPLAY";
                         font-size: 12px;
                         font-weight: 700;
                         letter-spacing: 1.6px;
-                        color: #22e3c3;
+                        color: root.day-mode ? #076658 : #22e3c3;
                     }
 
                     Text {
-                        text: "Connect your iPhone";
+                        text: "Waiting for video";
                         font-size: 32px;
                         font-weight: 700;
-                        color: #f8fafc;
+                        color: Palette.ink;
                     }
 
                     Text {
-                        text: "On your iPhone, open Settings › Bluetooth and select";
+                        text: "First time? In iPhone Settings › Bluetooth, select";
                         font-size: 15px;
-                        color: #94a3b8;
+                        color: Palette.muted;
                     }
 
                     // Highlighted Bluetooth SSID badge
                     Rectangle {
                         height: 48px;
                         border-radius: 12px;
-                        background: #091521;
+                        background: Palette.accent-bg;
                         border-width: 1.5px;
-                        border-color: #1c6b69;
+                        border-color: Palette.accent-border;
 
                         HorizontalLayout {
                             padding-left: 16px;
@@ -611,7 +622,7 @@ export component DashboardWindow inherits Window {
                                 text: root.bluetooth-name;
                                 font-size: 20px;
                                 font-weight: 700;
-                                color: #5ef3d9;
+                                color: root.day-mode ? #076658 : #5ef3d9;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
@@ -619,24 +630,24 @@ export component DashboardWindow inherits Window {
                     }
 
                     Text {
-                        text: "Accept the wireless CarPlay prompt on your iPhone.";
+                        text: "Keep Wi-Fi and Bluetooth on. Allow CarPlay if prompted.";
                         font-size: 13px;
-                        color: #7c92ae;
+                        color: Palette.muted;
                     }
                 }
             }
         }
 
         // Bottom left Back button + right status
-        Rectangle {
+        if !root.static-wait: Rectangle {
             x: (parent.width - 800px) / 2 + 44px;
             y: (parent.height - 480px) / 2 + 386px;
             width: 248px;
             height: 58px;
             border-radius: 15px;
-            background: wb_ta.pressed ? #1f324d : #142236;
+            background: wb_ta.pressed ? Palette.surface-hover : Palette.surface;
             border-width: 1.5px;
-            border-color: #2d4466;
+            border-color: Palette.border-strong;
 
             HorizontalLayout {
                 alignment: center;
@@ -651,7 +662,7 @@ export component DashboardWindow inherits Window {
                     viewbox-width: 24;
                     viewbox-height: 24;
                     commands: "M 15 18 L 9 12 L 15 6";
-                    stroke: #f4f7fc;
+                    stroke: Palette.ink;
                     stroke-width: 2.3px;
                     stroke-line-cap: round;
                     stroke-line-join: round;
@@ -662,7 +673,7 @@ export component DashboardWindow inherits Window {
                     text: "Back to menu";
                     font-size: 17px;
                     font-weight: 700;
-                    color: #f4f7fc;
+                    color: Palette.ink;
                     vertical-alignment: center;
                 }
             }
@@ -673,13 +684,14 @@ export component DashboardWindow inherits Window {
         }
 
         Text {
-            x: (parent.width - 800px) / 2 + 320px;
+            x: (parent.width - 800px) / 2 + (root.static-wait ? 44px : 320px);
             y: (parent.height - 480px) / 2 + 405px;
-            width: 436px;
-            text: "Web settings · " + root.web-url + "  ·  " + root.version-text;
-            font-size: 13px;
-            color: #647896;
-            horizontal-alignment: right;
+            width: root.static-wait ? 712px : 436px;
+            text: (root.ssh-settings ? "Settings via SSH · See Network" : "Settings · https://" + root.web-url)
+                + (root.static-wait ? "" : "  ·  " + root.version-text);
+            font-size: root.static-wait ? 16px : 13px;
+            color: Palette.muted;
+            horizontal-alignment: root.static-wait ? center : right;
         }
     }
 
@@ -722,13 +734,14 @@ export component DashboardWindow inherits Window {
                 spacing: 6px;
 
                 NavRailButton {
+                    height: root.obd-connected ? 62px : 79px;
                     label: "Home";
                     active: root.active-page == "home";
                     icon-commands: "M 3 10.5 L 12 3 L 21 10.5 M 5 9.5 L 5 20 L 19 20 L 19 9.5";
                     clicked => { root.navigate("home"); }
                 }
 
-                NavRailButton {
+                if root.obd-connected: NavRailButton {
                     label: "Perf";
                     active: root.active-page == "perf";
                     icon-commands: "M 5 20 L 5 4 M 5 5 L 19 5 L 16 9.5 L 19 14 L 5 14";
@@ -736,6 +749,7 @@ export component DashboardWindow inherits Window {
                 }
 
                 NavRailButton {
+                    height: root.obd-connected ? 62px : 79px;
                     label: "Settings";
                     active: root.active-page == "settings";
                     icon-commands: "M 4 7 L 20 7 M 9 4 L 9 10 M 4 17 L 20 17 M 15 14 L 15 20";
@@ -743,6 +757,7 @@ export component DashboardWindow inherits Window {
                 }
 
                 NavRailButton {
+                    height: root.obd-connected ? 62px : 79px;
                     label: "Network";
                     active: root.active-page == "network" || root.active-page == "keyboard";
                     icon-commands: "M 5 12.5 C 8.9 9 15.1 9 19 12.5 M 8.5 16 C 10.5 14.2 13.5 14.2 15.5 16 M 2 9 C 7.6 4 16.4 4 22 9 M 12 19.5 L 12.01 19.5";
@@ -750,6 +765,7 @@ export component DashboardWindow inherits Window {
                 }
 
                 NavRailButton {
+                    height: root.obd-connected ? 62px : 79px;
                     label: "System";
                     active: root.active-page == "system";
                     icon-commands: "M 4 14 L 8 14 L 10.5 7 L 13.5 17 L 16 12 L 20 12";
@@ -758,12 +774,14 @@ export component DashboardWindow inherits Window {
 
                 Rectangle { vertical-stretch: 1; }
 
-                // Pinned bottom button: Return to Uconnect / OEM Radio
                 NavRailButton {
-                    label: root.oem-name;
-                    danger: true;
-                    icon-commands: "M 10 17 L 5 12 L 10 7 M 5 12 L 16 12 M 16 5 L 19 5 L 19 19 L 16 19";
-                    clicked => { root.return-radio(); }
+                    label: "CarPlay";
+                    pinned: true;
+                    icon-commands: "M 5 3 H 19 Q 22 3 22 6 V 18 Q 22 21 19 21 H 5 Q 2 21 2 18 V 6 Q 2 3 5 3 Z M 10 8 L 16 12 L 10 16 Z";
+                    clicked => {
+                        if root.maintenance-active { root.navigate("system"); }
+                        else { root.start-carplay(); }
+                    }
                 }
             }
         }
@@ -789,6 +807,14 @@ export component DashboardWindow inherits Window {
                     spacing: 10px;
                     alignment: start;
 
+                    if root.active-page == "home": Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        y: 1px;
+                        border-radius: 9px;
+                        clip: true;
+                        Image { width: 100%; height: 100%; image-fit: contain; source: @image-url("../../bridge-aa/carplay-rx/assets/car.png"); }
+                    }
                     Text {
                         text: root.active-page == "home" ? "Tarmac"
                             : root.active-page == "perf" ? "Performance"
@@ -807,12 +833,6 @@ export component DashboardWindow inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: end;
-
-                    StatusPill {
-                        y: 8px;
-                        text: root.cpu-temp;
-                        dot-color: Palette.accent;
-                    }
 
                     StatusPill {
                         y: 8px;
@@ -932,8 +952,8 @@ export component DashboardWindow inherits Window {
                                     color: #f8fafc;
                                 }
                                 Text {
-                                    text: root.auto-start
-                                        ? "Auto-start enabled"
+                                    text: root.maintenance-active ? "Paused for maintenance"
+                                        : root.auto-start ? "Auto-start enabled"
                                         : "Tap Start to connect wirelessly";
                                     font-size: 12px;
                                     color: #93afc4;
@@ -957,7 +977,7 @@ export component DashboardWindow inherits Window {
                                         padding-right: 16px;
                                         alignment: space-between;
                                         Text {
-                                            text: "Start CarPlay";
+                                            text: root.maintenance-active ? "Maintenance" : "Start CarPlay";
                                             font-size: 17px;
                                             font-weight: 700;
                                             color: #041d1c;
@@ -972,7 +992,12 @@ export component DashboardWindow inherits Window {
                                         }
                                     }
 
-                                    cp_ta := TouchArea { clicked => { root.start-carplay(); } }
+                                    cp_ta := TouchArea {
+                                        clicked => {
+                                            if root.maintenance-active { root.navigate("system"); }
+                                            else { root.start-carplay(); }
+                                        }
+                                    }
                                 }
 
                                 Rectangle {
@@ -990,14 +1015,50 @@ export component DashboardWindow inherits Window {
                                         stroke-line-cap: round; stroke-line-join: round; fill: transparent;
                                     }
 
-                                    rst_ta := TouchArea { clicked => { root.restart-carplay(); } }
+                                    rst_ta := TouchArea {
+                                        enabled: !root.maintenance-active;
+                                        clicked => { root.restart-carplay(); }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Vehicle data, trip summary and shortcuts
-                    VerticalLayout {
+                    if !root.obd-connected: VerticalLayout {
+                        x: body.stacked ? 0px : hero.width + 12px;
+                        y: body.stacked ? hero.height + 12px : 0px;
+                        width: body.width - self.x;
+                        height: body.height - self.y;
+                        spacing: 10px;
+
+                        QuickCard {
+                            height: (parent.height - 20px) / 3;
+                            title: "Wi-Fi & Bluetooth";
+                            subtitle: "Pair with " + root.bluetooth-name;
+                            icon-tint: Palette.blue;
+                            icon-bg: Palette.blue-bg;
+                            icon-commands: "M 7 7 L 17 17 L 12 22 L 12 2 L 17 7 L 7 17";
+                            clicked => { root.navigate("network"); }
+                        }
+                        QuickCard {
+                            height: (parent.height - 20px) / 3;
+                            title: "Display";
+                            subtitle: root.display-status;
+                            icon-commands: "M 4 4 H 20 Q 22 4 22 6 V 16 Q 22 18 20 18 H 4 Q 2 18 2 16 V 6 Q 2 4 4 4 Z M 8 21 H 16";
+                            clicked => { root.navigate("settings"); }
+                        }
+                        QuickCard {
+                            height: (parent.height - 20px) / 3;
+                            title: "System";
+                            subtitle: root.ssh-settings ? "Status and settings" : "Status and updates";
+                            icon-tint: Palette.amber;
+                            icon-bg: Palette.amber-bg;
+                            icon-commands: "M 2 12 H 7 L 10 4 L 14 20 L 17 12 H 22";
+                            clicked => { root.navigate("system"); }
+                        }
+                    }
+
+                    if root.obd-connected: VerticalLayout {
                         x: body.stacked ? 0px : hero.width + 12px;
                         y: body.stacked ? hero.height + 12px : 0px;
                         width: body.width - self.x;
@@ -1228,7 +1289,9 @@ export component DashboardWindow inherits Window {
                     HorizontalLayout {
                         padding-left: 12px; padding-right: 12px; alignment: space-between;
                         Text {
-                            text: root.notice != "" ? root.notice : "Web settings · http://" + root.web-url + "  ·  Simulator · /sim";
+                            text: root.maintenance-active ? root.update-status
+                                : root.notice != "" ? root.notice
+                                : root.ssh-settings ? "Settings via SSH · See Network" : "Settings & updates · https://" + root.web-url;
                             font-size: 12px;
                             font-weight: root.notice != "" ? 600 : 400;
                             color: root.notice != "" ? Palette.accent : Palette.muted;
@@ -1441,7 +1504,7 @@ export component DashboardWindow inherits Window {
                         background: rs_ta.pressed ? Palette.accent-dark : Palette.accent;
 
                         Text {
-                            text: "Restart CarPlay";
+                            text: root.maintenance-active ? "CarPlay paused" : "Restart CarPlay";
                             font-size: 14px;
                             font-weight: 700;
                             color: Palette.accent-ink;
@@ -1450,6 +1513,7 @@ export component DashboardWindow inherits Window {
                         }
 
                         rs_ta := TouchArea {
+                            enabled: !root.maintenance-active;
                             clicked => { root.restart-carplay(); }
                         }
                     }
@@ -1459,7 +1523,7 @@ export component DashboardWindow inherits Window {
             // =================================================================
             // PAGE 1B: PERF TRIPLE-VUE (CORSA | VOYAGE / ÉCO | SANTÉ / DIAG)
             // =================================================================
-            if root.active-page == "perf": Rectangle {
+            if root.active-page == "perf" && root.obd-connected: Rectangle {
                 vertical-stretch: 1;
                 border-radius: 16px;
                 background: root.perf-tab == "corsa"
@@ -2501,7 +2565,7 @@ export component DashboardWindow inherits Window {
                     }
                 }
 
-                // Bottom Row: 2 Real Scannable QR Code Cards (Wi-Fi Auto-Join + Web Admin)
+                // Hotspot access and platform-specific settings instructions
                 HorizontalLayout {
                     vertical-stretch: 1;
                     spacing: 12px;
@@ -2547,13 +2611,13 @@ export component DashboardWindow inherits Window {
                                 spacing: 6px;
 
                                 Text {
-                                    text: "Wi-Fi QR";
+                                    text: "1. Join Wi-Fi";
                                     font-size: 18px;
                                     font-weight: 700;
                                     color: Palette.blue;
                                 }
                                 Text {
-                                    text: "Scan with your iPhone to join";
+                                    text: root.has-qr-wifi ? "Scan this code while parked." : "Join the hotspot manually.";
                                     font-size: 12px;
                                     color: Palette.muted;
                                     wrap: word-wrap;
@@ -2569,7 +2633,7 @@ export component DashboardWindow inherits Window {
                         }
                     }
 
-                    // QR CODE 2: WEB PORTAL & SIMULATOR
+                    // Raspberry Pi OS exposes settings only through loopback.
                     Rectangle {
                         horizontal-stretch: 1;
                         border-radius: 16px;
@@ -2577,7 +2641,38 @@ export component DashboardWindow inherits Window {
                         border-width: 1px;
                         border-color: Palette.border;
 
+                        if root.ssh-settings: VerticalLayout {
+                            padding: 14px;
+                            spacing: 7px;
+                            alignment: center;
+
+                            Text {
+                                text: "2. Settings via SSH";
+                                font-size: 18px;
+                                font-weight: 700;
+                                color: Palette.accent;
+                            }
+                            Text {
+                                text: "On your computer, run this with your Pi username.";
+                                font-size: 13px;
+                                color: Palette.muted;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: "ssh -N -L 127.0.0.1:8080:127.0.0.1:80 pi@172.31.0.2";
+                                font-size: 14px;
+                                color: Palette.ink;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: "Open http://127.0.0.1:8080 there.";
+                                font-size: 13px;
+                                color: Palette.muted;
+                                wrap: word-wrap;
+                            }
+                        }
                         HorizontalLayout {
+                            visible: !root.ssh-settings;
                             padding: 14px;
                             spacing: 14px;
                             alignment: start;
@@ -2610,19 +2705,19 @@ export component DashboardWindow inherits Window {
                                 spacing: 6px;
 
                                 Text {
-                                    text: "Web settings";
+                                    text: "2. Settings";
                                     font-size: 18px;
                                     font-weight: 700;
                                     color: Palette.accent;
                                 }
                                 Text {
-                                    text: "Settings, logs, updates and OBD simulator";
+                                    text: "Scan to open settings." + (root.web-url == "tarmac.local" ? " Or use https://172.31.0.2" : "");
                                     font-size: 12px;
                                     color: Palette.muted;
                                     wrap: word-wrap;
                                 }
                                 Text {
-                                    text: "http://" + root.web-url;
+                                    text: "https://" + root.web-url;
                                     font-size: 14px;
                                     font-weight: 700;
                                     color: Palette.ink;
@@ -2684,19 +2779,31 @@ export component DashboardWindow inherits Window {
 
                     TelemetryCard {
                         horizontal-stretch: 1;
-                        label: "HEADLIGHTS";
+                        label: "DISPLAY THEME";
                         value: root.night-status;
-                        hint: "Vehicle light sensor";
+                        hint: root.theme != "auto" ? "Manual override"
+                            : root.night-status == "Auto" ? "Waiting for radio"
+                            : "Following radio";
                         accent-color: Palette.blue;
                     }
 
                     TelemetryCard {
                         horizontal-stretch: 1;
-                        label: "WEB SETTINGS / OTA";
-                        value: root.web-url;
-                        hint: "Wi-Fi " + root.wifi-name;
+                        label: "WI-FI HOTSPOT";
+                        value: root.wifi-name;
+                        hint: root.ssh-settings ? "Settings via SSH" : "https://" + root.web-url;
                         accent-color: Palette.accent;
                     }
+                }
+
+                QuickCard {
+                    height: 68px;
+                    title: root.ssh-settings ? "Settings via SSH" : "Parked maintenance";
+                    subtitle: root.ssh-settings ? "Tap for port forwarding instructions." : root.update-status;
+                    icon-commands: "M 12 3 L 12 15 M 7 10 L 12 15 L 17 10 M 4 16 L 4 20 L 20 20 L 20 16";
+                    icon-tint: root.maintenance-active ? Palette.amber : Palette.accent;
+                    icon-bg: root.maintenance-active ? Palette.amber-bg : Palette.accent-bg;
+                    clicked => { root.navigate("network"); }
                 }
             }
 
@@ -2878,6 +2985,70 @@ export component DashboardWindow inherits Window {
 
         TouchArea {
             clicked => { root.dismiss-alert(); }
+        }
+    }
+
+    // The bridge captures raw input while these targets are projected.
+    // Position in full-frame coordinates, independent of menu layout.
+    if root.calibration-step > 0: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #080d16;
+        VerticalLayout {
+            x: root.safe-inset-x;
+            y: (parent.height - self.height) / 2;
+            width: parent.width - 2 * root.safe-inset-x;
+            height: 126px;
+            alignment: center;
+            spacing: 10px;
+            Text {
+                text: "TOUCH CALIBRATION    /    " + root.calibration-step + " OF 3";
+                color: #14d4b4;
+                font-weight: 700;
+                letter-spacing: 1.5px;
+                font-size: 16px;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "Tap the center of the ring";
+                color: #f4f7fc;
+                font-size: 34px;
+                font-weight: 700;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "Keep the car parked. Cancel from your phone.";
+                color: #acbed6;
+                font-size: 18px;
+                horizontal-alignment: center;
+            }
+        }
+        Rectangle {
+            x: root.target-x - self.width / 2;
+            y: root.target-y - self.height / 2;
+            width: 92px;
+            height: 92px;
+            border-radius: 46px;
+            border-width: 3px;
+            border-color: #14d4b4;
+            background: #113537;
+            Rectangle {
+                x: 24px;
+                y: 24px;
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                border-width: 2px;
+                border-color: #14d4b4;
+                Rectangle {
+                    x: 15px;
+                    y: 15px;
+                    width: 14px;
+                    height: 14px;
+                    border-radius: 7px;
+                    background: #ffffff;
+                }
+            }
         }
     }
 }

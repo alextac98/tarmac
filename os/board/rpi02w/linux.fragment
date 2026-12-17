@@ -1,11 +1,20 @@
-# CarFluxoidOS kernel config fragment for Raspberry Pi Zero 2 W
+# Tarmac OS kernel config fragment for Raspberry Pi Zero 2 W
 
-# Read-only SquashFS rootfs + writable OverlayFS for /opt/carfluxoid
+# Read-only SquashFS rootfs + ext4 app generations and owner data
 CONFIG_SQUASHFS=y
 CONFIG_SQUASHFS_ZSTD=y
 CONFIG_SQUASHFS_XZ=y
-CONFIG_OVERLAY_FS=y
 CONFIG_EXT4_FS=y
+
+# Station firewall is installed before wpa_supplicant sees the interface.
+CONFIG_NETFILTER=y
+CONFIG_NETFILTER_ADVANCED=y
+CONFIG_NF_CONNTRACK=y
+CONFIG_NF_TABLES=y
+CONFIG_NF_TABLES_INET=y
+CONFIG_NF_TABLES_IPV4=y
+CONFIG_NF_TABLES_IPV6=y
+CONFIG_NFT_CT=y
 
 # USB peripheral gadget stack for aa_bulk.ko
 CONFIG_USB_DWC2=m
@@ -28,6 +37,7 @@ CONFIG_CRYPTO_SHA512=y
 CONFIG_CRYPTO_HMAC=y
 
 # Broadcom BCM43430/2 SDIO Wi-Fi (AP mode, IPv6 link-local for AirPlay) + PL011 serdev Bluetooth
+CONFIG_IP_MULTICAST=y
 CONFIG_IPV6=y
 CONFIG_CFG80211=m
 CONFIG_BRCMFMAC=m

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build Tarmac ARM64 binaries and OTA update bundle inside an ARM64 Linux container.
+# Build Tarmac ARM64 binaries and Pi OS development files inside an ARM64 Linux container.
 set -eu
 [ "$(uname -m)" = aarch64 ] || { echo 'ARM64 Linux build environment required' >&2; exit 1; }
 
@@ -46,31 +46,27 @@ git_rev=$(git -c safe.directory=/input -C /input rev-parse --short HEAD 2>/dev/n
 CARFLUXOID_BUILD="$(date -u +%Y%m%d-%H%M)-${git_rev}"
 export CARFLUXOID_VERSION CARFLUXOID_BUILD
 echo "Building Tarmac v${CARFLUXOID_VERSION} (build ${CARFLUXOID_BUILD})"
-cargo build --release --locked --manifest-path /input/bridge-aa/carplay-rx/Cargo.toml
-cp "$CARGO_TARGET_DIR/release/catplay-aa-rx" "$out/catplay-aa-rx"
-strip "$out/aa-phone" "$out/catplay-aa-rx"
-"$out/catplay-aa-rx" --self-test
+for pkg in bridge-aa/carplay-rx dashboard-ui supervisor; do
+ cargo build --release --locked --manifest-path "/input/$pkg/Cargo.toml"
+done
+for app in catplay-aa-rx tarmac-dashboard tarmac-settings tarmac-supervisor; do
+ install -m 755 "$CARGO_TARGET_DIR/release/$app" "$out/$app"
+ strip "$out/$app"
+done
+strip "$out/aa-phone"
+for app in catplay-aa-rx tarmac-dashboard tarmac-settings; do
+ "$out/$app" --self-test
+done
 
+# A local systemd development install is separate from the signed device channel.
 rm -rf "$bundle"
 mkdir -p "$bundle"
-cp "$out/aa-phone" "$out/catplay-aa-rx" "$bundle/"
-cp /input/platforms/raspberrypi/start-radio.sh \
-   /input/platforms/raspberrypi/start-ap-trial.sh \
-   /input/platforms/raspberrypi/dashboard/dashboard.py \
-   /input/platforms/raspberrypi/car-diag.sh \
-   /input/platforms/raspberrypi/carfluxoid-dashboard.service \
-   /input/platforms/raspberrypi/carfluxoid-car-diag.service \
-   /input/platforms/raspberrypi/install-dashboard.sh \
-   /input/tooling/waiting_iphone_config.py \
-   "$bundle/"
-
-(
- cd "$bundle"
- sha256sum aa-phone catplay-aa-rx start-radio.sh start-ap-trial.sh \
-  dashboard.py car-diag.sh carfluxoid-dashboard.service \
-  carfluxoid-car-diag.service waiting_iphone_config.py > SHA256SUMS
- sha256sum -c SHA256SUMS
-)
-tar -czf "$out/carfluxoid-update.tar.gz" -C "$out" update-bundle
-sha256sum "$out/aa-phone" "$out/catplay-aa-rx" "$out/carfluxoid-update.tar.gz" > "$out/SHA256SUMS"
-ls -lh "$out/aa-phone" "$out/catplay-aa-rx" "$out/carfluxoid-update.tar.gz"
+cd /input/platforms/raspberrypi
+cp "$out/aa-phone" "$out/catplay-aa-rx" "$out/tarmac-settings" "$out/tarmac-dashboard" \
+ start-radio.sh start-ap-trial.sh dashboard/dashboard.py car-diag.sh \
+ carfluxoid-dashboard.service carfluxoid-web.service carfluxoid-car-diag.service \
+ install-dashboard.sh /input/tooling/waiting_iphone_config.py "$bundle/"
+(cd "$bundle" && sha256sum ./* > SHA256SUMS && sha256sum -c SHA256SUMS)
+cd "$out"
+sha256sum aa-phone catplay-aa-rx tarmac-settings tarmac-dashboard tarmac-supervisor > SHA256SUMS
+ls -lh aa-phone catplay-aa-rx tarmac-settings tarmac-dashboard tarmac-supervisor

@@ -5,11 +5,11 @@ set -eu
 # Read a selector, never source writable settings as shell code. aa-phone
 # checks for the presence of AA_MTP_DISCOVERY, even if its value is "0".
 usb_profile() {
- unset AA_MTP_DISCOVERY
+ unset AA_MTP_DISCOVERY AA_VIDEO_RESUME_IN_PLACE
  case "$(cat "$1" 2>/dev/null || true)" in
   subaru-impreza-rs)
-   module_args='pre_accessory=1 legacy_mtp=1 aoa_protocol=2'
-   export AA_MTP_DISCOVERY=1
+   module_args='pre_accessory=1 legacy_mtp=1 aoa_protocol=2 mtp_probe_retry=1 mtp_fallback_ms=12000'
+   export AA_MTP_DISCOVERY=1 AA_VIDEO_RESUME_IN_PLACE=1
    ;;
   *) module_args='aoa_protocol=2' ;;
  esac
@@ -20,7 +20,10 @@ start() {
  modprobe dwc2 2>/dev/null || true
  modprobe libcomposite 2>/dev/null || true
  # Only the fixed argument lists above reach modprobe.
- modprobe aa_bulk $module_args 2>/dev/null || true
+ modprobe aa_bulk $module_args || {
+  echo 'Tarmac USB driver failed to load' >&2
+  return 1
+ }
  udevadm settle --timeout=3 2>/dev/null || true
 
  env \
@@ -34,7 +37,7 @@ start() {
   AA_AUTONOMOUS=1 \
   AA_DIAGNOSTIC=0 \
   /usr/sbin/carfluxoid-supervise start carfluxoid-aa 0.2 -- \
-   nice -n -5 /opt/carfluxoid/bin/aa-phone --raw /dev/aa_bulk \
+   nice -n -5 /run/tarmac/current/aa-phone --raw /dev/aa_bulk \
    /data/tls/test-cert.pem /data/tls/test-key.pem \
    /opt/carfluxoid/assets/mire.h264
 }
@@ -49,6 +52,7 @@ case "${1:-start}" in
   usb_profile "${2:-/var/lib/carfluxoid/settings/usb-profile}"
   printf '%s\n' "$module_args"
   if [ -n "${AA_MTP_DISCOVERY:-}" ]; then echo AA_MTP_DISCOVERY=1; fi
+  if [ -n "${AA_VIDEO_RESUME_IN_PLACE:-}" ]; then echo AA_VIDEO_RESUME_IN_PLACE=1; fi
   ;;
  start) start ;;
  stop) stop ;;

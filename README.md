@@ -7,7 +7,7 @@ USB and hosts the phone connection over Bluetooth and Wi-Fi.
 This fork of [CarFluxoid OS v1.4.3](https://github.com/aymene69/CarFluxoid/tree/9bab5c3df993d38d2e7b815db963b9ebb29cc47e)
 targets the US 2024 Subaru Impreza RS with the 11.6-inch portrait display.
 
-![Tarmac home screen with CarPlay, vehicle data and trip controls](docs/dashboard.png)
+![Tarmac home screen without an OBD adapter, with CarPlay and settings shortcuts](docs/dashboard.png)
 
 *Headless 800 × 480 preview with sample data. The car applies its own display margins.*
 
@@ -16,17 +16,73 @@ targets the US 2024 Subaru Impreza RS with the 11.6-inch portrait display.
 - **Dashboard** — English controls and US units, with a responsive layout for
   narrow viewports. Tests render at 800 × 480, 1280 × 720 and 1920 × 1080,
   switch sizes, and check touch coordinates against the visible screen.
-- **Subaru discovery** — An [opt-in profile](profiles/subaru-impreza-rs/)
-  enables MTP discovery and sets the 480p fallback. The driver accepts an
-  empty optional accessory URI while keeping the other length checks.
-- **Vehicle testing** — Video and basic taps worked in an earlier parked,
-  RAM-only test on the upstream base. Cold boot, phone pairing and the new
-  Tarmac build still need vehicle validation. See the [test notes](docs/IMPREZA.md).
+- **Subaru discovery** — Copy the [USB selector](profiles/subaru-impreza-rs/usb-profile)
+  to the root of `TARMACBOOT` to start with MTP discovery and retry a stalled
+  USB handshake once. Other installations default to direct accessory mode.
+- **Vehicle testing** — CarPlay connected on the Subaru at 1920 × 1080.
+  The latest in-car test confirmed that automatic touch mapping works.
+  Picture clarity, scrolling and music quality need further testing.
+  See the [parked test](docs/IMPREZA.md#parked-test) for measurements.
 
-This is a development source tree. There is no Tarmac device release yet.
-The inherited web admin service listens on all interfaces, and the update
-path lacks independent signature verification and proven rollback. Keep it
-off trusted networks. See the [parked maintenance design](docs/MAINTENANCE.md).
+## Connecting to Tarmac
+
+The Pi starts its own **Tarmac** Wi-Fi hotspot on every boot. Join it and
+open [https://tarmac.local](https://tarmac.local) or use
+[https://172.31.0.2](https://172.31.0.2) if your phone cannot resolve
+local names. Verify the [device certificate](os/README.md#prepare-a-card)
+before entering your owner code.
+
+The Pi uses a saved Wi-Fi network only during a parked update check or
+installation. It returns to hotspot mode afterward. The settings page is
+available only on the hotspot.
+
+Try **Automatic** touch mapping first. If taps miss their targets, park
+and keep Android Auto open. From your
+phone choose **Diagnostics → Calibrate touch**. Tap the center of each
+ring on the car screen. Tarmac saves the result for that display setup
+and uses it for the dashboard, pairing screen and CarPlay.
+
+**Theme → Automatic** follows the day/night signal from Android Auto.
+Check **Diagnostics → Live status → Radio day/night** to see the signal.
+If the radio reports the wrong mode, choose **Day** or **Night** and save.
+Tarmac updates its screens and requests the new appearance from CarPlay.
+
+Tap **Tarmac** in CarPlay to open the dashboard. The pinned **CarPlay**
+button takes you back. Performance, trips and vehicle diagnostics appear
+when an OBD adapter connects. Find CPU temperature in °C under **System**.
+
+While parked, open **Diagnostics → Live video & audio** on the phone.
+Scroll on the car display for several seconds to measure video in motion.
+The counters show incoming, sent and acknowledged pictures. The display
+may show fewer frames. If text stays blurry, try **Display recovery →
+Refresh picture** to request a new full frame without restarting video.
+
+The default music setting lets the iPhone choose AAC or PCM. To compare,
+play the same downloaded track at the same volume, enable **Settings →
+Music → Offer only uncompressed music (PCM)**, save and reconnect CarPlay.
+Check **Phone audio** to see what the phone actually sent. Turn the option
+off and reconnect if audio stops or video becomes less smooth.
+
+## Signed app updates
+
+After a [one-time Tarmac OS install](os/README.md), park, use stable external
+power and disconnect USB data. Join the **Tarmac** hotspot and open
+[Software updates](https://tarmac.local/maintenance) on your phone.
+Choose **Check only** or **Update to latest stable**. The Pi briefly leaves its hotspot to fetch
+a signed release from GitHub Container Registry, then restores the hotspot
+before trying the new version. Rejoin it and keep the page open during the
+health check. An interrupted or failed trial returns to the committed app.
+
+Docker builds four native ARM64 applications. An independent supervisor and
+recovery page stay on the read-only OS. Ordinary driving stays offline.
+The kernel, USB driver and OS still require a trusted image replacement.
+
+**Development build.** No Tarmac release has been published. Images without
+a pinned release key refuse downloads. Hardware validation and review of
+CatPlay distribution rights are still outstanding.
+
+[Update from a phone](docs/REMOTE_UPDATES.md) · [Recovery and bench tests](docs/MAINTENANCE.md) ·
+[Sign and publish a release](docs/RELEASING.md)
 
 ## Try it on Linux
 
@@ -48,7 +104,7 @@ Both work without the submodule. The [receiver check](scripts/dev-receiver.sh)
 builds a patched copy of CatPlay in an isolated container.
 
 [Architecture](docs/ARCHITECTURE.md) · [Subaru profile](docs/IMPREZA.md) ·
-[Development guide](docs/DEVELOPMENT.md) · [Update design](docs/MAINTENANCE.md)
+[Development guide](docs/DEVELOPMENT.md) · [Maintenance safeguards](docs/MAINTENANCE.md)
 
 ## Credits and licensing
 

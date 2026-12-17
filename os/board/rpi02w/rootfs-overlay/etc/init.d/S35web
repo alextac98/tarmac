@@ -1,5 +1,5 @@
 #!/bin/sh
-# Launch CarFluxoid web settings, diagnostic, log viewer, and OTA server on port 80.
+# Loopback-only settings, OBD and diagnostics. The supervisor terminates HTTPS.
 set -eu
 
 start() {
@@ -7,7 +7,7 @@ start() {
   AA_SETTINGS_DIR=/var/lib/carfluxoid/settings \
   AA_VIDEO_SOCKET=/run/carfluxoid/video.sock \
   /usr/sbin/carfluxoid-supervise start carfluxoid-web 1 -- \
-   /opt/carfluxoid/bin/catplay-aa-rx --web
+   /run/tarmac/current/tarmac-settings
 }
 
 stop() {

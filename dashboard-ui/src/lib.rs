@@ -65,27 +65,41 @@ fn load_logo_image(settings_dir: &Path) -> Option<slint::Image> {
     Some(slint::Image::from_rgba8(buf))
 }
 
+fn night_status(night: Option<bool>, dry_run: bool) -> &'static str {
+    match night {
+        Some(true) => "Night",
+        Some(false) => "Day",
+        None if dry_run => "Night (auto)",
+        None => "Auto",
+    }
+}
+
 fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     let tel = ctrl.telemetry();
     let (inset_x, inset_y) = ctrl.display.safe_insets();
     ui.set_waiting_mode(waiting);
     ui.set_active_page(ctrl.active_page.clone().into());
-    ui.set_day_mode(ctrl.effective_day_mode(&tel));
+    let (theme, night) = ctrl.lighting();
+    ui.set_day_mode(night == Some(false));
+    ui.set_theme(theme.into());
+    ui.set_night_status(night_status(night, ctrl.dry_run).into());
     ui.set_safe_inset_x(inset_x);
     ui.set_safe_inset_y(inset_y);
 
-    ui.set_oem_name(ctrl.oem_name().into());
     ui.set_version_text(tel.version.into());
     ui.set_build_text(tel.build.into());
     ui.set_cpu_temp(tel.cpu_temp.into());
     ui.set_gps_status(tel.gps_status.into());
-    ui.set_night_status(tel.night_status.into());
     ui.set_display_status(tel.display_status.into());
+    let maintenance = ctrl.maintenance_active();
+    ui.set_maintenance_active(maintenance);
+    if maintenance || ctrl.active_page == "system" {
+        ui.set_update_status(ctrl.update_status().into());
+    }
     ui.set_notice(ctrl.notice.clone().into());
 
     ui.set_auto_start(ctrl.auto_start_enabled());
     ui.set_sidebar(ctrl.option("sidebar", "left").into());
-    ui.set_theme(ctrl.option("theme", "auto").into());
     ui.set_fps(ctrl.option("fps", "30").into());
     ui.set_scale_percent(ctrl.option("scale_percent", "85").into());
     ui.set_wifi_name(ctrl.radio_name("wifi").into());
@@ -168,18 +182,31 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     ui.set_alert_flash_subtitle(flash.subtitle.into());
 }
 
+// Pi OS runs loopback-only settings. Tarmac OS also installs the HTTPS
+// supervisor, including on older images without mDNS.
+fn settings_host(supervisor: bool, mdns: bool) -> &'static str {
+    match (supervisor, mdns) {
+        (false, _) => "",
+        (true, false) => "172.31.0.2",
+        (true, true) => "tarmac.local",
+    }
+}
+
 fn refresh_qr_codes(ui: &DashboardWindow, ctrl: &DashboardController) {
     // Never read live hotspot credentials in desktop previews or PNGs.
     let wifi_payload = if ctrl.dry_run {
-        "Tarmac Wi-Fi preview".to_string()
+        Some("Tarmac Wi-Fi preview".to_string())
     } else {
         ctrl.wifi_qr_payload()
     };
-    if let Some(m) = qr::QrMatrix::encode(&wifi_payload) {
+    ui.set_has_qr_wifi(false);
+    if let Some(m) = wifi_payload.as_deref().and_then(qr::QrMatrix::encode) {
         ui.set_qr_wifi_image(m.to_slint_image(4));
         ui.set_has_qr_wifi(true);
     }
-    if let Some(m) = qr::QrMatrix::encode("http://192.168.50.2") {
+    ui.set_has_qr_web(false);
+    let host = ui.get_web_url();
+    if !host.is_empty() && let Some(m) = qr::QrMatrix::encode(&format!("https://{host}")) {
         ui.set_qr_web_image(m.to_slint_image(5));
         ui.set_has_qr_web(true);
     }
@@ -201,11 +228,19 @@ fn wire_callbacks(
         let ctrl = ctrl.clone();
         let dirty = dirty.clone();
         let refresh = refresh.clone();
+        let network_ui = ui.as_weak();
         ui.on_navigate(move |page| {
             let mut c = ctrl.borrow_mut();
             c.cancel_pending_auto_start();
             c.notice.clear();
             c.active_page = page.to_string();
+            c.leave_disconnected_obd();
+            c.dtc_clear_armed = false;
+            if c.active_page == "network" {
+                if let Some(ui) = network_ui.upgrade() {
+                    refresh_qr_codes(&ui, &c);
+                }
+            }
             refresh(&c, false);
             *dirty.borrow_mut() = true;
         });
@@ -314,18 +349,6 @@ fn wire_callbacks(
         ui.on_restart_carplay(move || {
             let mut c = ctrl.borrow_mut();
             c.start_carplay(true);
-            refresh(&c, false);
-            *dirty.borrow_mut() = true;
-        });
-    }
-    {
-        let ctrl = ctrl.clone();
-        let dirty = dirty.clone();
-        let refresh = refresh.clone();
-        ui.on_return_radio(move || {
-            let mut c = ctrl.borrow_mut();
-            c.cancel_pending_auto_start();
-            c.shell_action(6);
             refresh(&c, false);
             *dirty.borrow_mut() = true;
         });
@@ -501,8 +524,8 @@ fn dispatch_touch(
     if u32::from(x) >= size.width || u32::from(y) >= size.height {
         return;
     }
-    // AA reports full-frame coordinates. Slint places the controls inside the
-    // insets, so neither subtract the margins nor stretch Y independently.
+    // The AA bridge has mapped the touch to full-frame pixels. Slint
+    // already places the controls inside the insets.
     let position = PhysicalPosition::new(x.into(), y.into()).to_logical(window.scale_factor());
     let button = PointerEventButton::Left;
     let event = match raw & 0x7f {
@@ -528,7 +551,7 @@ fn render_rgb24(
     display: DisplayGeometry,
     buf: &mut Vec<Rgb8Pixel>,
 ) -> Vec<u8> {
-    let (width, height) = (display.width, display.height);
+    let (width, height) = display.canvas();
     // MinimalSoftwareWindow converts physical size to logical size immediately
     // using its *current* scale. Reversing these events scales the frame twice.
     window.dispatch_event(WindowEvent::ScaleFactorChanged {
@@ -882,6 +905,11 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
     let dirty = Rc::new(RefCell::new(true));
 
     let ui = DashboardWindow::new().map_err(|e| format!("DashboardWindow::new: {e}"))?;
+    let host = settings_host(
+        Path::new("/usr/sbin/tarmac-supervisor").is_file(),
+        std::env::var("TARMAC_MDNS").as_deref() == Ok("1"),
+    );
+    ui.set_web_url(host.into());
     if let Some(logo) = load_logo_image(&paths.settings) {
         ui.set_car_logo(logo);
         ui.set_has_car_logo(true);
@@ -902,7 +930,9 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
     let mut cfg_cache: HashMap<(u32, u32), (Vec<u8>, i32)> = HashMap::new();
     let mut encoder: Option<PersistentH264Encoder> = None;
     let mut last_telemetry_refresh = Instant::now();
+    let mut last_update_refresh = Instant::now();
     let mut last_obd_publish = Instant::now();
+    let streaming = paths.bridge.join("video.sock.streaming");
     let mut last_obd_mtime = fs::metadata(paths.bridge.join("obd.json"))
         .and_then(|m| m.modified())
         .ok();
@@ -916,8 +946,9 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
                    pixel_buf: &mut Vec<Rgb8Pixel>,
                    cfg_cache: &mut HashMap<(u32, u32), (Vec<u8>, i32)>,
                    encoder: &mut Option<PersistentH264Encoder>| {
+        ctrl.leave_disconnected_obd();
         ctrl.display = ctrl.negotiated_display();
-        let (w, h) = (ctrl.display.width, ctrl.display.height);
+        let (w, h) = ctrl.display.canvas();
         let ref_h264 = ctrl.paths.assets.join(format!("attente-{w}x{h}.h264"));
 
         // 1. Render & publish active menu screen
@@ -933,11 +964,12 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
             Err(e) => eprintln!("DASHBOARD_ENCODE_ERR {e}"),
         }
 
-        // 2. Render & publish waiting screen when resolution or BT name changed
-        let wait_key = (ctrl.display, ctrl.radio_name("bluetooth"));
+        // Use the same appearance snapshot for both pictures, even if the
+        // radio changes mode while the first frame is encoding.
+        let wait_key = (ctrl.display, ui.get_bluetooth_name().to_string(), ui.get_day_mode());
         let wait_path = ctrl.paths.runtime.join(format!("dashboard-wait-{w}x{h}.h264"));
         if ctrl.waiting_key.as_ref() != Some(&wait_key) || !wait_path.is_file() {
-            sync_ui(ui, ctrl, true);
+            ui.set_waiting_mode(true);
             let wait_rgb = render_rgb24(window, ctrl.display, pixel_buf);
             match encode_h264_aligned(&wait_rgb, w, h, &ref_h264, cfg_cache, encoder) {
                 Ok(h264) => {
@@ -950,7 +982,7 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
                 Err(e) => eprintln!("DASHBOARD_WAIT_ENCODE_ERR {e}"),
             }
             // Restore menu state in Slint tree so touch coordinates always match menu layout
-            sync_ui(ui, ctrl, false);
+            ui.set_waiting_mode(false);
             let _ = render_rgb24(window, ctrl.display, pixel_buf);
         }
     };
@@ -968,7 +1000,32 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
     let mut rx = [0u8; 32];
     loop {
         if let Ok(n) = server.recv(&mut rx) {
-            if let Ok(report) = rx[..n].try_into() {
+            if let [0xc0, step @ 1..=3, wl, wh, hl, hh, xl, xh, yl, yh] = rx[..n] {
+                // Render only on request. A request never changes the menu or
+                // waiting frames and contains the target, not the user's tap.
+                let display = ctrl.borrow().negotiated_display();
+                let (w, h) = display.canvas();
+                let x = u16::from_le_bytes([xl, xh]);
+                let y = u16::from_le_bytes([yl, yh]);
+                if display.width == u16::from_le_bytes([wl, wh])
+                    && display.height == u16::from_le_bytes([hl, hh])
+                    && x < display.width && y < display.height
+                {
+                    ui.set_target_x(f32::from(x) / display.scale());
+                    ui.set_target_y(f32::from(y) / display.scale());
+                    ui.set_calibration_step(step.into());
+                    let rgb = render_rgb24(&window, display, &mut pixel_buf);
+                    ui.set_calibration_step(0);
+                    let reference = paths.assets.join(format!("attente-{w}x{h}.h264"));
+                    let dest = paths.runtime.join(format!("calibration-{step}-{w}x{h}.h264"));
+                    let result = encode_h264_aligned(
+                        &rgb, w, h, &reference, &mut cfg_cache, &mut encoder,
+                    ).and_then(|bytes| atomic_write(&dest, &bytes, false).map_err(|e| e.to_string()));
+                    if let Err(err) = result {
+                        eprintln!("CALIBRATION_RENDER_FAILED {err}");
+                    }
+                }
+            } else if let Ok(report) = rx[..n].try_into() {
                 dispatch_touch(&ui, &window, &mut pixel_buf, report);
             }
         }
@@ -996,7 +1053,14 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
         } else {
             Duration::from_secs(3600)
         };
-        if (page_now == "perf" || page_now == "home") && last_obd_publish.elapsed() >= min_interval {
+        // Defer hidden dashboard encodes on the Pi. Keep the old mtime so
+        // the first visible pass picks up pending changes. Alerts below
+        // still render immediately over phone video.
+        if ui.get_obd_connected()
+            && (page_now == "perf" || page_now == "home")
+            && last_obd_publish.elapsed() >= min_interval
+            && !streaming.exists()
+        {
             let cur_obd_mtime = fs::metadata(paths.bridge.join("obd.json"))
                 .and_then(|m| m.modified())
                 .ok();
@@ -1027,8 +1091,26 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
             ctrl.borrow_mut().shell_action(ev);
         }
 
-        // Refresh live telemetry (CPU temp / GPS / Day-Night) every 15 s when on Home/System
-        if last_telemetry_refresh.elapsed() >= Duration::from_secs(15) {
+        // Status changes must be visible while the phone loses the hotspot.
+        // Re-encode only if the visible message or maintenance state changed.
+        if last_update_refresh.elapsed() >= Duration::from_secs(1) {
+            last_update_refresh = Instant::now();
+            let c = ctrl.borrow();
+            let active = c.maintenance_active();
+            let (theme, night) = c.lighting();
+            if c.obd_connected() != ui.get_obd_connected()
+                || theme != ui.get_theme().as_str()
+                || night_status(night, c.dry_run) != ui.get_night_status().as_str()
+                || active != ui.get_maintenance_active()
+                || ((active || c.active_page == "system")
+                    && c.update_status() != ui.get_update_status().as_str())
+            {
+                need_publish = true;
+            }
+        }
+
+        // Refresh live telemetry (CPU temp / GPS) every 15 s when on Home/System
+        if last_telemetry_refresh.elapsed() >= Duration::from_secs(15) && !streaming.exists() {
             last_telemetry_refresh = Instant::now();
             let cur_logo_mtime = fs::metadata(paths.settings.join("logo.png"))
                 .and_then(|m| m.modified())
@@ -1088,28 +1170,37 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         }
     }
 
-    refresh_qr_codes(&ui, &ctrl);
     let mut pixel_buf = Vec::new();
     let shots = [
-        ("01_home_night.png", "home", false, "800 480"),
-        ("02_settings_night.png", "settings", false, "800 480"),
-        ("03_network_night.png", "network", false, "800 480"),
-        ("04_keyboard_night.png", "keyboard", false, "800 480"),
-        ("05_system_night.png", "system", false, "800 480"),
-        ("06_waiting_carplay.png", "home", true, "800 480"),
+        ("01_home_night.png", "home", false, "800 480 0 0"),
+        ("02_settings_night.png", "settings", false, "800 480 0 0"),
+        ("03_network_night.png", "network", false, "800 480 0 0"),
+        ("04_keyboard_night.png", "keyboard", false, "800 480 0 0"),
+        ("05_system_night.png", "system", false, "800 480 0 0"),
+        ("06_waiting_carplay.png", "home", true, "800 480 0 0"),
         ("07_impreza_480.png", "home", false, "800 480 184 0"),
         ("08_impreza_wait_480.png", "home", true, "800 480 184 0"),
-        ("09_home_720.png", "home", false, "1280 720"),
+        ("09_home_720.png", "home", false, "1280 720 0 0"),
         ("10_impreza_1080.png", "home", false, "1920 1080 926 0"),
         ("11_impreza_wait_1080.png", "home", true, "1920 1080 926 0"),
         ("12_impreza_settings_1080.png", "settings", false, "1920 1080 926 0"),
-        ("13_sport.png", "corsa", false, "800 480"),
-        ("14_trip.png", "voyage", false, "800 480"),
-        ("15_diagnostics.png", "sante", false, "800 480"),
+        ("13_sport.png", "corsa", false, "800 480 0 0"),
+        ("14_trip.png", "voyage", false, "800 480 0 0"),
+        ("15_diagnostics.png", "sante", false, "800 480 0 0"),
+        ("16_network_pi_os.png", "network", false, "800 480 0 0"),
+        ("17_network_ip.png", "network", false, "800 480 0 0"),
+        ("attente-800x480.png", "home", true, "800 480 0 0"),
+        ("attente-1280x720.png", "home", true, "1280 720 0 0"),
+        ("attente-1920x1080.png", "home", true, "1920 1080 0 0"),
     ];
 
     for (filename, page, waiting, geometry) in shots {
-        ctrl.display = DisplayGeometry::parse(geometry);
+        let host = settings_host(!filename.ends_with("_pi_os.png"), !filename.ends_with("_ip.png"));
+        ui.set_web_url(host.into());
+        if page == "network" {
+            refresh_qr_codes(&ui, &ctrl);
+        }
+        ctrl.display = DisplayGeometry::parse(geometry).expect("screenshot geometry");
         if matches!(page, "corsa" | "voyage" | "sante") {
             ctrl.active_page = "perf".into();
             ctrl.perf_tab = page.into();
@@ -1118,14 +1209,15 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         }
         if page == "keyboard" {
             ctrl.edit_target = "wifi".into();
-            ctrl.draft = "CarFluxoid-Pi_AP".into();
+            ctrl.draft = ctrl.radio_name("wifi");
         }
         sync_ui(&ui, &ctrl, waiting);
-        ui.set_oem_name("Subaru".into());
+        ui.set_static_wait(filename.starts_with("attente-"));
+        ui.set_obd_connected(ctrl.active_page == "perf");
         ui.set_day_mode(false);
 
         let rgb = render_rgb24(&window, ctrl.display, &mut pixel_buf);
-        let img = image::RgbImage::from_raw(ctrl.display.width, ctrl.display.height, rgb)
+        let img = image::RgbImage::from_raw(ctrl.display.width.into(), ctrl.display.height.into(), rgb)
             .ok_or_else(|| "failed to build RgbImage".to_string())?;
         let dest = out_dir.join(filename);
         img.save(&dest)
@@ -1151,7 +1243,8 @@ pub fn run_preview(logo_path: Option<&Path>) -> Result<(), String> {
         settings: tmp.clone(),
         assets: Path::new("assets/waiting").to_path_buf(),
         runtime: tmp.clone(),
-        bridge: tmp,
+        bridge: tmp.clone(),
+        supervisor: tmp,
     };
     let mut initial_ctrl = DashboardController::new(paths, true);
     initial_ctrl.display = initial_ctrl.negotiated_display();
@@ -1175,7 +1268,6 @@ pub fn run_preview(logo_path: Option<&Path>) -> Result<(), String> {
     wire_callbacks(&ui, ctrl.clone(), dirty);
     refresh_qr_codes(&ui, &ctrl.borrow());
     sync_ui(&ui, &ctrl.borrow(), false);
-    ui.set_oem_name("Subaru".into());
 
     let ui_weak = ui.as_weak();
     let ctrl_poll = ctrl.clone();
@@ -1185,10 +1277,10 @@ pub fn run_preview(logo_path: Option<&Path>) -> Result<(), String> {
         Duration::from_millis(100),
         move || {
             if let Some(w) = ui_weak.upgrade() {
-                let c = ctrl_poll.borrow();
+                let mut c = ctrl_poll.borrow_mut();
+                c.leave_disconnected_obd();
                 let _ = c.poll_alert_flash();
                 sync_ui(&w, &c, false);
-                w.set_oem_name("Subaru".into());
             }
         },
     );
@@ -1258,6 +1350,19 @@ mod display_tests {
     fn render_and_tap_after_resolution_switches() {
         let window = init_headless_window().unwrap();
         let ui = DashboardWindow::new().unwrap();
+        let preview = DashboardController::new(Paths::default(), true);
+        for (supervisor, mdns, host) in [
+            (true, false, "172.31.0.2"),
+            (false, false, ""),
+            (false, true, ""),
+            (true, true, "tarmac.local"),
+        ] {
+            ui.set_web_url(settings_host(supervisor, mdns).into());
+            refresh_qr_codes(&ui, &preview);
+            assert_eq!(ui.get_web_url(), host);
+            assert_eq!(ui.get_has_qr_web(), supervisor);
+            assert!(ui.get_has_qr_wifi());
+        }
         let mut buf = Vec::new();
         ui.on_navigate({
             let weak = ui.as_weak();
@@ -1268,6 +1373,22 @@ mod display_tests {
             move || weak.unwrap().set_waiting_mode(false)
         });
 
+        let starts = Rc::new(std::cell::Cell::new(0));
+        ui.on_start_carplay({
+            let starts = starts.clone();
+            move || starts.set(starts.get() + 1)
+        });
+        // Headless Slint must repaint both cached surfaces immediately.
+        for waiting in [false, true] {
+            ui.set_waiting_mode(waiting);
+            for day in [true, false, true, false] {
+                ui.set_day_mode(day);
+                let rgb = render_rgb24(&window, DisplayGeometry::default(), &mut buf);
+                let mean = rgb.iter().map(|&v| usize::from(v)).sum::<usize>() / rgb.len();
+                assert_eq!(mean > 130, day, "waiting={waiting} brightness={mean}");
+            }
+        }
+        ui.set_waiting_mode(false);
         let mut cache = HashMap::new();
         let mut encoder = None;
         // Include the first 1080p frame, downscaling, same-size margin changes
@@ -1276,13 +1397,13 @@ mod display_tests {
             ("1920 1080 0 0", 0.0, 2.4),
             ("800 480 184 0", 92.0, 0.77),
             ("1280 720 0 0", 0.0, 1.6),
-            ("1920 1080 926 0", 463.0, 1.2425),
+            ("1920 1080 926 0 800 450", 463.0, 1.2425),
             ("1920 1080 0 0", 0.0, 2.4),
             ("1280 720 0 0", 0.0, 1.6),
             ("800 480 0 0", 0.0, 1.0),
         ] {
-            let display = DisplayGeometry::parse(description);
-            let (w, h) = (display.width, display.height);
+            let display = DisplayGeometry::parse(description).unwrap();
+            let (w, h) = display.canvas();
             let (ix, iy) = display.safe_insets();
             ui.set_safe_inset_x(ix);
             ui.set_safe_inset_y(iy);
@@ -1306,6 +1427,19 @@ mod display_tests {
                 assert!(row[row.len() - inset..].iter().all(|&p| p == black));
                 assert_ne!(row[row.len() / 2], black, "missing content at {description}");
             }
+            // Calibration targets use physical canvas pixels. In particular,
+            // the menu's safe insets must not be applied a second time.
+            let (visible, _) = display.visible_size();
+            let x = display.margin_w / 2 + visible / 8;
+            let y = display.height / 6;
+            ui.set_target_x(f32::from(x) / scale);
+            ui.set_target_y(f32::from(y) / scale);
+            ui.set_calibration_step(1);
+            render_rgb24(&window, display, &mut buf);
+            let dot = buf[y as usize * w as usize + x as usize];
+            assert_eq!(dot, Rgb8Pixel::new(255, 255, 255), "{description}");
+            ui.set_calibration_step(0);
+            render_rgb24(&window, display, &mut buf);
             if left > 0.0 {
                 tap(20.0, 330.0 * scale, 0, &mut buf);
                 assert_eq!(ui.get_active_page(), "home");
@@ -1314,6 +1448,20 @@ mod display_tests {
             // this button on a 16:9 frame.
             tap(left + 42.0 * scale, 330.0 * scale, 0, &mut buf);
             assert_eq!(ui.get_active_page(), "system", "{description}");
+            render_rgb24(&window, display, &mut buf);
+            tap(left + 330.0 * scale, h as f32 - 42.0 * scale, 0, &mut buf);
+            assert_eq!(ui.get_active_page(), "network", "{description}");
+
+            let before = starts.get();
+            tap(left + 42.0 * scale, h as f32 - 36.0 * scale, 0, &mut buf);
+            assert_eq!(starts.get(), before + 1, "{description}");
+            for connected in [true, false] {
+                ui.set_obd_connected(connected);
+                ui.set_active_page("home".into());
+                render_rgb24(&window, display, &mut buf);
+                tap(left + 42.0 * scale, 112.0 * scale, 0, &mut buf);
+                assert_eq!(ui.get_active_page(), if connected { "perf" } else { "settings" });
+            }
 
             ui.set_waiting_mode(true);
             let waiting = render_rgb24(&window, display, &mut buf);
@@ -1329,7 +1477,22 @@ mod display_tests {
             }
             ui.set_waiting_mode(false);
             render_rgb24(&window, display, &mut buf);
-            tap(w as f32 / 2.0 - 232.0 * scale, h as f32 / 2.0 + 175.0 * scale, 0x80, &mut buf);
+            if display.margin_w == 926 {
+                // The AA transport test maps a simulated tap at (209, 757) here.
+                tap(672.0, 757.0, 0x80, &mut buf);
+                assert!(!ui.get_waiting_mode(), "waiting Back at {description}");
+
+                // A telemetry refresh can render the off-screen menu between
+                // press and release. The waiting button must retain the press.
+                let [xl, xh] = 672u16.to_le_bytes();
+                let [yl, yh] = 757u16.to_le_bytes();
+                dispatch_touch(&ui, &window, &mut buf, [0x80, xl, xh, yl, yh]);
+                ui.set_waiting_mode(false);
+                render_rgb24(&window, display, &mut buf);
+                dispatch_touch(&ui, &window, &mut buf, [0x81, xl, xh, yl, yh]);
+            } else {
+                tap(w as f32 / 2.0 - 232.0 * scale, h as f32 / 2.0 + 175.0 * scale, 0x80, &mut buf);
+            }
             assert!(!ui.get_waiting_mode(), "waiting Back at {description}");
         }
     }

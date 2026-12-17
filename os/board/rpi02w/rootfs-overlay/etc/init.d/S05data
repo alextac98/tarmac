@@ -1,85 +1,86 @@
 #!/bin/sh
-# Mount persistent /data partition, set up writable OverlayFS for /opt/carfluxoid,
-# and import any user-supplied credentials placed on the FAT32 boot partition.
+# Mount the one writable partition and import first-boot inputs as data only.
 set -eu
+export LC_ALL=C
+
+move_input() {
+ [ -s "/mnt/boot/$1" ] || return 0
+ install -m 600 "/mnt/boot/$1" "$2.new"
+ mv -f "$2.new" "$2"
+ sync
+ rm -f "/mnt/boot/$1"
+}
 
 case "${1:-start}" in
  start)
-  # Kernel defaults to powersave (600 MHz); use performance (1000 MHz) for zero-jitter CarPlay crypto/video
   for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-   [ -w "$g" ] && { echo performance > "$g" 2>/dev/null || echo schedutil > "$g" 2>/dev/null || true; }
+   [ ! -w "$g" ] || echo performance > "$g" 2>/dev/null || true
   done
-  # Preload ARM64 NEON crypto modules so AF_ALG AirPlay decryption runs hardware-accelerated
   for m in chacha-neon poly1305-neon aes-neon-blk aes-neon-bs; do
    modprobe "$m" 2>/dev/null || true
   done
 
-  mkdir -p /data /mnt/boot /run/carfluxoid /run/carfluxoid-ui /run/carfluxoid-svc /run/dbus
-  chmod 700 /run/carfluxoid
+  install -d -m 700 /run/tarmac /run/carfluxoid /run/carfluxoid-ui /run/carfluxoid-svc
+  mkdir -p /run/dbus
+  umask 077
+  # The third partition is reserved for an alternate root. Never format,
+  # repair or use it as a fallback when the data card is missing.
+  [ -b /dev/mmcblk0p4 ] || exit 1
+  e2fsck -p /dev/mmcblk0p4 >/dev/null 2>&1 || [ "$?" -eq 1 ]
+  mount -t ext4 -o nosuid,nodev,noatime,commit=5 /dev/mmcblk0p4 /data
+  install -d -m 700 /data/settings /data/dropbear /data/bluetooth /data/identity /data/pairing /data/tls /data/tarmac
 
-  # Auto-repair ext4 journal after abrupt vehicle ignition power-off (p4 on A/B layout, p3 legacy fallback)
-  DATA_DEV=/dev/mmcblk0p4
-  [ -b "$DATA_DEV" ] || DATA_DEV=/dev/mmcblk0p3
-  if [ -b "$DATA_DEV" ]; then
-   e2fsck -p "$DATA_DEV" >/dev/null 2>&1 || true
-   mount -t ext4 -o noatime,nodiratime,commit=5 "$DATA_DEV" /data
-  fi
-
-  install -d -m 755 /data/settings /data/dropbear /data/bluetooth /data/overlay/opt/upper /data/overlay/opt/work
-  install -d -m 700 /data/identity /data/pairing /data/tls
-
-  # Writable OverlayFS on /opt/carfluxoid backed by /data (root SquashFS stays immutable)
-  mount -t overlay overlay \
-   -o lowerdir=/usr/share/carfluxoid,upperdir=/data/overlay/opt/upper,workdir=/data/overlay/opt/work \
-   /opt/carfluxoid
-
-  # Import credentials dropped onto FAT32 boot partition (from Mac/PC after flashing)
-  if [ -b /dev/mmcblk0p1 ] && mount -t vfat /dev/mmcblk0p1 /mnt/boot 2>/dev/null; then
+  if mount -t vfat -o nosuid,nodev,noexec,umask=077 /dev/mmcblk0p1 /mnt/boot; then
+   trap 'umount /mnt/boot' EXIT
    for f in certificate.p7b identity.pk8; do
-    if [ -s "/mnt/boot/$f" ]; then
-     install -m 600 "/mnt/boot/$f" "/data/identity/$f"
-     rm -f "/mnt/boot/$f"
-    fi
+    move_input "$f" "/data/identity/$f"
    done
    for f in test-cert.pem test-key.pem; do
-    if [ -s "/mnt/boot/$f" ]; then
-     install -m 600 "/mnt/boot/$f" "/data/tls/$f"
-     rm -f "/mnt/boot/$f"
-    fi
+    move_input "$f" "/data/tls/$f"
    done
-   if [ -s /mnt/boot/authorized_keys ]; then
-    install -d -m 700 /data/dropbear
-    install -m 600 /mnt/boot/authorized_keys /data/dropbear/authorized_keys
+   move_input authorized_keys /data/dropbear/authorized_keys
+   move_input https.pem /data/tarmac/https.pem
+   # Select USB discovery independently of the owner's projection settings.
+   # Only the two literal selectors are accepted, never module arguments.
+   if [ -s /mnt/boot/usb-profile ] && [ "$(wc -c < /mnt/boot/usb-profile)" -le 32 ]; then
+    profile=$(sed 's/\r$//' /mnt/boot/usb-profile)
+    case "$profile" in
+     subaru-impreza-rs|direct)
+      printf '%s\n' "$profile" > /data/settings/usb-profile.new
+      mv -f /data/settings/usb-profile.new /data/settings/usb-profile
+      sync
+      rm -f /mnt/boot/usb-profile
+      ;;
+     *) echo "Invalid usb-profile, expected subaru-impreza-rs or direct" >&2 ;;
+    esac
+   fi
+   if [ -s /mnt/boot/owner-code.txt ]; then
+    code=$(head -c 131 /mnt/boot/owner-code.txt | tr -d '\r\n')
+    if [ "$(wc -c < /mnt/boot/owner-code.txt)" -le 130 ] && printf '%s\n' "$code" | grep -Eq '^[!-~]{20,128}$'; then
+     printf '%s\n' "$code" > /data/tarmac/owner-code.new
+     mv -f /data/tarmac/owner-code.new /data/tarmac/owner-code
+     sync
+     rm -f /mnt/boot/owner-code.txt
+    else
+     echo "Invalid owner-code.txt, expected 20–128 non-space printable ASCII bytes" >&2
+    fi
    fi
    if [ -s /mnt/boot/wifi-pass.txt ]; then
-    p=$(tr -d '\r\n' < /mnt/boot/wifi-pass.txt)
-    if [ "${#p}" -ge 8 ] && [ "${#p}" -le 63 ]; then
-     umask 077
-     printf 'AA_WIFI_SSID=CarFluxoid-Pi_AP\nAA_WIFI_PASSWORD=%s\n' "$p" > /data/radio.env
+    pass=$(head -c 66 /mnt/boot/wifi-pass.txt | tr -d '\r\n')
+    if [ "$(wc -c < /mnt/boot/wifi-pass.txt)" -le 65 ] && printf '%s\n' "$pass" | grep -Eq '^[ -~]{8,63}$'; then
+     printf 'AA_WIFI_PASSWORD=%s\n' "$pass" > /data/radio.env.new
+     mv -f /data/radio.env.new /data/radio.env
+     sync
+     rm -f /mnt/boot/wifi-pass.txt
+    else
+     echo "Invalid wifi-pass.txt, expected 8–63 printable ASCII bytes" >&2
     fi
-    rm -f /mnt/boot/wifi-pass.txt
    fi
-   sync
-   umount /mnt/boot 2>/dev/null || true
-  fi
-
-  # Fall back to bundled reference TLS pair if user did not supply custom ones
-  for f in test-cert.pem test-key.pem; do
-   if [ ! -s "/data/tls/$f" ] && [ -s "/opt/carfluxoid/tls/$f" ]; then
-    install -m 600 "/opt/carfluxoid/tls/$f" "/data/tls/$f"
-   fi
-  done
-
-  # Default first-boot WPA2 passphrase (overridable via wifi-pass.txt on CARFLUXBOOT or /data/radio.env)
-  if [ ! -s /data/radio.env ]; then
-   umask 077
-   printf 'AA_WIFI_SSID=CarFluxoid-Pi_AP\nAA_WIFI_PASSWORD=c@rfluxoid\n' > /data/radio.env
    sync
   fi
   ;;
  stop)
   sync
-  umount /opt/carfluxoid 2>/dev/null || true
   umount /data 2>/dev/null || true
   ;;
 esac
