@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tarmac · Dashboard preview</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; font: 14px system-ui, sans-serif; background: #090d13; color: #edf3fa; --accent: #1edcc6 }
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  body { margin: 0; height: 100dvh; display: flex; flex-direction: column }
+  header, footer, .row, button, .check { display: flex; align-items: center; gap: 8px }
+  header, footer { flex-wrap: wrap; padding: 12px 16px; color: #a3b2c6; font-size: 13px }
+  header { background: #101722; border-bottom: 1px solid #263141 }
+  strong { margin-right: auto; font-size: 15px; color: #f1f5fd }
+  button, select, input {
+    background: #182332; color: #e3ebf6; border: 1px solid #344359;
+    font: inherit; border-radius: 7px; padding: 0 10px; min-width: 0; height: 36px;
+  }
+  button, select, .check, canvas { cursor: pointer; touch-action: manipulation }
+  button:hover, select:hover { border-color: #7d92aa }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+  .check { color: #d5dfee; padding: 0 6px; min-height: 34px }
+  input[type=checkbox] { margin: 0; width: 17px; height: 17px; accent-color: var(--accent) }
+  .picker { justify-content: space-between; font-weight: 500 }
+  .picker::after { content: ""; width: 6px; height: 6px; flex: none; margin: 0 2px 4px 4px;
+    border: solid #acbdcf; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) }
+  .picker span { color: #a3b2c6 }
+  .picker b { font-weight: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px }
+  main { flex: 1; min-height: 0; display: grid; place-items: center; margin: 16px; container-type: size }
+  canvas {
+    width: min(100cqw, 100cqh * var(--ratio)); height: auto;
+    -webkit-tap-highlight-color: transparent;
+    border-radius: 6px; box-shadow: 0 0 0 1px #344359, 0 12px 36px #0005;
+  }
+  #message { max-width: 32em; text-align: center; line-height: 1.6 }
+  footer { justify-content: space-between; padding-top: 0; font-size: 12px }
+  output { font-variant-numeric: tabular-nums }
+  dialog { background: #101722; color: inherit; border: 1px solid #344359; border-radius: 14px;
+    padding: 20px; width: min(510px, 96vw); max-height: 94dvh; box-shadow: 0 18px 64px #0008 }
+  dialog::backdrop { background: #030810b8 }
+  h2 { margin: 0; font-size: 18px; font-weight: 600 }
+  .row { justify-content: space-between }
+  .quiet { background: transparent; border-color: transparent; color: #b6c7da }
+  .close { font-size: 22px; height: 30px }
+  .primary { background: var(--accent); color: #071721; border: none; font-weight: 650 }
+  .primary:hover { background: #4ae6d4 }
+  #search, form input:not([type=checkbox]), form select { width: 100% }
+  #search { margin: 14px 0 8px; height: 40px }
+  #results { max-height: min(48dvh, 410px); overflow-y: auto; padding: 4px }
+  .result { background: transparent; width: 100%; border-color: transparent; padding: 10px;
+    display: block; text-align: left; height: auto; overflow-wrap: anywhere }
+  .result:hover { background: #192634 }
+  .result[aria-pressed=true] { border-color: #207674; background: #103033 }
+  .result small { color: #a3b2c6; line-height: 1.5; display: block; margin-top: 4px }
+  .result .tag { font-size: 12px; color: #9ec2d9; flex-shrink: 0 }
+  .actions { margin-top: 16px; padding-top: 14px; border-top: 1px solid #293748; flex-wrap: wrap }
+  .actions .primary { margin-left: auto }
+  .muted, #source { color: #a3b2c6; font-size: 12px; line-height: 1.5 }
+  #source { margin: 6px 0 14px }
+  form label:not(.check) { display: grid; gap: 5px; color: #b6c7da; font-size: 13px; margin-top: 12px }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px }
+  .pair input { font-variant-numeric: tabular-nums; font-size: 15px }
+  #summary { color: var(--accent); font-weight: 600 }
+  #summary.invalid, #forget { color: #ff9898 }
+  .summary { margin: 12px 0; flex-wrap: wrap }
+  form .check { padding: 0 }
+  @media (max-width: 1020px) {
+    strong { display: none }
+    header { justify-content: center }
+  }
+  @media (max-width: 850px) {
+    header, footer { padding: 8px; gap: 6px }
+    header { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)) }
+    header > * { grid-column: span 2; min-width: 0 }
+    header .picker { grid-column: span 3 }
+    .picker b { max-width: none }
+    main { margin: 8px }
+    .check { padding: 0 }
+    header .check, #restart { justify-content: center }
+    footer { padding-top: 0 }
+  }
+  @media (max-width: 570px) {
+    .picker span { display: none }
+    header button, header select { padding: 0 6px }
+    dialog { padding: 14px }
+  }
+  @media (max-height: 420px) {
+    main { margin: 4px }
+    footer { display: none }
+  }
+</style>
+<header>
+  <strong>Dashboard preview</strong>
+  <button class="picker" id="choose" aria-haspopup="dialog" disabled>
+    <span>Car / radio</span><b id="current">Choose display</b>
+  </button>
+  <button class="picker" id="resize" aria-haspopup="dialog" disabled>
+    <span>Resolution</span><b id="size">Edit size</b>
+  </button>
+  <select id="lighting" aria-label="Radio light signal" title="Follows the radio when Settings → Theme is Auto">
+    <option value="night">Night</option>
+    <option value="day">Day</option>
+  </select>
+  <label class="check"><input id="obd" type="checkbox">OBD demo</label>
+  <button id="restart" title="Rebuild with fresh dashboard settings">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path d="M3 3v6h6M3 9a9 9 0 1 1 0 6"/>
+    </svg>
+    Restart
+  </button>
+</header>
+<main>
+  <p id="message" role="status">Building the dashboard…</p>
+  <canvas hidden id="screen" aria-label="Tarmac touchscreen"></canvas>
+</main>
+<footer>
+  <output id="info"></output>
+  <span id="status">Simulated hardware · Reload to rebuild</span>
+</footer>
+<dialog id="chooser" aria-labelledby="chooser-title">
+  <div class="row">
+    <h2 id="chooser-title">Choose a car or radio</h2>
+    <button class="quiet close" aria-label="Close">×</button>
+  </div>
+  <input id="search" type="search" autofocus aria-label="Search by model, year or radio" placeholder="Search by model, year or radio">
+  <div id="results"></div>
+  <div class="row actions">
+    <span class="muted" id="count" role="status"></span>
+    <button id="custom">New custom display</button>
+  </div>
+</dialog>
+<dialog id="editor" aria-labelledby="editor-title">
+  <form id="dimensions">
+    <div class="row">
+      <h2 id="editor-title">Display resolution</h2>
+      <button type="button" class="quiet close" aria-label="Close">×</button>
+    </div>
+    <p id="source"></p>
+    <label>Starting layout<select id="modes"></select></label>
+    <p class="muted">Paste a size like 1024 × 600 into either frame field to use the full image. Margins are totals across both edges.</p>
+    <div class="pair">
+      <label>Frame width<input name="width" type="number" min="320" max="3840" required></label>
+      <label>Frame height<input name="height" type="number" min="240" max="2160" required></label>
+      <label>Hidden left + right<input name="horizontal" type="number" min="0" required></label>
+      <label>Hidden top + bottom<input name="vertical" type="number" min="0" required></label>
+    </div>
+    <div class="row summary">
+      <output id="summary" aria-live="polite"></output>
+      <button type="button" class="quiet" id="uncrop">Clear margins</button>
+    </div>
+    <label class="check"><input id="save" type="checkbox"><span id="save-label">Save as a radio in this browser</span></label>
+    <div id="details" hidden>
+      <label>Radio name<input id="name" maxlength="64" placeholder="e.g. Pioneer 7″"></label>
+      <label>Cars, separated by commas<input id="aliases" maxlength="512" placeholder="Include model years or trim if useful"></label>
+    </div>
+    <div class="row actions">
+      <button type="button" id="reset">Radio default</button>
+      <button type="button" id="forget" class="quiet">Remove</button>
+      <button class="primary">Apply</button>
+    </div>
+  </form>
+</dialog>
+<script type="module" src="dashboard.js"></script>
+</html>

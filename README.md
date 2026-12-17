@@ -86,22 +86,31 @@ CatPlay distribution rights are still outstanding.
 
 ## Try it on Linux
 
-Start with the [development guide](docs/DEVELOPMENT.md) for the Rust, C,
-Python, FFmpeg and Docker prerequisites. The tests need no Pi, car, SD card
-or Apple credentials.
+To try the dashboard in **T3 Code**, run **Dashboard preview** in the
+active worktree and use the **Browser** panel. For a fresh checkout with
+Python 3, Cargo, Rust and a C linker, run the preview directly.
 
 ```sh
 git clone https://github.com/alextac98/tarmac.git
 cd tarmac
-git submodule update --init -- catplay
-./scripts/dev doctor
-./scripts/dev all
+./scripts/dev preview
 ```
 
-For a quicker edit loop, use `./scripts/dev test` for host tests or
-`./scripts/dev screenshots` to render PNGs under `local/dev/screenshots/`.
-Both work without the submodule. The [receiver check](scripts/dev-receiver.sh)
-builds a patched copy of CatPlay in an isolated container.
+Open [the local preview](http://127.0.0.1:8089/). Click or tap the real Slint
+controls, search for a car or radio, or save a custom display with its
+own frame size and margins. Enable **OBD demo** for live sample data.
+Reload to rebuild after editing. Follow the
+[T3 Code walkthrough](docs/DEVELOPMENT.md#interactive-dashboard) to check
+touch input and layout changes.
+
+Use `./scripts/dev test` for host tests or `./scripts/dev screenshots`
+to render PNGs under `local/dev/screenshots/`. All three commands work
+without Docker or the CatPlay submodule. For `./scripts/dev all`, including
+the receiver and update rehearsal, follow [First run](docs/DEVELOPMENT.md#first-run).
+No local check needs a Pi, car, SD card or Apple credentials.
+
+[AGENTS.md](AGENTS.md) maps changes to tests. [CLAUDE.md](CLAUDE.md)
+imports the same instructions for Claude Code.
 
 [Architecture](docs/ARCHITECTURE.md) · [Subaru profile](docs/IMPREZA.md) ·
 [Development guide](docs/DEVELOPMENT.md) · [Maintenance safeguards](docs/MAINTENANCE.md)

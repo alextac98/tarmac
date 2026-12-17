@@ -4,6 +4,16 @@ use tarmac_dashboard_ui::{render_screenshots, run_daemon, state::Paths};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(feature = "browser-preview")]
+    if let [mode, directory] = args.as_slice()
+        && mode == "--browser-preview"
+    {
+        if let Err(error) = tarmac_dashboard_ui::browser_preview::run(directory.as_ref()) {
+            eprintln!("Browser preview failed · {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args == ["--self-test"] {
         if let Err(error) = tarmac_dashboard_ui::self_test() {
             eprintln!("Dashboard self-test failed · {error}");

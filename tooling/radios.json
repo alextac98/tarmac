@@ -1,0 +1,178 @@
+{
+  "standard": [[1280, 720, 0, 0], [800, 480, 0, 0], [1920, 1080, 0, 0]],
+  "radios": [
+    {
+      "id": "generic",
+      "name": "Generic display",
+      "note": "Full-frame samples",
+      "cars": []
+    },
+    {
+      "id": "starlink-116",
+      "name": "Subaru STARLINK 11.6″",
+      "note": "Measured on the 2024 Impreza RS",
+      "modes": [[1920, 1080, 926, 0], [800, 480, 184, 0]],
+      "cars": [
+        ["Subaru Impreza RS", 2024, 2024],
+        ["Subaru Crosstrek", 2024, 2024],
+        ["Subaru Ascent", 2024, 2024],
+        ["Subaru Outback", 2024, 2024],
+        ["Subaru WRX", 2024, 2024]
+      ]
+    },
+    {
+      "id": "uconnect-vp2",
+      "name": "Uconnect VP2 7″",
+      "note": "Fiat Tipo simulator layout",
+      "modes": [[800, 480, 0, 32]],
+      "cars": [
+        ["Fiat Tipo"]
+      ]
+    },
+    {
+      "id": "s5w_m",
+      "name": "Gen5W navigation (S5W_M)",
+      "cars": [
+        ["Genesis G70", 2022, 2026],
+        ["Hyundai Elantra N", 2022, 2026],
+        ["Hyundai Elantra", 2021, 2026],
+        ["Hyundai Elantra Hybrid", 2021, 2026],
+        ["Hyundai IONIQ 5", 2022, 2024],
+        ["Hyundai IONIQ 6", 2023, 2026],
+        ["Hyundai IONIQ Electric", 2020, 2022],
+        ["Hyundai IONIQ Hybrid", 2020, 2022],
+        ["Hyundai IONIQ Plug-in Hybrid", 2020, 2022],
+        ["Hyundai Kona N", 2022, 2023],
+        ["Hyundai Kona", 2022, 2023],
+        ["Hyundai Kona Electric", 2020, 2023],
+        ["Hyundai Palisade", 2020, 2025],
+        ["Hyundai Santa Cruz", 2022, 2024],
+        ["Hyundai Santa Fe", 2021, 2023],
+        ["Hyundai Santa Fe Hybrid", 2021, 2023],
+        ["Hyundai Santa Fe Plug-in Hybrid", 2022, 2023],
+        ["Hyundai Sonata", 2020, 2023],
+        ["Hyundai Sonata Hybrid", 2020, 2023],
+        ["Hyundai Tucson", 2022, 2024],
+        ["Hyundai Tucson Hybrid", 2022, 2024],
+        ["Hyundai Tucson Plug-in Hybrid", 2022, 2024],
+        ["Hyundai Veloster N", 2021, 2022],
+        ["Kia Cadenza", 2020, 2020],
+        ["Kia Carnival", 2022, 2024],
+        ["Kia EV6", 2022, 2024],
+        ["Kia Forte 4-door", 2022, 2024],
+        ["Kia K5", 2021, 2024],
+        ["Kia Niro Electric", 2020, 2026],
+        ["Kia Niro Hybrid", 2020, 2026],
+        ["Kia Niro Plug-in Hybrid", 2020, 2026],
+        ["Kia Seltos", 2021, 2026],
+        ["Kia Sorento", 2021, 2023],
+        ["Kia Sorento Hybrid", 2021, 2024],
+        ["Kia Sorento Plug-in Hybrid", 2022, 2024],
+        ["Kia Soul", 2020, 2025],
+        ["Kia Sportage", 2023, 2025],
+        ["Kia Sportage Hybrid", 2023, 2025],
+        ["Kia Sportage Plug-in Hybrid", 2023, 2025],
+        ["Kia Stinger", 2022, 2023],
+        ["Kia Telluride", 2020, 2025]
+      ]
+    },
+    {
+      "id": "ccnc",
+      "name": "ccNC navigation",
+      "cars": [
+        ["Hyundai IONIQ 5", 2025, 2026],
+        ["Hyundai IONIQ 5 N", 2025, 2026],
+        ["Hyundai IONIQ 6 N", 2026, 2026],
+        ["Hyundai IONIQ 9", 2026, 2026],
+        ["Hyundai Kona", 2024, 2026],
+        ["Hyundai Kona Electric", 2024, 2025],
+        ["Hyundai Palisade", 2026, 2026],
+        ["Hyundai Palisade Hybrid", 2026, 2026],
+        ["Hyundai Santa Cruz", 2025, 2026],
+        ["Hyundai Santa Fe", 2024, 2026],
+        ["Hyundai Santa Fe Hybrid", 2024, 2026],
+        ["Hyundai Sonata", 2024, 2026],
+        ["Hyundai Sonata Hybrid", 2024, 2026],
+        ["Hyundai Tucson", 2025, 2026],
+        ["Hyundai Tucson Hybrid", 2025, 2026],
+        ["Hyundai Tucson Plug-in Hybrid", 2025, 2026],
+        ["Kia Carnival", 2025, 2026],
+        ["Kia Carnival Hybrid", 2025, 2026],
+        ["Kia EV6", 2025, 2026],
+        ["Kia EV6 GT", 2025, 2026],
+        ["Kia EV9", 2024, 2026],
+        ["Kia EV9 GT", 2026, 2026],
+        ["Kia K4", 2025, 2026],
+        ["Kia K5", 2025, 2026],
+        ["Kia Sorento", 2024, 2026],
+        ["Kia Sorento Hybrid", 2025, 2026],
+        ["Kia Sorento Plug-in Hybrid", 2025, 2026],
+        ["Kia Sportage", 2026, 2026],
+        ["Kia Sportage Hybrid", 2026, 2026],
+        ["Kia Sportage Plug-in Hybrid", 2026, 2026]
+      ]
+    },
+    {
+      "id": "d2v",
+      "name": "Display Audio (D2V)",
+      "cars": [
+        ["Hyundai Elantra", 2021, 2022],
+        ["Hyundai Elantra Hybrid", 2022, 2022],
+        ["Hyundai IONIQ Electric", 2021, 2021],
+        ["Hyundai IONIQ Hybrid", 2021, 2021],
+        ["Hyundai IONIQ Plug-in Hybrid", 2021, 2021],
+        ["Hyundai Kona", 2021, 2022],
+        ["Hyundai Kona Electric", 2021, 2022],
+        ["Hyundai Palisade", 2020, 2022],
+        ["Hyundai Santa Cruz", 2022, 2022],
+        ["Hyundai Santa Fe", 2021, 2022],
+        ["Hyundai Santa Fe Hybrid", 2021, 2022],
+        ["Hyundai Santa Fe Plug-in Hybrid", 2021, 2022],
+        ["Hyundai Sonata", 2020, 2022],
+        ["Hyundai Sonata Hybrid", 2020, 2022],
+        ["Hyundai Tucson", 2022, 2022],
+        ["Hyundai Tucson Hybrid", 2022, 2022],
+        ["Hyundai Tucson Plug-in Hybrid", 2022, 2022],
+        ["Hyundai Venue", 2021, 2021],
+        ["Kia Carnival", 2022, 2023],
+        ["Kia Forte 4-door", 2021, 2023],
+        ["Kia K5", 2021, 2022],
+        ["Kia Niro Electric", 2021, 2022],
+        ["Kia Niro Hybrid", 2021, 2022],
+        ["Kia Niro Plug-in Hybrid", 2021, 2023],
+        ["Kia Rio", 2021, 2023],
+        ["Kia Seltos", 2021, 2022],
+        ["Kia Sorento", 2021, 2023],
+        ["Kia Sorento Hybrid", 2021, 2023],
+        ["Kia Soul", 2022, 2022],
+        ["Kia Sportage", 2023, 2023],
+        ["Kia Sportage Hybrid", 2023, 2023],
+        ["Kia Sportage Plug-in Hybrid", 2023, 2023],
+        ["Kia Stinger", 2021, 2021]
+      ]
+    },
+    {
+      "id": "p6",
+      "name": "Genesis P6 navigation",
+      "cars": [
+        ["Genesis Electrified G80", 2023, 2025],
+        ["Genesis Electrified GV70", 2023, 2025],
+        ["Genesis G80", 2021, 2024],
+        ["Genesis GV70", 2022, 2025],
+        ["Genesis GV80", 2021, 2024]
+      ]
+    },
+    {
+      "id": "ccic2",
+      "name": "Genesis ccIC2 navigation",
+      "cars": [
+        ["Genesis Electrified G80", 2026, 2026],
+        ["Genesis Electrified GV70", 2026, 2026],
+        ["Genesis G80", 2025, 2026],
+        ["Genesis GV60", 2026, 2026],
+        ["Genesis GV70", 2026, 2026],
+        ["Genesis GV80", 2025, 2026]
+      ]
+    }
+  ]
+}
