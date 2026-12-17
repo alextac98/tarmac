@@ -207,8 +207,10 @@ uses this exception for a candidate or a device installation.
   The supervisor reads back the image, checks SHA-256, clears only the
   replaced slot's app overrides, persists a receipt and requests activation.
   The device reboots. Cancellation ends before slot writing begins.
-  A failed installer also triggers a reboot to clean up its mounts. If
-  activation stopped before changing the boot order, retry the same release.
+  A failed installer also triggers a reboot to clean up its mounts. The
+  page reports an incomplete installation even after power loss. If the
+  write or activation stopped before the boot order changed, retry the
+  same release.
 - [U-Boot](../os/board/rpi02w/boot.cmd) loads the kernel and DTB from the
   selected SquashFS. A counter of 3 means committed. On a trial it saves
   2 → 1 or 1 → 0 before loading. At 0 it skips the slot. Normal starts
@@ -220,9 +222,11 @@ uses this exception for a candidate or a device installation.
   HTTPS. Two successful health checks precede RAUC mark-good. The browser
   can reconnect after reboot. Once retries are exhausted, the page reports
   the restored OS and the device refuses the failed version and older
-  releases. Publish a higher corrected version. If the receipt is unreadable
-  or recovery cannot be recorded, the verified app still runs. Updates
-  pause until the storage or boot state is repaired and the Pi restarts.
+  releases. Publish a higher corrected version. An unconfirmed trial blocks
+  both update controls even if its receipt is lost. If the receipt is
+  unreadable or recovery cannot be recorded, the verified app still runs.
+  Check free space, `/data/tarmac/os-pending.json` and the boot counters
+  before repairing storage or boot state. Restart on external power.
 - Credentials, settings and pairings are shared. App overrides live under
   `/data/tarmac/app-A` and `app-B`. Shared data changes must remain readable
   by the preceding OS. A rollback does not reverse data migrations. The
@@ -255,6 +259,8 @@ package containing only redistributable data, or use a lab registry fixture.
    trial. Test a broken kernel, missing owner service and failed health
    check. Verify two bounded trials, fallback to the previous working
    generation, the failed-version block and recovery with a newer bundle.
+   Keep USB data disconnected until the trial is resolved. Starting in the
+   car with a pending trial can consume a retry when USB is already active.
    Confirm the hardware watchdog resets a hung trial on a real Pi.
 
 ## Adding another board

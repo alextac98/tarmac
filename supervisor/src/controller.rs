@@ -149,7 +149,7 @@ impl Controller {
         s.os_slot = self.store.booted.as_ref().map(|b| b.slot.name().into());
         s.os_trusted = self.store.os_enabled();
         s.os_preloaded = self.store.bench_bundle().is_some();
-        s.os_result = if self.store.os_pending().exists() {
+        s.os_result = if self.store.os_unresolved() {
             None
         } else {
             fs::read_to_string(self.store.data.join("os-result")).ok()

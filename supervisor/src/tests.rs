@@ -554,13 +554,31 @@ fn trial_preserves_the_fallback_app_and_requires_health_before_commit() {
     f.store.confirm_os(&f).unwrap();
     assert!(f.store.run.join("os-confirmed").is_file());
     assert!(!f.store.os_pending().exists());
+    assert!(!f.store.updates_blocked());
     assert_eq!(fs::read(previous).unwrap(), state);
     f.selected(0);
 }
 
 #[test]
+fn unconfirmed_trial_without_a_receipt_cannot_start_maintenance() {
+    let mut f = system_fixture();
+    f.store.booted = Boot::parse("root=/dev/mmcblk0p3 rauc.slot=B tarmac.boot=trial");
+    fs::write(f.store.data.join("os-result"), "Previous success").unwrap();
+    let msg = f.store.boot_status(boot_order("B A", "1")).unwrap();
+    assert!(msg.contains("automatic recovery"));
+    assert!(f.store.prepare_os().is_err());
+    assert!(f.attempt().is_err());
+    assert!(f.calls.borrow().is_empty());
+    let controller = Controller::new(f.store);
+    let status = controller.status.lock().unwrap();
+    assert!(!status.trusted && !status.os_trusted);
+    assert!(status.os_result.is_none());
+}
+
+#[test]
 fn failed_installer_needs_a_reboot_before_another_update() {
     let f = system_fixture();
+    fs::write(f.store.data.join("os-result"), "Previous success").unwrap();
     f.fault.set("write");
     assert!(f.store.update_os(&f).unwrap_err().contains("Rebooting"));
     assert!(f.store.os_reboot_required());
@@ -569,6 +587,24 @@ fn failed_installer_needs_a_reboot_before_another_update() {
     assert!(f.store.prepare(&f.store.state().unwrap()).is_err());
     assert!(!f.store.os_pending().exists());
     assert_eq!(f.calls.borrow().last().unwrap(), "write");
+    fs::remove_dir_all(&f.store.run).unwrap();
+    fs::create_dir(&f.store.run).unwrap();
+    f.store.boot_status(boot_order("A", "0")).unwrap();
+    let controller = Controller::new(f.store.clone());
+    let result = controller.status.lock().unwrap().os_result.clone().unwrap();
+    assert!(result.contains("1.1.0") && result.contains("Retry"));
+    assert!(!f.store.data.join("os-failed").exists());
+    f.store.update_os(&f).unwrap();
+}
+
+#[test]
+fn unavailable_progress_storage_stops_install_before_slot_write() {
+    let f = system_fixture();
+    fs::create_dir(f.store.data.join("os-result")).unwrap();
+    assert!(f.store.update_os(&f).unwrap_err().contains("free space"));
+    assert!(!f.calls.borrow().iter().any(|op| op == "write"));
+    assert!(!f.store.os_reboot_required());
+    f.selected(0);
 }
 
 fn after_install(fault: &'static str) -> Fixture {
@@ -641,7 +677,10 @@ fn receipt_errors_preserve_the_verified_app_and_pause_updates() {
         let f = after_install("");
         match fault {
             "corrupt" => fs::write(f.store.os_pending(), "{").unwrap(),
-            "write-result" => fs::create_dir(f.store.data.join("os-result")).unwrap(),
+            "write-result" => {
+                fs::remove_file(f.store.data.join("os-result")).unwrap();
+                fs::create_dir(f.store.data.join("os-result")).unwrap();
+            }
             _ => (),
         }
         let msg = f

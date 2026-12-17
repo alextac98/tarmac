@@ -12,11 +12,20 @@ cp bundle/rootfs.squashfs bundle/manifest.raucm "$work/input/"
 image="$work/input/rootfs.squashfs"
 metadata() { unsquashfs -cat "$image" "etc/tarmac/$1"; }
 
-version=$(metadata os-version)
-printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || {
- echo "Set a stable OS_VERSION before building a release." >&2; exit 1
+# Validate the original files before shell substitution strips newlines.
+field() {
+ metadata "$1" > "$work/$1" || return 1
+ LC_ALL=C awk -v pattern="$2" '
+   NR != 1 || $0 !~ pattern { exit 1 }
+   { print }
+   END { if (!NR) exit 1 }
+ ' "$work/$1" || { echo "Invalid image metadata: $1" >&2; return 1; }
 }
-[ "$(metadata board)" = "$BOARD" ]
+version=$(field os-version '^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$')
+board=$(field board '^[a-z0-9-]+$')
+app=$(field version '^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$')
+sequence=$(field sequence '^[0-9]+$')
+[ "$board" = "$BOARD" ]
 if unsquashfs -cat "$image" etc/tarmac/bench.raucb >/dev/null 2>&1; then
  echo "Refusing to sign an image containing a preloaded bench update." >&2
  exit 1
@@ -28,7 +37,7 @@ cmp "$work/input/manifest.raucm" - <<EOF
 [update]
 compatible=tarmac-$BOARD-ab1
 version=$version
-build=$(metadata version):$(metadata sequence)
+build=$app:$sequence
 
 [bundle]
 format=verity

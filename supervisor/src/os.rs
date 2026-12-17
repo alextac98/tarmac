@@ -214,10 +214,15 @@ impl Store {
             || (self.marker().exists() && self.os_pending().exists())
     }
 
+    pub fn os_unresolved(&self) -> bool {
+        // S03trial still reboots an unconfirmed trial if its receipt is lost.
+        self.os_pending().try_exists().unwrap_or(true)
+            || (self.booted.as_ref().is_some_and(|boot| boot.trial)
+                && !self.run.join("os-confirmed").is_file())
+    }
+
     pub fn updates_blocked(&self) -> bool {
-        self.run.join("repair").exists()
-            || self.os_pending().try_exists().unwrap_or(true)
-            || self.os_reboot_required()
+        self.run.join("repair").exists() || self.os_unresolved() || self.os_reboot_required()
     }
 
     pub fn os_enabled(&self) -> bool {
@@ -351,6 +356,14 @@ impl Store {
             }
             ops.service("preflight")?;
             ops.status("Writing the inactive OS slot. Keep power connected.");
+            // Replace any earlier success before RAUC starts. Power loss or
+            // a killed installer can reboot us before an error can be saved.
+            let interrupted = format!(
+                "OS {} installation did not finish. Retry the update.",
+                bundle.update.version
+            );
+            atomic(&self.data.join("os-result"), interrupted.as_bytes())
+                .map_err(|_| "Cannot save OS progress. Check free space.")?;
             // A restarted supervisor must not reuse a slot while a terminated
             // installer is still unwinding its device mapper and loop mounts.
             atomic(&self.run.join("os-writing"), b"1").map_err(|e| e.to_string())?;
@@ -406,7 +419,14 @@ impl Store {
         // verified app selection. Retain the receipt to block more updates.
         Ok(match self.boot_receipt(env) {
             Ok(message) => message.unwrap_or(selected),
-            Err(e) => format!("Updates paused. Check OS recovery and free space. {e}"),
+            Err(e) => {
+                let warning = format!("Updates paused. Check OS recovery and free space. {e}");
+                if selected == "Ready" {
+                    warning
+                } else {
+                    format!("{selected} {warning}")
+                }
+            }
         })
     }
 
@@ -415,6 +435,12 @@ impl Store {
             return Ok(None);
         };
         if boot.trial {
+            if self.receipt().is_err() {
+                return Ok(Some(
+                    "Missing or invalid OS receipt. Keep power connected for automatic recovery."
+                        .into(),
+                ));
+            }
             return Ok(Some("Testing the new OS. Keep power connected.".into()));
         }
         if !self.os_pending().try_exists().map_err(|e| e.to_string())? {
