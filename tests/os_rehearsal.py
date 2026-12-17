@@ -237,6 +237,10 @@ if __name__ == "__main__":
         with guest(slot, "fallback.img", mode=mode) as (run, _, _, _):
             expect(run("fw_printenv -n BOOT_B_LEFT") == left, "wrong persisted trial count")
             expect(run("fw_printenv -n BOOT_A_LEFT") == "3", "lost committed slot A")
+            if mode == "stable":
+                run("tarmac-supervisor boot")
+                run("test -s /data/tarmac/os-failed && test ! -e /data/tarmac/os-pending.json")
+                expect("Restored OS" in run("cat /data/tarmac/os-result"), "missing fallback result")
     print("Booting the installed system with the Pi bootloader")
     with guest("B", "card.img", mode="trial") as (run, _, _, _):
         expect(run("fw_printenv -n BOOT_B_LEFT") == "1", "trial not decremented")

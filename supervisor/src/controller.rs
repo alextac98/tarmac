@@ -149,11 +149,13 @@ impl Controller {
         s.os_slot = self.store.booted.as_ref().map(|b| b.slot.name().into());
         s.os_trusted = self.store.os_enabled();
         s.os_preloaded = self.store.bench_bundle().is_some();
-        s.os_result = fs::read_to_string(self.store.data.join("os-result")).ok();
+        s.os_result = if self.store.os_pending().exists() {
+            None
+        } else {
+            fs::read_to_string(self.store.data.join("os-result")).ok()
+        };
         s.configured = self.store.data.join("station.conf").is_file();
-        s.trusted = !self.store.os_pending().exists()
-            && self.store.key().is_file()
-            && !self.store.run.join("repair").exists();
+        s.trusted = !self.store.updates_blocked() && self.store.key().is_file();
     }
 
     pub fn network(&self, network: Option<Network>) -> Result<()> {
@@ -248,7 +250,7 @@ impl Controller {
                 };
                 this.status(&result.unwrap_or_else(|e| e));
                 this.refresh();
-                if os && this.store.os_pending().exists() {
+                if os && this.store.os_reboot_required() {
                     thread::sleep(Duration::from_secs(3));
                     if let Err(e) = reboot() {
                         this.status(&e);

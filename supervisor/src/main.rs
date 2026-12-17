@@ -14,20 +14,12 @@ fn run() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("boot") => {
             let _lock = store.lock()?;
-            let message = store.boot()?;
-            let message = if !store.run.join("repair").exists() {
-                store.boot_receipt()?.unwrap_or(message)
-            } else {
-                message
-            };
+            let message = store.boot_status(os::boot_env)?;
             atomic(&store.run.join("status.txt"), message.as_bytes()).map_err(|e| e.to_string())
         }
         Some("serve") => {
             let app = Arc::new(Controller::new(store));
-            if app.store.run.join("os-activating").exists()
-                || app.store.run.join("os-writing").exists()
-                || (app.store.os_pending().exists() && app.store.marker().exists())
-            {
+            if app.store.os_reboot_required() {
                 return controller::reboot();
             }
             app.store.resume(&*app)?;

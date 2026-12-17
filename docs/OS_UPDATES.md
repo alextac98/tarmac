@@ -182,34 +182,47 @@ review visibility and make it public, then rerun with the same signed
 files. The Pi has no GitHub credentials. A candidate may remain after a
 failed verification. Owners only see `stable`.
 
+The candidate needs a currently valid signing chain. To compare versions
+after signer renewal, the publisher verifies the previous stable signature
+under the same trust anchor without checking certificate dates. It never
+uses this exception for a candidate or a device installation.
+
 ## Installation and rollback
 
 - The owner starts the operation while parked, on external power and with
   USB data disconnected. The Pi uses the saved network only to fetch a
   single, size-limited bundle. It restores the AP and waits for the
   authenticated browser before touching the inactive slot.
+  The 260-second download deadline includes up to 48 seconds to join Wi-Fi.
+  Allow over 2.2 Mbit/s for a 55 MiB bundle or 5.3 Mbit/s for the 132 MiB
+  limit, plus overhead. An interrupted download restarts from the beginning.
 - The [supervisor](../supervisor/src/os.rs) checks the mounted root and
   rejects a mounted destination. RAUC verifies the signature. The signed
   manifest must target `tarmac-rpi02w-ab1` and contain one verity-protected
-  root image without hooks. The OS version must advance. The included app
-  version and sequence must each meet or exceed the installed values.
+  root image without hooks or custom handlers. The OS version must advance.
+  The app version and sequence must each meet or exceed the installed values.
   Do not ship an OS containing older apps than those already published.
 - [RAUC](../os/board/rpi02w/rootfs-overlay/etc/rauc/system.conf) marks the
   destination unbootable before writing. Automatic activation is disabled.
   The supervisor reads back the image, checks SHA-256, clears only the
   replaced slot's app overrides, persists a receipt and requests activation.
   The device reboots. Cancellation ends before slot writing begins.
+  A failed installer also triggers a reboot to clean up its mounts. If
+  activation stopped before changing the boot order, retry the same release.
 - [U-Boot](../os/board/rpi02w/boot.cmd) loads the kernel and DTB from the
   selected SquashFS. A counter of 3 means committed. On a trial it saves
   2 → 1 or 1 → 0 before loading. At 0 it skips the slot. Normal starts
-  never spend retries. A failed save skips the trial. A boot watchdog and
+  never spend retries. A failed save skips the trial and preserves the
+  receipt for the next start on external power. A boot watchdog and
   an independent user-space deadline cover failures before confirmation.
 - The new supervisor checks the slot and receipt, app processes, sockets,
   dashboard frames, idle USB, Bluetooth, hotspot, local settings and owner
   HTTPS. Two successful health checks precede RAUC mark-good. The browser
-  can reconnect after reboot. On fallback, the page reports the restored
-  OS and the device refuses the failed version and older releases.
-  Publish a higher corrected version.
+  can reconnect after reboot. Once retries are exhausted, the page reports
+  the restored OS and the device refuses the failed version and older
+  releases. Publish a higher corrected version. If the receipt is unreadable
+  or recovery cannot be recorded, the verified app still runs. Updates
+  pause until the storage or boot state is repaired and the Pi restarts.
 - Credentials, settings and pairings are shared. App overrides live under
   `/data/tarmac/app-A` and `app-B`. Shared data changes must remain readable
   by the preceding OS. A rollback does not reverse data migrations. The
@@ -230,6 +243,8 @@ package containing only redistributable data, or use a lab registry fixture.
    Capture versions, `cat /proc/cmdline`, `rauc status` and
    `fw_printenv BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT` over provisioned SSH.
    Check stable boot after several ordinary power cycles.
+   Measure the core clock and projection latency under sustained load.
+   Initializing the mini UART for U-Boot can constrain the Pi's core clock.
 2. Install A → B and B → A from a phone. Verify the current slot, app
    generation, Bluetooth address, saved pairings, USB discovery, certificates
    and owner result after each boot. Confirm app updates still work.

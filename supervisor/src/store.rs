@@ -263,11 +263,7 @@ impl Store {
     }
 
     pub fn prepare(&self, state: &State) -> Result<()> {
-        if self.run.join("repair").exists()
-            || state.pending.is_some()
-            || self.os_pending().exists()
-            || self.run.join("os-activating").exists()
-        {
+        if self.updates_blocked() || state.pending.is_some() {
             return Err("Resolve local recovery before updating.".into());
         }
         if fs::read_link(self.current()).ok() != Some(self.target(state.committed.as_ref())?) {

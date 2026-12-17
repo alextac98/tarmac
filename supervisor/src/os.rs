@@ -107,28 +107,37 @@ impl Boot {
     }
 }
 
+// RAUC 1.13's legacy JSON omits custom installation handlers. Accept only
+// the default installer and the single raw root image in its json-2 output.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Bundle {
+    update: Update,
+    bundle: Protection,
+    images: [Image; 1],
+    #[serde(rename = "manifest-hash")]
+    _hash: String,
+    #[serde(rename = "meta")]
+    _meta: serde::de::IgnoredAny,
+}
+#[derive(Deserialize)]
+struct Update {
     compatible: String,
     version: String,
     build: String,
+}
+#[derive(Deserialize)]
+struct Protection {
     format: String,
-    hooks: Vec<String>,
-    images: [Images; 1],
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Images {
-    rootfs: Image,
-}
-#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct Image {
+    slot_class: String,
     filename: String,
     checksum: String,
     size: u64,
     hooks: Vec<String>,
-    variant: Option<String>,
-    artifact: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -139,6 +148,17 @@ struct Pending {
 
 fn version(value: &str) -> Result<Version> {
     Version::parse(value).map_err(|_| "Invalid software version.".into())
+}
+
+pub fn boot_env(name: &str) -> Result<String> {
+    let result = Command::new("/usr/sbin/fw_printenv")
+        .args(["-n", name])
+        .output()
+        .map_err(|_| "Cannot read boot state.")?;
+    if !result.status.success() {
+        return Err("Cannot read boot state.".into());
+    }
+    Ok(String::from_utf8_lossy(&result.stdout).trim().into())
 }
 
 fn check_image(mut file: File, image: &Image) -> Result<()> {
@@ -188,12 +208,20 @@ impl Store {
             .ok_or("Missing or invalid OS receipt.".into())
     }
 
+    pub fn os_reboot_required(&self) -> bool {
+        self.run.join("os-writing").exists()
+            || self.run.join("os-activating").exists()
+            || (self.marker().exists() && self.os_pending().exists())
+    }
+
+    pub fn updates_blocked(&self) -> bool {
+        self.run.join("repair").exists()
+            || self.os_pending().try_exists().unwrap_or(true)
+            || self.os_reboot_required()
+    }
+
     pub fn os_enabled(&self) -> bool {
-        self.booted.is_some()
-            && self.etc.join("os-ca.pem").is_file()
-            && !self.run.join("repair").exists()
-            && !self.os_pending().exists()
-            && !self.run.join("os-activating").exists()
+        self.booted.is_some() && self.etc.join("os-ca.pem").is_file() && !self.updates_blocked()
     }
 
     pub fn prepare_os(&self) -> Result<()> {
@@ -208,19 +236,18 @@ impl Store {
 
     fn validate_bundle(&self, bytes: &[u8]) -> Result<Bundle> {
         let b: Bundle = serde_json::from_slice(bytes).map_err(|_| "Unexpected RAUC manifest.")?;
-        let v = version(&b.version)?;
+        let v = version(&b.update.version)?;
         let (app, sequence) = b
+            .update
             .build
             .split_once(':')
             .ok_or("Missing app compatibility information.")?;
         let state = self.state()?;
-        let image = &b.images[0].rootfs;
-        if b.compatible != format!("tarmac-{}-ab1", self.board()?)
-            || b.format != "verity"
-            || !b.hooks.is_empty()
+        let image = &b.images[0];
+        if b.update.compatible != format!("tarmac-{}-ab1", self.board()?)
+            || b.bundle.format != "verity"
+            || image.slot_class != "rootfs"
             || !image.hooks.is_empty()
-            || image.variant.is_some()
-            || image.artifact.is_some()
             || image.filename != "rootfs.squashfs"
             || !(1..=128 * 1024 * 1024).contains(&image.size)
             || image.checksum.len() != 64
@@ -316,7 +343,7 @@ impl Store {
             } else {
                 ops.status(&format!(
                     "Reconnect to install OS {} and reboot.",
-                    bundle.version
+                    bundle.update.version
                 ));
             }
             if matches!(ops.connected(false)?, Rejoin::Cancelled) || ops.close_cancellation() {
@@ -327,13 +354,13 @@ impl Store {
             // A restarted supervisor must not reuse a slot while a terminated
             // installer is still unwinding its device mapper and loop mounts.
             atomic(&self.run.join("os-writing"), b"1").map_err(|e| e.to_string())?;
-            let write = ops.write_slot();
+            ops.write_slot()
+                .map_err(|e| format!("{e} Rebooting to recover the installer."))?;
             fs::remove_file(self.run.join("os-writing")).map_err(|e| e.to_string())?;
-            write?;
             ops.status("Reading back the new OS before activation.");
             check_image(
                 File::open(inactive).map_err(|_| "Cannot open the new slot.")?,
-                &bundle.images[0].rootfs,
+                &bundle.images[0],
             )?;
             let next = boot.slot.other();
             // Discard only the replaced slot's app overrides. The fallback
@@ -344,7 +371,7 @@ impl Store {
             }
             let pending = Pending {
                 slot: next,
-                version: bundle.version,
+                version: bundle.update.version,
             };
             ops.service("preflight")?;
             atomic(&self.run.join("os-activating"), b"1").map_err(|e| e.to_string())?;
@@ -370,7 +397,20 @@ impl Store {
         result
     }
 
-    pub fn boot_receipt(&self) -> Result<Option<String>> {
+    pub fn boot_status(&self, env: impl Fn(&str) -> Result<String>) -> Result<String> {
+        let selected = self.boot()?;
+        if self.run.join("repair").exists() {
+            return Ok(selected);
+        }
+        // A damaged receipt or full data partition must not replace the
+        // verified app selection. Retain the receipt to block more updates.
+        Ok(match self.boot_receipt(env) {
+            Ok(message) => message.unwrap_or(selected),
+            Err(e) => format!("Updates paused. Check OS recovery and free space. {e}"),
+        })
+    }
+
+    fn boot_receipt(&self, env: impl Fn(&str) -> Result<String>) -> Result<Option<String>> {
         let Some(boot) = &self.booted else {
             return Ok(None);
         };
@@ -381,16 +421,44 @@ impl Store {
             return Ok(None);
         }
         let pending = self.receipt()?;
-        let message = if boot.slot == pending.slot && self.os_version()? == pending.version {
-            format!("OS {} confirmed.", pending.version)
-        } else {
-            atomic(&self.data.join("os-failed"), pending.version.as_bytes())
-                .map_err(|e| e.to_string())?;
+        version(&pending.version)?;
+        let message = if boot.slot == pending.slot {
+            if self.os_version()? != pending.version {
+                return Err("OS version disagrees with the receipt.".into());
+            }
             format!(
-                "OS {} did not complete. Restored OS {}.",
+                "OS {} confirmed in slot {}.",
                 pending.version,
-                self.os_version()?
+                boot.slot.name()
             )
+        } else {
+            // RAUC removes the destination from BOOT_ORDER before writing.
+            // Activation restores it first in the order, after setting LEFT.
+            let order = env("BOOT_ORDER")?;
+            let left = env(&format!("BOOT_{}_LEFT", pending.slot.name()))?;
+            if order == boot.slot.name() && matches!(left.as_str(), "0" | "2") {
+                format!(
+                    "OS {} was not activated. Retry the update.",
+                    pending.version
+                )
+            } else if order != format!("{} {}", pending.slot.name(), boot.slot.name()) {
+                return Err("Unexpected OS boot order.".into());
+            } else if matches!(left.as_str(), "1" | "2") {
+                // U-Boot may have skipped a trial because saveenv failed.
+                return Ok(Some(
+                    "OS trial still pending. Restart on external power to retry.".into(),
+                ));
+            } else if left == "0" {
+                atomic(&self.data.join("os-failed"), pending.version.as_bytes())
+                    .map_err(|e| e.to_string())?;
+                format!(
+                    "OS {} did not complete. Restored OS {}.",
+                    pending.version,
+                    self.os_version()?
+                )
+            } else {
+                return Err("Unexpected OS trial count.".into());
+            }
         };
         self.complete_os(&message)?;
         Ok(Some(message))
@@ -441,14 +509,10 @@ pub trait SystemOps: Ops {
 impl SystemOps for crate::Controller {
     fn destination(&self, boot: &Boot) -> Result<PathBuf> {
         let device = boot.inactive()?;
-        if !boot.trial || !self.store.os_pending().exists() {
-            let result = Command::new("/usr/sbin/fw_printenv")
-                .args(["-n", &format!("BOOT_{}_LEFT", boot.slot.name())])
-                .output()
-                .map_err(|_| "Cannot read boot state.")?;
-            if !result.status.success() || result.stdout.trim_ascii() != b"3" {
-                return Err("Running OS has not been confirmed.".into());
-            }
+        if (!boot.trial || !self.store.os_pending().exists())
+            && boot_env(&format!("BOOT_{}_LEFT", boot.slot.name()))? != "3"
+        {
+            return Err("Running OS has not been confirmed.".into());
         }
         Ok(device)
     }
@@ -457,7 +521,7 @@ impl SystemOps for crate::Controller {
             .map_err(|_| "Invalid OS download response.")?
     }
     fn info(&self) -> Result<Vec<u8>> {
-        self.store.rauc(&["info", "--output-format=json"], 45)
+        self.store.rauc(&["info", "--output-format=json-2"], 45)
     }
     fn write_slot(&self) -> Result<()> {
         self.store.rauc(&["install"], 180).map(|_| ())

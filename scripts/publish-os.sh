@@ -20,12 +20,31 @@ verify() {
     docker run --rm --network none -v "tarmac-br-$board:/br:ro" \
         -v "$base/ca.pem:/ca.pem:ro" -v "$1:/os.raucb:ro" \
         "${OS_IMAGE:-tarmac-os-build:2025.02.20}" \
-        /br/out/host/bin/rauc --keyring=/ca.pem info --output-format=shell /os.raucb > "$tmp/info"
+        sh -eu -c '
+            export PATH=/br/out/host/bin:$PATH
+            if [ "$1" = prior ]; then
+                # Only the version comparison may outlive its signing leaf.
+                rauc --keyring=/ca.pem info --no-check-time --output-format=shell /os.raucb
+                exit
+            fi
+            rauc --keyring=/ca.pem info --output-format=shell /os.raucb
+            # Host RAUC lacks json-2 and shell output omits custom handlers.
+            # Check the signed verity manifest itself before pushing any bytes.
+            rauc --keyring=/ca.pem extract-signature /os.raucb /tmp/cms
+            openssl cms -verify -binary -inform DER -in /tmp/cms -CAfile /ca.pem \
+                -purpose any -out /tmp/manifest
+            grep "^[[:space:]]*\\[" /tmp/manifest > /tmp/groups
+            printf "%s\\n" "[update]" "[bundle]" "[image.rootfs]" | cmp /tmp/groups -
+        ' verify "${2:-candidate}" > "$tmp/info"
     grep -Fxq "RAUC_MF_COMPATIBLE='tarmac-$board-ab1'" "$tmp/info"
     grep -Fxq "RAUC_MF_FORMAT='verity'" "$tmp/info"
     grep -Fxq "RAUC_MF_IMAGES='1'" "$tmp/info"
     grep -Fxq "RAUC_IMAGE_NAME_0='rootfs.squashfs'" "$tmp/info"
     grep -Fxq "RAUC_IMAGE_CLASS_0='rootfs'" "$tmp/info"
+    grep -Fxq "RAUC_MF_HOOKS=''" "$tmp/info"
+    grep -Fxq "RAUC_IMAGE_HOOKS_0=''" "$tmp/info"
+    grep -Fxq "RAUC_IMAGE_ARTIFACT_0=''" "$tmp/info"
+    grep -Fxq "RAUC_IMAGE_VARIANT_0=''" "$tmp/info"
     sed -nE "s/^RAUC_MF_VERSION='([0-9]+\\.[0-9]+\\.[0-9]+)'$/\\1/p" "$tmp/info" > "$tmp/version"
     [[ -s "$tmp/version" ]]
 }
@@ -59,7 +78,7 @@ if grep -Fxq stable "$tmp/tags"; then
     current=$(oras resolve "$package:stable")
     if [[ $current != "$digest" ]]; then
         tarmac-release pull-os "$board" "$current" "$tmp/prior"
-        verify "$tmp/prior/os.raucb"
+        verify "$tmp/prior/os.raucb" prior
         prior=$(cat "$tmp/version")
         [[ $prior != "$version" && $(printf '%s\n' "$prior" "$version" | sort -V | tail -1) == "$version" ]] || {
             echo "OS version must advance from $prior" >&2; exit 1
