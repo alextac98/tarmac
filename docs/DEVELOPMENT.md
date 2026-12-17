@@ -244,7 +244,7 @@ tools and the Inter font license.
 
 ## Compatibility
 
-Tarmac uses its own development version. The hotspot and Bluetooth names
+Tarmac tracks its own [version](../VERSION). The hotspot and Bluetooth names
 default to `Tarmac`. Saved names take precedence. Android Auto discovery
 and the USB and MTP manufacturer and product names also identify Tarmac.
 The original device serial strings, local paths, service names and build

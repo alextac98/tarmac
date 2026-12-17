@@ -9,8 +9,10 @@ initial enrollment the phone needs only a browser.
 | Check only, Update apps | `ghcr.io/alextac98/tarmac-app:stable` | Only the apps on installation |
 | Update OS and reboot | `ghcr.io/alextac98/tarmac-os-rpi02w:stable` | The entire Pi |
 
-**Development status** — No public release is available yet. Validate the
-image on an isolated bench before using it in a car.
+**Release status** — Tarmac 0.1.0 is a source release. The phone updater
+cannot install GitHub source archives. Neither registry channel has a
+public update yet. Validate a [locally built image](../os/README.md)
+on an isolated bench before using it in a car.
 
 ## Once per device
 
