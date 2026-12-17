@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import unittest
 
-OVERLAY = Path(__file__).resolve().parents[1] / "os/board/rpi02w/rootfs-overlay"
+OVERLAY = Path(__file__).resolve().parents[1] / "os/common/rootfs-overlay"
 STUB = r"""#!/bin/sh
 set -eu
 tool=${0##*/}
@@ -44,6 +44,8 @@ case "$tool $*" in
   [ "$FAIL" != dhcp ] || exit 1
   interface=wlan0 ip=192.0.2.2 mask=24 router=192.0.2.1 dns=192.0.2.53 "$T/usr/sbin/tarmac-lease" bound
   ;;
+ "hciconfig hci0") [ "$FAIL" = bluetooth ] || echo 'UP RUNNING' ;;
+ "curl "*"https://"*) [ "$FAIL" = owner ] || echo 'Tarmac login' ;;
  "curl "*) echo "Tarmac settings ready" ;;
 esac
 """
@@ -71,9 +73,11 @@ class MaintenanceTests(unittest.TestCase):
         self.write("run/tarmac/maintenance", "1")
         self.write("data/tarmac/station.conf", "fixture only")
         self.write("events", "")
+        board = (OVERLAY.parents[1] / "board/rpi02w/rootfs-overlay/etc/tarmac-board").read_text()
+        self.write("etc/tarmac-board", board.replace("/dev/", f"{self.root}/dev/"))
         for tool in "cat cut grep mv rm chmod awk true touch flock head wc tr install mkdir ln sed od".split():
             (self.bin / tool).symlink_to(shutil.which(tool))
-        for tool in ("curl nft ip iw wpa_supplicant wpa_cli pidof udhcpc sysctl setsid sleep sync reboot "
+        for tool in ("hciconfig curl nft ip iw wpa_supplicant wpa_cli pidof udhcpc sysctl setsid sleep sync reboot "
                      "hostapd dnsmasq avahi-daemon rfkill modprobe e2fsck mount umount").split():
             self.write("bin/" + tool, STUB).chmod(0o755)
         for svc in "S15usb S30wifi S35web S40dashboard S45radio S50ssh".split():
@@ -85,7 +89,8 @@ class MaintenanceTests(unittest.TestCase):
         source = (OVERLAY / name).read_text()
         # Give the block-device check a regular file. Even the mount and
         # fsck commands are test doubles with no device access.
-        source = source.replace("-b /dev/mmcblk0p4", "-f /dev/mmcblk0p4")
+        source = source.replace('-b "$data_device"', '-f "$data_device"')
+        source = source.replace("-c /dev/", "-f /dev/")
         scoped = re.sub(r"/(run|sys|etc|proc|usr|data|mnt|dev)(?=/)(?!/null)", rf"{self.root}/\1", source)
         self.write("usr/sbin/" + Path(name).name, scoped).chmod(0o755)
 
@@ -361,6 +366,19 @@ exec "{shutil.which("tar")}" -C "$T/data" "$@"
         for path in ["filter", "client", "run/resolv.conf", "run/tarmac/entered", "run/tarmac/station"]:
             self.assertFalse((self.root / path).exists(), path)
 
+    def test_os_preflight_requires_restored_hotspot_watchdog_and_idle_usb(self):
+        self.invoke("preflight", success=False)
+        self.invoke("enter")
+        self.invoke("online")
+        self.invoke("preflight", success=False)
+        self.invoke("offline")
+        self.invoke("preflight")
+        self.write("sys/module/aa_bulk/parameters/usb_online", "Y")
+        self.invoke("preflight", success=False)
+        self.write("sys/module/aa_bulk/parameters/usb_online", "N")
+        (self.run_dir / "watch.pid").unlink()
+        self.invoke("preflight", success=False)
+
     def test_filter_failure_never_attempts_association(self):
         self.invoke("enter")
         self.invoke("online", FAIL="nft", success=False)
@@ -433,6 +451,15 @@ exec "{shutil.which("tar")}" -C "$T/data" "$@"
         self.write("run/carfluxoid-ui/dashboard-800x480.h264", "menu")
         self.write("run/carfluxoid-ui/dashboard-wait-800x480.h264", "wait")
         self.invoke("health")
+        self.invoke("os-health", success=False)
+        self.write("dev/aa_bulk", "")
+        self.write("dev/watchdog0", "")
+        self.write("sys/class/bluetooth/hci0/state", "ready")
+        self.invoke("os-health")
+        self.invoke("os-health", FAIL="bluetooth", success=False)
+        self.invoke("os-health", FAIL="owner", success=False)
+        self.write("run/tarmac/repair", "")
+        self.invoke("os-health", success=False)
         self.write("run/carfluxoid-svc/carfluxoid-dashboard.count", "2")
         self.invoke("health", success=False)
         self.invoke("stop")

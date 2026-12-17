@@ -122,7 +122,7 @@ files unchanged.
 Inspect both choices locally with no service actions.
 
 ```sh
-usb=os/board/rpi02w/rootfs-overlay/etc/init.d/S15usb
+usb=os/common/rootfs-overlay/etc/init.d/S15usb
 sh "$usb" profile profiles/subaru-impreza-rs/usb-profile
 sh "$usb" profile /dev/null
 ```

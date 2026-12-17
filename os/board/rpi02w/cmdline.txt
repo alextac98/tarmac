@@ -1,1 +1,1 @@
-root=/dev/mmcblk0p2 rootfstype=squashfs ro rootwait quiet loglevel=3 logo.nologo vt.global_cursor_default=0 fsck.repair=yes
+quiet

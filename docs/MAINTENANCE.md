@@ -14,7 +14,10 @@ The Pi cannot independently establish either condition.
 | No owner page | Verify the hotspot, address and provisioned owner code. If settings failed, go directly to [recovery](https://172.31.0.2/maintenance). A missing owner code disables the HTTPS listener. |
 | No hotspot after a storage failure | If the filesystem check cannot repair partition four safely, boot leaves it unmounted. Wi-Fi, HTTPS and projection require credentials on that partition. Preserve the card and inspect it offline. |
 | Certificate mismatch | Disconnect. Confirm the device and compare the SHA-256 fingerprint with your saved certificate. Re-provision locally if the device identity was lost. |
-| No trusted release key | Rebuild or replace the image with the correct public key. This cannot be changed from the web UI. |
+| OS controls missing | Save a maintenance network. Check for an A/B image, a trusted OS certificate and an intact update record. Initial enrollment requires a [trusted image](OS_UPDATES.md#enroll-an-existing-pi). |
+| No trusted app key | Use a signed OS release or trusted image containing the correct Ed25519 public key. |
+| OS verification failed | Check the phone clock and signing certificate. A wrong board, altered signature or older OS or bundled app is refused. |
+| OS did not complete | Keep power connected through two attempts and fallback. Sign in to check the slot and version. Ship a higher corrected release. If neither slot boots, preserve the card and restore onto a spare. |
 | Maintenance unavailable | End wireless projection, disconnect USB data and check that the radio, USB driver and hotspot are healthy. An unknown state blocks entry. |
 | Hotspot disappeared | Wait for the network window to close. Rejoin manually. The page can send cancellation only while connected. If the phone never reconnects, installation stops before the trial. |
 | Network or registry error | Check the 2.4 GHz network, password, DHCP, DNS, internet and phone clock. A private or missing package, rate limit or bad signature also leaves the current app in place. |
@@ -22,7 +25,8 @@ The Pi cannot independently establish either condition.
 | Storage full or factory recovery | Preserve the card and inspect partition four offline. Back up private data first. Preserve the update record and selected versions. An invalid record or payload requires local repair or a trusted reimage. |
 
 The current result is available from the signed-in maintenance page and
-`/run/tarmac/status.txt`. The last completed attempt is saved in
+`/run/tarmac/status.txt`. The OS result persists in
+`/data/tarmac/os-result`. The last completed app attempt is saved in
 `/data/tarmac/last-check.json` when storage permits. If key-only SSH was
 provisioned, inspect `/var/log/tarmac-supervisor.log`, the service logs and
 `readlink /run/tarmac/current` on the hotspot. Logs can include device and
@@ -43,22 +47,24 @@ location data. Keep them private. Never share the contents of
   SSID as hex and the derived WPA2 key in a root-only file. Treat this key
   as a password. Forgetting the network removes the file. This does not
   guarantee secure erasure on flash. The access point has its own password.
-- [The service helper](../os/board/rpi02w/rootfs-overlay/usr/sbin/tarmac-services)
+- [The service helper](../os/common/rootfs-overlay/usr/sbin/tarmac-services)
   serializes operations with dashboard requests. The receiver withdraws
   its idle marker before admitting a projection session. Entry requires
   an unattached USB controller, an offline gadget and, when provisioned,
   positive ready and idle markers for the current receiver PID. A separate
   watchdog starts before the receiver is stopped.
-- Before association, [nftables](../os/board/rpi02w/rootfs-overlay/etc/tarmac-station.nft)
+- Before association, [nftables](../os/common/rootfs-overlay/etc/tarmac-station.nft)
   blocks inbound connections and forwarding. External traffic is limited
   to IPv4 DHCP, DNS and HTTPS and their replies. SSH and mDNS stop. There is no
-  simultaneous hotspot or bridging. [DHCP](../os/board/rpi02w/rootfs-overlay/usr/sbin/tarmac-lease)
+  simultaneous hotspot or bridging. [DHCP](../os/common/rootfs-overlay/usr/sbin/tarmac-lease)
   sets a temporary IPv4 address, route and numeric resolver. Station teardown
   removes the client, address, route and resolver before dropping the filter.
-- The network worker has an 85-second deadline including association. This
+- The app network worker has an 85-second deadline including association. This
   leaves 35 seconds to restore the hotspot before the watchdog intervenes. The
   watchdog limits station mode to 120 seconds and the overall maintenance
-  session to eight minutes. A lost lock, newly attached USB or failed
+  session to eight minutes. For the larger OS download these limits are 260
+  seconds for the network worker, five minutes for station mode and 14
+  minutes overall. A lost lock, newly attached USB or failed
   restoration can trigger a reboot. Normal boot always starts in hotspot
   mode. A hardware hang or failed SD card can still prevent recovery.
 
@@ -66,7 +72,8 @@ location data. Keep them private. Never share the contents of
 
 Use a spare card and disposable credentials on an isolated network. Record
 the board, firmware, image checksum and app sequence. Perform this before
-promoting a release for vehicle use.
+promoting a release for vehicle use. Include the [OS boot and power-cut
+checks](OS_UPDATES.md#bench-acceptance) when testing a new system image.
 
 1. Measure cold boot to USB discovery, available RAM and data space. Check
    the US regulatory domain, AP channel, Bluetooth readiness, DHCP, owner

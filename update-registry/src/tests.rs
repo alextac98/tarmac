@@ -29,14 +29,19 @@ impl Transport for Mock {
         out: &mut dyn Write,
     ) -> Result<Response> {
         self.requests.lock().unwrap().push(url.to_owned());
-        let endpoint = format!("{REGISTRY}v2/{PACKAGE}");
-        if url == format!("{REGISTRY}token?service=ghcr.io&scope=repository:{PACKAGE}:pull") {
+        let package = if self.envelope["artifactType"] == "application/vnd.tarmac.os.v1" {
+            "alextac98/tarmac-os-rpi02w"
+        } else {
+            PACKAGE
+        };
+        let endpoint = format!("{REGISTRY}v2/{package}");
+        if url == format!("{REGISTRY}token?service=ghcr.io&scope=repository:{package}:pull") {
             assert_eq!(token, None);
             out.write_all(br#"{"token":"example"}"#).unwrap();
             return Ok(Response::Body { digest: None });
         }
         assert_eq!(token, Some("example"));
-        let (bytes, hash) = if url == format!("{endpoint}/manifests/stable") {
+        let (bytes, hash) = if url.starts_with(&format!("{endpoint}/manifests/")) {
             let bytes = serde_json::to_vec(&self.envelope).unwrap();
             let hash = digest(&bytes);
             (bytes, Some(hash))
@@ -264,6 +269,51 @@ fn failed_download_never_makes_a_file_executable() {
                 entry.unwrap().metadata().unwrap().permissions().mode() & 0o111,
                 0
             );
+        }
+    }
+}
+
+#[test]
+fn os_pull_pins_one_digest_and_rejects_wrong_or_corrupt_layers() {
+    for fault in ["", "corrupt", "title", "extra", "size", "board"] {
+        let dir = TempDir::new().unwrap();
+        let data = b"example signed bundle";
+        let hash = digest(data);
+        let layer = json!({"mediaType":"application/octet-stream","digest":hash,"size":data.len(),"annotations":{"org.opencontainers.image.title":"os.raucb"}});
+        let mut mock = Mock {
+            envelope: json!({"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","artifactType":"application/vnd.tarmac.os.v1","layers":[layer]}),
+            blobs: HashMap::from([(hash.clone(), data.to_vec())]),
+            requests: Arc::default(),
+        };
+        match fault {
+            "corrupt" => mock.blobs.get_mut(&hash).unwrap()[0] ^= 1,
+            "title" => {
+                mock.envelope["layers"][0]["annotations"]["org.opencontainers.image.title"] =
+                    "../escape".into()
+            }
+            "extra" => mock.envelope["layers"] = json!([layer, layer]),
+            "size" => mock.envelope["layers"][0]["size"] = (140 * 1024 * 1024).into(),
+            _ => (),
+        }
+        let board = if fault == "board" {
+            "../unsafe"
+        } else {
+            "rpi02w"
+        };
+        assert_eq!(
+            pull_os(&mock, board, "stable", dir.path()).is_ok(),
+            fault.is_empty(),
+            "{fault}"
+        );
+        if fault.is_empty() {
+            assert_eq!(fs::read(dir.path().join("os.raucb")).unwrap(), data);
+            assert_eq!(mock.requests.lock().unwrap().len(), 3);
+            let pinned = digest(&serde_json::to_vec(&mock.envelope).unwrap());
+            let fresh = TempDir::new().unwrap();
+            assert!(download_os_digest(board, "stable", fresh.path()).is_err());
+            assert!(pull_os(&mock, board, &hash, fresh.path()).is_err());
+            pull_os(&mock, board, &pinned, fresh.path()).unwrap();
+            assert_eq!(fs::read(fresh.path().join("os.raucb")).unwrap(), data);
         }
     }
 }

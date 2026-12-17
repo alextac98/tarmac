@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-USB = ROOT / "os/board/rpi02w/rootfs-overlay/etc/init.d/S15usb"
+USB = ROOT / "os/common/rootfs-overlay/etc/init.d/S15usb"
 PROFILE = ROOT / "profiles/subaru-impreza-rs"
 
 

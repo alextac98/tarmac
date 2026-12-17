@@ -15,6 +15,7 @@ pub type Result<T> = std::result::Result<T, String>;
 
 #[derive(Clone)]
 pub struct Store {
+    pub booted: Option<crate::os::Boot>,
     pub data: PathBuf,
     pub run: PathBuf,
     pub etc: PathBuf,
@@ -67,6 +68,9 @@ fn valid_id(id: &str) -> bool {
 impl Store {
     pub fn system() -> Self {
         Self {
+            booted: fs::read_to_string("/proc/cmdline")
+                .ok()
+                .and_then(|s| crate::os::Boot::parse(&s)),
             data: "/data/tarmac".into(),
             run: "/run/tarmac".into(),
             etc: "/etc/tarmac".into(),
@@ -80,8 +84,17 @@ impl Store {
     pub fn staging(&self) -> PathBuf {
         self.data.join("staging")
     }
+    pub fn slot_dir(&self, slot: crate::os::Slot) -> PathBuf {
+        self.data.join(format!("app-{}", slot.name()))
+    }
+    fn generation(&self) -> PathBuf {
+        self.booted
+            .as_ref()
+            .map(|b| self.slot_dir(b.slot))
+            .unwrap_or_else(|| self.data.clone())
+    }
     pub fn apps(&self) -> PathBuf {
-        self.data.join("apps")
+        self.generation().join("apps")
     }
     pub fn current(&self) -> PathBuf {
         self.run.join("current")
@@ -105,7 +118,7 @@ impl Store {
     }
 
     pub fn state(&self) -> Result<State> {
-        let state = match limited(&self.data.join("state.json"), 4096) {
+        let state = match limited(&self.generation().join("state.json"), 4096) {
             Ok(bytes) => {
                 serde_json::from_slice::<State>(&bytes).map_err(|_| "Invalid update record.")?
             }
@@ -130,7 +143,7 @@ impl Store {
 
     pub fn save(&self, state: &State) -> Result<()> {
         let bytes = serde_json::to_vec(state).map_err(|e| e.to_string())?;
-        atomic(&self.data.join("state.json"), &bytes)
+        atomic(&self.generation().join("state.json"), &bytes)
             .map_err(|e| format!("Cannot persist update state: {e}"))
     }
 
@@ -221,6 +234,14 @@ impl Store {
     /// Recover before starting any service. A full data partition must not prevent boot.
     pub fn boot(&self) -> Result<String> {
         let result = (|| {
+            if self.etc.join("os-version").exists() && self.booted.is_none() {
+                return Err("Unrecognized boot slot.".into());
+            }
+            if !self.generation().is_dir() {
+                fs::create_dir_all(self.generation())
+                    .and_then(|_| File::open(&self.data)?.sync_all())
+                    .map_err(|e| e.to_string())?;
+            }
             let mut state = self.state()?;
             let dir = self.target(state.committed.as_ref())?;
             self.select(&dir)?;
@@ -242,7 +263,11 @@ impl Store {
     }
 
     pub fn prepare(&self, state: &State) -> Result<()> {
-        if self.run.join("repair").exists() || state.pending.is_some() {
+        if self.run.join("repair").exists()
+            || state.pending.is_some()
+            || self.os_pending().exists()
+            || self.run.join("os-activating").exists()
+        {
             return Err("Resolve local recovery before updating.".into());
         }
         if fs::read_link(self.current()).ok() != Some(self.target(state.committed.as_ref())?) {

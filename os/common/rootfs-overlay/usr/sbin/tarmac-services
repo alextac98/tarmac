@@ -52,20 +52,32 @@ ap_ready() {
   ip -4 addr show dev wlan0 | grep -q 'inet 172\.31\.0\.2/24 '
 }
 
+require_watchdog() {
+ watch_pid=$(cat "$run/watch.pid") || fail 'Maintenance watchdog missing'
+ case "$watch_pid" in ''|0|*[!0-9]*) fail 'Invalid watchdog PID' ;; esac
+ kill -0 "$watch_pid" 2>/dev/null || fail 'Maintenance watchdog stopped'
+}
+
 watch() {
  # Detached from the HTTP worker and its process group. Give an unexpectedly
  # restarted supervisor a short chance to resume, then cold boot into AP-only
  # recovery. A stuck worker cannot extend either monotonic deadline.
  [ "$(cat "$run/entered" 2>/dev/null)" = "$1" ] || exit 0
  start=$(uptime_s)
+ station_limit=120
+ overall_limit=480
+ if [ -f "$run/os-update" ]; then
+  station_limit=300
+  overall_limit=840
+ fi
  unlocked=0
  echo "$$" > "$run/watch.pid"
  while [ "$(cat "$run/entered" 2>/dev/null)" = "$1" ]; do
   now=$(uptime_s)
-  [ "$((now - start))" -lt 480 ] || break
+  [ "$((now - start))" -lt "$overall_limit" ] || break
   if [ -s "$run/station" ]; then
    since=$(cat "$run/station" 2>/dev/null || echo "$now")
-   [ "$((now - since))" -lt 120 ] || break
+   [ "$((now - since))" -lt "$station_limit" ] || break
   fi
   if flock -n "$run/maintenance.lock" true; then
    unlocked=$((unlocked + 1))
@@ -97,13 +109,13 @@ enter() {
   sleep 0.1
   i=$((i + 1))
  done
- kill -0 "$(cat "$run/watch.pid")"
+ require_watchdog
  "$init/S45radio" stop
 }
 
 online() {
  [ -s "$run/entered" ] && [ ! -e "$run/station" ] && [ -s "$station" ] || fail 'No maintenance network configured'
- kill -0 "$(cat "$run/watch.pid")"
+ require_watchdog
  usb_idle || fail 'Disconnect USB data'
  uptime_s > "$run/station"
  # No client mode without the filter. Even an AP address reused on the
@@ -230,6 +242,19 @@ case "${1:-}" in
  stop) stop_apps 8>&- ;;
  start) start_apps 8>&- ;;
  health) health 8>&- ;;
+ preflight)
+  [ -f "$run/entered" ] && [ ! -e "$run/station" ] || fail 'Not in offline maintenance'
+  require_watchdog
+  usb_idle && ap_ready || fail 'Disconnect USB and restore the hotspot'
+  ;;
+ os-health)
+  [ ! -e "$run/repair" ] && [ -c /dev/aa_bulk ] && [ -c /dev/watchdog0 ] || fail 'Device unavailable'
+  [ -d /sys/class/bluetooth/hci0 ] && pidof bluetoothd >/dev/null || fail 'Bluetooth unavailable'
+  hciconfig hci0 | grep -q 'UP RUNNING'
+  health 8>&-
+  # The request stays on the local AP address and contains no credentials.
+  curl -q -kfsS --max-time 2 https://172.31.0.2/maintenance | grep -q 'Tarmac'
+  ;;
  leave) leave 8>&- ;;
  *) exit 2 ;;
 esac

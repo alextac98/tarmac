@@ -250,6 +250,8 @@ and the USB and MTP manufacturer and product names also identify Tarmac.
 The original device serial strings, local paths, service names and build
 variables remain stable for compatibility. The [Tarmac OS guide](../os/README.md)
 covers the Buildroot image, including the supervisor and signed update path.
+The [ARM64 OS rehearsal](OS_UPDATES.md#rehearse-locally-before-publication)
+uses a built image and a signed test bundle to exercise RAUC under QEMU.
 The [Pi OS systemd guide](INSTALL.md) is for development only. The
 [release guide](RELEASING.md) describes offline signing and stable promotion.
 

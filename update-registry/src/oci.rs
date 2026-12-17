@@ -21,11 +21,12 @@ const RESERVE: u64 = 16 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Oci {
+struct Oci<const N: usize> {
     schema_version: u8,
     media_type: String,
     artifact_type: String,
-    layers: [Layer; 6],
+    #[serde(bound(deserialize = "[Layer; N]: Deserialize<'de>"))]
+    layers: [Layer; N],
 }
 
 #[derive(Deserialize)]
@@ -46,7 +47,7 @@ fn digest(data: &[u8]) -> String {
     format!("sha256:{}", hex(&sha256(data)))
 }
 
-impl Oci {
+impl<const N: usize> Oci<N> {
     fn layer(&self, name: &str) -> Result<&Layer> {
         let layer = self
             .layers
@@ -172,16 +173,23 @@ fn read_layer(http: &dyn Transport, token: &str, layer: &Layer, max: u64) -> Res
     Ok(bytes)
 }
 
-fn resolve(http: Box<dyn Transport>, key: &Path, reference: &str, floor: u64) -> Result<Candidate> {
+fn snapshot<const N: usize>(
+    http: &dyn Transport,
+    package: &str,
+    reference: &str,
+    artifact: &str,
+) -> Result<(Oci<N>, String)>
+where
+    for<'de> [Layer; N]: Deserialize<'de>,
+{
     #[derive(Deserialize)]
     struct Auth {
         token: String,
     }
-    let trusted = public_key(key)?;
     let mut response = Vec::new();
     transport::get(
-        http.as_ref(),
-        &format!("{REGISTRY}token?service=ghcr.io&scope=repository:{PACKAGE}:pull"),
+        http,
+        &format!("{REGISTRY}token?service=ghcr.io&scope=repository:{package}:pull"),
         None,
         16 * 1024,
         &mut response,
@@ -197,20 +205,73 @@ fn resolve(http: Box<dyn Transport>, key: &Path, reference: &str, floor: u64) ->
         return Err("Invalid anonymous registry token".into());
     }
     response.clear();
-    let url = format!("{REGISTRY}v2/{PACKAGE}/manifests/{reference}");
-    let reported = transport::get(http.as_ref(), &url, Some(&token), 64 * 1024, &mut response)?;
+    let url = format!("{REGISTRY}v2/{package}/manifests/{reference}");
+    let reported = transport::get(http, &url, Some(&token), 64 * 1024, &mut response)?;
     let actual = digest(&response);
     if reported.as_ref() != Some(&actual) || (reference != "stable" && actual != reference) {
         return Err("Registry manifest digest mismatch".into());
     }
-    let oci: Oci =
+    let oci: Oci<N> =
         serde_json::from_slice(&response).map_err(|_| "Malformed Tarmac OCI manifest")?;
     if oci.schema_version != 2
-        || oci.artifact_type != ARTIFACT
+        || oci.artifact_type != artifact
         || oci.media_type != "application/vnd.oci.image.manifest.v1+json"
     {
         return Err("Unexpected OCI artifact type".into());
     }
+    Ok((oci, token))
+}
+
+/// Download one immutable bundle into a private directory. The registry digest
+/// detects transport errors. Only RAUC can authorize installation.
+pub fn download_os(board: &str, dir: &Path) -> Result<()> {
+    pull_os(&Curl::for_os(), board, "stable", dir)
+}
+
+/// Release tooling must exercise the same anonymous fetch as an owner before
+/// changing the stable tag. Never resolve the candidate by a mutable tag.
+pub fn download_os_digest(board: &str, reference: &str, dir: &Path) -> Result<()> {
+    if !reference.strip_prefix("sha256:").is_some_and(valid_hash) {
+        return Err("Expected an OCI SHA-256 digest".into());
+    }
+    pull_os(&Curl::for_os(), board, reference, dir)
+}
+
+fn pull_os(http: &dyn Transport, board: &str, reference: &str, dir: &Path) -> Result<()> {
+    if board.is_empty()
+        || board.len() > 32
+        || !board
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err("Invalid board identifier".into());
+    }
+    let package = format!("alextac98/tarmac-os-{board}");
+    let (oci, token) = snapshot::<1>(http, &package, reference, "application/vnd.tarmac.os.v1")?;
+    let layer = oci.layer("os.raucb")?;
+    if !(1..=132 * 1024 * 1024).contains(&layer.size) || free_space(dir)? < layer.size + RESERVE {
+        return Err("Invalid OS bundle size or insufficient space.".into());
+    }
+    let url = format!("{REGISTRY}v2/{package}/blobs/{}", layer.digest);
+    let mut file = create(dir, "os.raucb")?;
+    transport::get(http, &url, Some(&token), layer.size, &mut file)?;
+    file.sync_all().map_err(|_| "Cannot persist OS download.")?;
+    drop(file);
+    let mut file = File::open(dir.join("os.raucb")).map_err(|_| "Missing OS download.")?;
+    let mut hash = openssl::hash::Hasher::new(openssl::hash::MessageDigest::sha256())
+        .map_err(|_| "SHA256 unavailable.")?;
+    let size = std::io::copy(&mut file, &mut hash).map_err(|_| "Cannot read OS download.")?;
+    if size != layer.size
+        || format!("sha256:{}", hex(&hash.finish().map_err(|_| "Hash error.")?)) != layer.digest
+    {
+        return Err("Corrupt OS download.".into());
+    }
+    Ok(())
+}
+
+fn resolve(http: Box<dyn Transport>, key: &Path, reference: &str, floor: u64) -> Result<Candidate> {
+    let trusted = public_key(key)?;
+    let (oci, token) = snapshot::<6>(http.as_ref(), PACKAGE, reference, ARTIFACT)?;
     let data = read_layer(http.as_ref(), &token, oci.layer(MANIFEST)?, MANIFEST_LIMIT)?;
     let signature = read_layer(http.as_ref(), &token, oci.layer(SIGNATURE)?, 64)?;
     let manifest = authenticated(&trusted, &data, &signature)?;

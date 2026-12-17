@@ -63,26 +63,26 @@ Music → Offer only uncompressed music (PCM)**, save and reconnect CarPlay.
 Check **Phone audio** to see what the phone actually sent. Turn the option
 off and reconnect if audio stops or video becomes less smooth.
 
-## Signed app updates
+## Signed updates from your phone
 
-After a [one-time Tarmac OS install](os/README.md), park, use stable external
-power and disconnect USB data. Join the **Tarmac** hotspot and open
-[Software updates](https://tarmac.local/maintenance) on your phone.
-Choose **Check only** or **Update to latest stable**. The Pi briefly leaves its hotspot to fetch
-a signed release from GitHub Container Registry, then restores the hotspot
-before trying the new version. Rejoin it and keep the page open during the
-health check. An interrupted or failed trial returns to the committed app.
+After a [one-time A/B image install](os/README.md), park, use stable external
+power and disconnect USB data. Join **Tarmac**, open
+[Software updates](https://tarmac.local/maintenance) and save a 2.4 GHz
+WPA2 network with internet access. Rejoin Tarmac when the hotspot returns.
 
-Docker builds four native ARM64 applications. An independent supervisor and
-recovery page stay on the read-only OS. Ordinary driving stays offline.
-The kernel, USB driver and OS still require a trusted image replacement.
+- **Update apps** replaces the four bridge applications together. The
+  supervisor stays up and restores the previous set if the trial fails.
+- **Update OS and reboot** installs a signed RAUC bundle in the other slot.
+  The kernel, device tree, USB driver, supervisor and apps move together.
+  Leave power connected through the boot checks. Sign in again to see
+  which OS and slot are running. U-Boot allows two attempts before fallback.
 
-**Development build.** No Tarmac release has been published. Images without
-a pinned release key refuse downloads. Hardware validation and review of
-CatPlay distribution rights are still outstanding.
+**Development status** — No release has been published. Each update channel
+requires its own trust material in the initial image. Physical Pi validation
+and review of distribution rights are still outstanding.
 
-[Update from a phone](docs/REMOTE_UPDATES.md) · [Recovery and bench tests](docs/MAINTENANCE.md) ·
-[Sign and publish a release](docs/RELEASING.md)
+[Phone instructions](docs/REMOTE_UPDATES.md) · [Recovery](docs/MAINTENANCE.md) ·
+[Publish apps](docs/RELEASING.md) · [Build and publish the OS](docs/OS_UPDATES.md)
 
 ## Try it on Linux
 

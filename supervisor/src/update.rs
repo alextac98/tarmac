@@ -169,6 +169,8 @@ impl Store {
             return Ok(());
         }
         let _lock = self.lock()?;
+        let _ = fs::remove_file(self.run.join("os-update"));
+        let _ = fs::remove_file(self.bundle());
         if !["entered", "station", "apps-stopped"]
             .iter()
             .any(|p| self.run.join(p).exists())
@@ -196,6 +198,23 @@ impl Store {
             candidate.stage(&self.staging())?;
         }
         Ok(release)
+    }
+}
+
+pub fn kill_with_parent(cmd: &mut Command) {
+    // A restarted supervisor may immediately reuse staging. Terminate the
+    // writer if its parent disappears, including a death before prctl.
+    let parent = std::process::id() as libc::pid_t;
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::getppid() != parent {
+                return Err(std::io::Error::from_raw_os_error(libc::ECHILD));
+            }
+            Ok(())
+        });
     }
 }
 
@@ -237,7 +256,8 @@ pub fn service(action: &str) -> Result<()> {
         "online" => 48,
         "offline" | "leave" => 30,
         "enter" | "stop" | "start" => 15,
-        "health" => 4,
+        "health" | "preflight" => 4,
+        "os-health" => 9,
         _ => return Err("Unknown system operation.".into()),
     };
     let mut cmd = Command::new("/usr/sbin/tarmac-services");

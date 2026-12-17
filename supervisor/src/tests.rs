@@ -32,6 +32,7 @@ impl Fixture {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path();
         let store = Store {
+            booted: None,
             data: path.join("data"),
             run: path.join("run"),
             factory: path.join("factory"),
@@ -383,4 +384,213 @@ fn no_replay_by_sequence_or_semver() {
             )
             .is_err()
     );
+}
+
+use crate::os::{Boot, Slot, SystemOps};
+
+fn system_fixture() -> Fixture {
+    let mut f = Fixture::new();
+    f.store.booted = Boot::parse("root=/dev/mmcblk0p2 ro rauc.slot=A tarmac.boot=stable");
+    for (name, value) in [
+        ("board", "rpi02w"),
+        ("os-version", "1.0.0"),
+        ("os-ca.pem", "public test certificate"),
+    ] {
+        fs::write(f.store.etc.join(name), value).unwrap();
+    }
+    f.store.boot().unwrap();
+    f
+}
+
+impl SystemOps for Fixture {
+    fn destination(&self, boot: &Boot) -> Result<std::path::PathBuf> {
+        self.event("destination")?;
+        Ok(self.store.data.join(boot.slot.other().name()))
+    }
+    fn fetch_os(&self, _: Instant) -> Result<()> {
+        fs::write(self.store.bundle(), "test download").unwrap();
+        self.event("os-download")
+    }
+    fn info(&self) -> Result<Vec<u8>> {
+        self.event("info")?;
+        let hash = openssl::sha::sha256(b"image");
+        let digest: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+        let mut json = serde_json::json!({
+            "compatible":"tarmac-rpi02w-ab1","version":"1.1.0","format":"verity",
+            "build":"1.0.2:2","hooks":[],"images":[{"rootfs":{"filename":"rootfs.squashfs","checksum":digest,"size":5,"hooks":[]}}]
+        });
+        match self.fault.get() {
+            "board" => json["compatible"] = "another-board".into(),
+            "replay" => json["version"] = "1.0.0".into(),
+            "sequence" => json["build"] = "1.0.2:0".into(),
+            "app" => json["build"] = "0.1.0:2".into(),
+            "hook" => json["hooks"] = serde_json::json!(["install-check"]),
+            "large" => json["images"][0]["rootfs"]["size"] = (129 * 1024 * 1024).into(),
+            _ => (),
+        }
+        Ok(json.to_string().into_bytes())
+    }
+    fn write_slot(&self) -> Result<()> {
+        self.event("write")?;
+        fs::write(
+            self.store.data.join("B"),
+            if self.fault.get() == "corruption" {
+                "wrong"
+            } else {
+                "image"
+            },
+        )
+        .unwrap();
+        Ok(())
+    }
+    fn activate(&self) -> Result<()> {
+        assert!(self.store.os_pending().is_file());
+        assert!(!self.store.slot_dir(Slot::B).exists());
+        self.event("activate")
+    }
+    fn mark_good(&self) -> Result<()> {
+        self.event("mark-good")
+    }
+}
+
+#[test]
+fn preloaded_trial_requires_trust_and_owner_but_no_uplink() {
+    for fault in ["info", "board", "rejoin", "preflight", ""] {
+        let f = system_fixture();
+        fs::remove_file(f.store.data.join("station.conf")).unwrap();
+        fs::write(f.store.data.join("bench.raucb"), b"untrusted").unwrap();
+        assert!(f.store.prepare_os().is_err());
+        let preload = f.store.etc.join("bench.raucb");
+        fs::write(&preload, b"fixture").unwrap();
+        f.fault.set(fault);
+        assert_eq!(f.store.update_os(&f).is_ok(), fault.is_empty());
+        let calls = f.calls.borrow();
+        assert!(!calls.iter().any(|c| c == "online" || c == "os-download"));
+        assert!(calls.iter().any(|c| c == "info"));
+        assert_eq!(calls.iter().any(|c| c == "activate"), fault.is_empty());
+        assert_eq!(fs::read(preload).unwrap(), b"fixture");
+    }
+}
+
+#[test]
+fn os_install_requires_verified_inactive_slot_and_a_fresh_owner() {
+    for fault in [
+        "destination",
+        "enter",
+        "time",
+        "online",
+        "os-download",
+        "info",
+        "board",
+        "large",
+        "hook",
+        "sequence",
+        "app",
+        "replay",
+        "rejoin",
+        "preflight",
+        "write",
+        "corruption",
+        "cancel",
+    ] {
+        let f = system_fixture();
+        f.attempt().unwrap();
+        f.calls.borrow_mut().clear();
+        if fault == "cancel" {
+            f.cancel_at.set("rejoin");
+        } else {
+            f.fault.set(fault);
+        }
+        assert!(f.store.update_os(&f).is_err(), "{fault}");
+        assert!(!f.store.os_pending().exists(), "{fault}");
+        assert!(!f.store.bundle().exists());
+        let calls = f.calls.borrow();
+        assert!(!calls.contains(&"activate".to_owned()), "{fault}");
+        if !matches!(fault, "write" | "corruption") {
+            assert!(!calls.contains(&"write".to_owned()), "{fault}");
+        }
+        if fault == "os-download" {
+            assert!(calls.ends_with(&["offline".into(), "leave".into()]));
+        }
+        f.selected(1);
+    }
+}
+
+#[test]
+fn trial_preserves_the_fallback_app_and_requires_health_before_commit() {
+    let mut f = system_fixture();
+    f.attempt().unwrap();
+    let previous = f.store.slot_dir(Slot::A).join("state.json");
+    let state = fs::read(&previous).unwrap();
+    fs::create_dir_all(f.store.slot_dir(Slot::B)).unwrap();
+    fs::write(f.store.slot_dir(Slot::B).join("state.json"), b"stale").unwrap();
+    f.store.update_os(&f).unwrap();
+    assert!(f.store.prepare_os().is_err());
+    assert!(f.store.prepare(&f.store.state().unwrap()).is_err());
+    assert!(f.store.confirm_os(&f).is_err());
+    fs::remove_dir_all(&f.store.run).unwrap();
+    fs::create_dir(&f.store.run).unwrap();
+    f.store.booted = Boot::parse("root=/dev/mmcblk0p3 rauc.slot=B tarmac.boot=trial");
+    f.store.boot().unwrap();
+    assert!(f.store.confirm_os(&f).is_err()); // mismatched OS version
+    fs::write(f.store.etc.join("os-version"), "1.1.0").unwrap();
+    f.fault.set("os-health");
+    assert!(f.store.confirm_os(&f).is_err());
+    assert!(!f.calls.borrow().iter().any(|op| op == "mark-good"));
+    f.fault.set("mark-good");
+    assert!(f.store.confirm_os(&f).is_err());
+    assert!(f.store.os_pending().exists());
+    assert!(!f.store.run.join("os-confirmed").exists());
+    f.store.confirm_os(&f).unwrap();
+    assert!(f.store.run.join("os-confirmed").is_file());
+    assert!(!f.store.os_pending().exists());
+    assert_eq!(fs::read(previous).unwrap(), state);
+    f.selected(0);
+}
+
+#[test]
+fn boot_resolves_interrupted_activation_and_quarantines_failed_release() {
+    for fault in ["activate", ""] {
+        let f = system_fixture();
+        f.attempt().unwrap();
+        f.fault.set(fault);
+        assert_eq!(f.store.update_os(&f).is_ok(), fault.is_empty());
+        fs::remove_dir_all(&f.store.run).unwrap();
+        fs::create_dir(&f.store.run).unwrap();
+        f.store.boot().unwrap();
+        assert!(
+            f.store
+                .boot_receipt()
+                .unwrap()
+                .unwrap()
+                .contains("Restored OS 1.0.0")
+        );
+        assert!(!f.store.os_pending().exists());
+        f.selected(1);
+        f.calls.borrow_mut().clear();
+        assert!(
+            f.store
+                .update_os(&f)
+                .unwrap_err()
+                .contains("failed its boot trial")
+        );
+        assert!(!f.calls.borrow().iter().any(|op| op == "write"));
+    }
+}
+
+#[test]
+fn os_rejects_ambiguous_boot_and_missing_trust() {
+    for args in [
+        "",
+        "rauc.slot=A tarmac.boot=trial",
+        "root=x rauc.slot=B rauc.slot=A tarmac.boot=stable",
+        "root=x rauc.slot=C tarmac.boot=stable",
+        "root=x rauc.slot=B tarmac.boot=unknown",
+    ] {
+        assert!(Boot::parse(args).is_none());
+    }
+    let f = system_fixture();
+    fs::remove_file(f.store.etc.join("os-ca.pem")).unwrap();
+    assert!(f.store.update_os(&f).is_err());
+    assert!(f.calls.borrow().is_empty());
 }
