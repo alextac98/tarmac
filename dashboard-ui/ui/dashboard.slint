@@ -375,6 +375,7 @@ export component DashboardWindow inherits Window {
     in property <string> night-status: "Auto";
     in property <string> display-status: "800 × 480";
     in property <string> web-url: "tarmac.local";
+    private property <bool> ssh-settings: root.web-url == "";
     in property <string> notice: "";
     in property <string> update-status: "";
     in property <bool> maintenance-active: false;
@@ -686,7 +687,8 @@ export component DashboardWindow inherits Window {
             x: (parent.width - 800px) / 2 + (root.static-wait ? 44px : 320px);
             y: (parent.height - 480px) / 2 + 405px;
             width: root.static-wait ? 712px : 436px;
-            text: "Settings · https://" + root.web-url + (root.static-wait ? "" : "  ·  " + root.version-text);
+            text: (root.ssh-settings ? "Settings via SSH · See Network" : "Settings · https://" + root.web-url)
+                + (root.static-wait ? "" : "  ·  " + root.version-text);
             font-size: root.static-wait ? 16px : 13px;
             color: Palette.muted;
             horizontal-alignment: root.static-wait ? center : right;
@@ -1048,7 +1050,7 @@ export component DashboardWindow inherits Window {
                         QuickCard {
                             height: (parent.height - 20px) / 3;
                             title: "System";
-                            subtitle: "Status and updates";
+                            subtitle: root.ssh-settings ? "Status and settings" : "Status and updates";
                             icon-tint: Palette.amber;
                             icon-bg: Palette.amber-bg;
                             icon-commands: "M 2 12 H 7 L 10 4 L 14 20 L 17 12 H 22";
@@ -1288,7 +1290,8 @@ export component DashboardWindow inherits Window {
                         padding-left: 12px; padding-right: 12px; alignment: space-between;
                         Text {
                             text: root.maintenance-active ? root.update-status
-                                : root.notice != "" ? root.notice : "Settings & updates · https://" + root.web-url;
+                                : root.notice != "" ? root.notice
+                                : root.ssh-settings ? "Settings via SSH · See Network" : "Settings & updates · https://" + root.web-url;
                             font-size: 12px;
                             font-weight: root.notice != "" ? 600 : 400;
                             color: root.notice != "" ? Palette.accent : Palette.muted;
@@ -2562,7 +2565,7 @@ export component DashboardWindow inherits Window {
                     }
                 }
 
-                // Bottom Row: 2 Real Scannable QR Code Cards (Wi-Fi Auto-Join + Web Admin)
+                // Hotspot access and platform-specific settings instructions
                 HorizontalLayout {
                     vertical-stretch: 1;
                     spacing: 12px;
@@ -2630,7 +2633,7 @@ export component DashboardWindow inherits Window {
                         }
                     }
 
-                    // QR CODE 2: WEB PORTAL & SIMULATOR
+                    // Raspberry Pi OS exposes settings only through loopback.
                     Rectangle {
                         horizontal-stretch: 1;
                         border-radius: 16px;
@@ -2638,7 +2641,38 @@ export component DashboardWindow inherits Window {
                         border-width: 1px;
                         border-color: Palette.border;
 
+                        if root.ssh-settings: VerticalLayout {
+                            padding: 14px;
+                            spacing: 7px;
+                            alignment: center;
+
+                            Text {
+                                text: "2. Settings via SSH";
+                                font-size: 18px;
+                                font-weight: 700;
+                                color: Palette.accent;
+                            }
+                            Text {
+                                text: "On your computer, run this with your Pi username.";
+                                font-size: 13px;
+                                color: Palette.muted;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: "ssh -N -L 127.0.0.1:8080:127.0.0.1:80 pi@172.31.0.2";
+                                font-size: 14px;
+                                color: Palette.ink;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: "Open http://127.0.0.1:8080 there.";
+                                font-size: 13px;
+                                color: Palette.muted;
+                                wrap: word-wrap;
+                            }
+                        }
                         HorizontalLayout {
+                            visible: !root.ssh-settings;
                             padding: 14px;
                             spacing: 14px;
                             alignment: start;
@@ -2757,15 +2791,15 @@ export component DashboardWindow inherits Window {
                         horizontal-stretch: 1;
                         label: "WI-FI HOTSPOT";
                         value: root.wifi-name;
-                        hint: "https://" + root.web-url;
+                        hint: root.ssh-settings ? "Settings via SSH" : "https://" + root.web-url;
                         accent-color: Palette.accent;
                     }
                 }
 
                 QuickCard {
                     height: 68px;
-                    title: "Parked maintenance";
-                    subtitle: root.update-status;
+                    title: root.ssh-settings ? "Settings via SSH" : "Parked maintenance";
+                    subtitle: root.ssh-settings ? "Tap for port forwarding instructions." : root.update-status;
                     icon-commands: "M 12 3 L 12 15 M 7 10 L 12 15 L 17 10 M 4 16 L 4 20 L 20 20 L 20 16";
                     icon-tint: root.maintenance-active ? Palette.amber : Palette.accent;
                     icon-bg: root.maintenance-active ? Palette.amber-bg : Palette.accent-bg;

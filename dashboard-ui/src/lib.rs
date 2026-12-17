@@ -182,6 +182,16 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     ui.set_alert_flash_subtitle(flash.subtitle.into());
 }
 
+// Pi OS runs loopback-only settings. Tarmac OS also installs the HTTPS
+// supervisor, including on older images without mDNS.
+fn settings_host(supervisor: bool, mdns: bool) -> &'static str {
+    match (supervisor, mdns) {
+        (false, _) => "",
+        (true, false) => "172.31.0.2",
+        (true, true) => "tarmac.local",
+    }
+}
+
 fn refresh_qr_codes(ui: &DashboardWindow, ctrl: &DashboardController) {
     // Never read live hotspot credentials in desktop previews or PNGs.
     let wifi_payload = if ctrl.dry_run {
@@ -194,7 +204,9 @@ fn refresh_qr_codes(ui: &DashboardWindow, ctrl: &DashboardController) {
         ui.set_qr_wifi_image(m.to_slint_image(4));
         ui.set_has_qr_wifi(true);
     }
-    if let Some(m) = qr::QrMatrix::encode(&format!("https://{}", ui.get_web_url())) {
+    ui.set_has_qr_web(false);
+    let host = ui.get_web_url();
+    if !host.is_empty() && let Some(m) = qr::QrMatrix::encode(&format!("https://{host}")) {
         ui.set_qr_web_image(m.to_slint_image(5));
         ui.set_has_qr_web(true);
     }
@@ -893,10 +905,11 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
     let dirty = Rc::new(RefCell::new(true));
 
     let ui = DashboardWindow::new().map_err(|e| format!("DashboardWindow::new: {e}"))?;
-    // A signed dashboard update can also run on an older, IP-only OS.
-    if std::env::var("TARMAC_MDNS").as_deref() != Ok("1") {
-        ui.set_web_url("172.31.0.2".into());
-    }
+    let host = settings_host(
+        Path::new("/usr/sbin/tarmac-supervisor").is_file(),
+        std::env::var("TARMAC_MDNS").as_deref() == Ok("1"),
+    );
+    ui.set_web_url(host.into());
     if let Some(logo) = load_logo_image(&paths.settings) {
         ui.set_car_logo(logo);
         ui.set_has_car_logo(true);
@@ -1157,7 +1170,6 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         }
     }
 
-    refresh_qr_codes(&ui, &ctrl);
     let mut pixel_buf = Vec::new();
     let shots = [
         ("01_home_night.png", "home", false, "800 480 0 0"),
@@ -1175,12 +1187,19 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         ("13_sport.png", "corsa", false, "800 480 0 0"),
         ("14_trip.png", "voyage", false, "800 480 0 0"),
         ("15_diagnostics.png", "sante", false, "800 480 0 0"),
+        ("16_network_pi_os.png", "network", false, "800 480 0 0"),
+        ("17_network_ip.png", "network", false, "800 480 0 0"),
         ("attente-800x480.png", "home", true, "800 480 0 0"),
         ("attente-1280x720.png", "home", true, "1280 720 0 0"),
         ("attente-1920x1080.png", "home", true, "1920 1080 0 0"),
     ];
 
     for (filename, page, waiting, geometry) in shots {
+        let host = settings_host(!filename.ends_with("_pi_os.png"), !filename.ends_with("_ip.png"));
+        ui.set_web_url(host.into());
+        if page == "network" {
+            refresh_qr_codes(&ui, &ctrl);
+        }
         ctrl.display = DisplayGeometry::parse(geometry).expect("screenshot geometry");
         if matches!(page, "corsa" | "voyage" | "sante") {
             ctrl.active_page = "perf".into();
@@ -1331,6 +1350,19 @@ mod display_tests {
     fn render_and_tap_after_resolution_switches() {
         let window = init_headless_window().unwrap();
         let ui = DashboardWindow::new().unwrap();
+        let preview = DashboardController::new(Paths::default(), true);
+        for (supervisor, mdns, host) in [
+            (true, false, "172.31.0.2"),
+            (false, false, ""),
+            (false, true, ""),
+            (true, true, "tarmac.local"),
+        ] {
+            ui.set_web_url(settings_host(supervisor, mdns).into());
+            refresh_qr_codes(&ui, &preview);
+            assert_eq!(ui.get_web_url(), host);
+            assert_eq!(ui.get_has_qr_web(), supervisor);
+            assert!(ui.get_has_qr_wifi());
+        }
         let mut buf = Vec::new();
         ui.on_navigate({
             let weak = ui.as_weak();
