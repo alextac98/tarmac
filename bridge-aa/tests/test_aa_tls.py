@@ -1,0 +1,652 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Exercise AA discovery and the dashboard-to-phone switch over simulated USB."""
+
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shlex
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import tty
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tooling"))
+from waiting_iphone_config import Reader, Writer, escape, nals, unescape
+
+# Native POC type 0, before the bridge's rewrite. 480p is the captured iPhone
+# SPS from video_config.c. HD fixtures model the same fields at 30 fps.
+PHONE_SPS = {
+    "800x480": "2764001fac131450320f69b80868303682211960",
+    "1280x720": "2764001fac13145014016e9b8086830368221196",
+    "1920x1080": "27640028ac1314501e0089f966e021a0c0da08846580",
+}
+START = bytes.fromhex("00000001")
+
+
+def phone_frame(size, idr):
+    """Put a 13-bit POC back into a real aligned IDR, retaining its CABAC data."""
+    raw = unescape(idr[1:])
+    r, w = Reader(raw), Writer()
+    for _ in range(3):  # first_mb, slice_type, PPS ID
+        w.ue(r.ue())
+    w.u(12, r.u(12))
+    w.ue(r.ue())  # idr_pic_id
+    w.u(13, 0)
+    w.u(2, r.u(2))  # reference marking
+    w.se(r.se())  # QP delta
+    mode = r.ue()
+    w.ue(mode)
+    if mode != 1:
+        w.se(r.se())
+        w.se(r.se())
+    while len(w.bits) % 8:
+        w.u(1, 1)
+    payload = escape(w.bytes() + raw[(r.i + 7) // 8:])
+    return START + bytes.fromhex(PHONE_SPS[size]) + START + bytes.fromhex("28ee3cb0") + START + idr[:1] + payload
+
+
+class AndroidAutoTLS(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.master, slave = pty.openpty()
+        self.addCleanup(os.close, self.master)
+        self.addCleanup(os.close, slave)
+        tty.setraw(slave)
+        self.device = os.ttyname(slave)
+
+    def start(self, directory, subaru=False):
+        (self.root / "usb_online").write_text("Y")
+        mire = ROOT / "assets/mire.h264"
+        args = shlex.split(os.environ["AA_PHONE_TEST_COMMAND"])
+        args.extend(["--raw", self.device, directory / "test-cert.pem", directory / "test-key.pem", mire])
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AA_")}
+        env.update(AA_TEST_USB_STATE_DIR=str(self.root), AA_USB_FAST_READ="1",
+                   AA_VIDEO_SOCKET=str(self.root / "video.sock"), AA_DASHBOARD_DIR=str(self.root),
+                   AA_SESSION_TRACE=str(self.root / "session.log"),
+                   AA_SETTINGS_FILE=str(self.root / "options.txt"))
+        if subaru:
+            env.update(AA_MTP_DISCOVERY="1", AA_VIDEO_RESUME_IN_PLACE="1")
+            (self.root / "accessory_active").write_text("Y")
+        self.child = subprocess.Popen(args, stderr=subprocess.PIPE, env=env)
+        self.addCleanup(self.stop)
+        self.send(bytes.fromhex("0001 0001 0007"))
+        self.assertEqual(self.receive(0, 3), bytes.fromhex("0002 0001 0007 0000"))
+
+    def stop(self):
+        if self.child.poll() is None:
+            self.child.kill()
+        self.child.wait(timeout=5)
+        self.child.stderr.close()
+
+    def send(self, data, flags=3, channel=0):
+        frame = struct.pack(">BBH", channel, flags, len(data)) + data
+        self.assertEqual(os.write(self.master, frame), len(frame))
+
+    def read_exact(self, count):
+        data = bytearray()
+        while len(data) < count:
+            if not select.select([self.master], [], [], 5)[0]:
+                self.child.kill()
+                self.fail("AA read timed out\n" + self.child.communicate(timeout=5)[1].decode())
+            data.extend(os.read(self.master, count - len(data)))
+        return bytes(data)
+
+    def receive(self, channel, flags):
+        ch, fl, length = struct.unpack(">BBH", self.read_exact(4))
+        self.assertEqual((ch, fl), (channel, flags))
+        return self.read_exact(length)
+
+    def test_missing_pair_fails_after_version(self):
+        self.start(self.root)
+        self.assertNotEqual(self.child.wait(timeout=5), 0)
+        self.assertIn(b"Certificate:", self.child.stderr.read())
+
+    def discover(self, subaru=False, with_input=False, with_night=False, with_audio=False):
+        if "AA_TEST_TLS_DIR" in os.environ:
+            directory = Path(os.environ["AA_TEST_TLS_DIR"]).resolve()
+        else:
+            directory = self.root
+            subprocess.run([
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-days", "1", "-subj", "/CN=AA fixture",
+                "-keyout", directory / "test-key.pem", "-out", directory / "test-cert.pem",
+            ], check=True, capture_output=True)
+        self.start(directory, subaru)
+
+        # The mock display trusts only the test certificate, with no DNS name on USB.
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        context.load_verify_locations(cafile=str(directory / "test-cert.pem"))
+        incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        client = context.wrap_bio(incoming, outgoing)
+        while True:
+            try:
+                client.do_handshake()
+                break
+            except ssl.SSLWantReadError:
+                if outgoing.pending:
+                    self.send(b"\x00\x03" + outgoing.read())
+                flight = self.receive(0, 3)
+                self.assertEqual(flight[:2], b"\x00\x03")
+                incoming.write(flight[2:])
+        self.assertEqual(client.version(), "TLSv1.2")
+        self.send(bytes.fromhex("0004 0800"))  # AUTH_COMPLETE
+        incoming.write(self.receive(0, 11))
+        self.assertEqual(client.read(), b'\x00\x05\x22\x06Tarmac\x2a\x06Tarmac')
+
+        # Offer the same video configurations used in video_config.c.
+        self.video_channel = 1 if with_input else 2
+        discovery = bytes.fromhex(f"0006 0a1a 08{self.video_channel:02x} 1a16 0803 2207 0803 1002 189e07 2205 0801 18b801 2202 0802")
+        if with_input:
+            discovery += bytes.fromhex("0a1d 0802 2219 0a0b 5457587e7f818004848004 120a 08a006 10c203 1801 2000")
+        if with_night:
+            discovery += bytes.fromhex("0a08 0806 1204 0a02 080a")
+        if with_audio:
+            # Stereo PCM16 at 48 kHz, the Subaru's primary media offer.
+            discovery += bytes.fromhex("0a12 0803 1a0e 0801 1003 1a08 0880f702 1010 1802")
+        client.write(discovery)
+        self.send(outgoing.read(), flags=11)
+        for ch in ([1, 2] if with_input else [2]) + ([3] if with_audio else []) + ([6] if with_night else []):
+            incoming.write(self.receive(ch, 15))
+            self.assertEqual(client.read(), bytes.fromhex(f"0007 0800 10{ch:02x}"))
+        if with_input:
+            client.write(bytes.fromhex("0008 0800"))
+            self.send(outgoing.read(), 15, channel=2)
+            incoming.write(self.receive(2, 11))
+            self.assertEqual(client.read()[:2], bytes.fromhex("8002"))
+            client.write(bytes.fromhex("8003 0800"))
+            self.send(outgoing.read(), 11, channel=2)
+        if with_night:
+            client.write(bytes.fromhex("0008 0800"))
+            self.send(outgoing.read(), 15, channel=6)
+            incoming.write(self.receive(6, 11))
+            self.assertEqual(client.read(), bytes.fromhex("8001 080a 1000"))
+        return client, incoming, outgoing
+
+    def test_stereo_pcm_through_encrypted_radio_channel(self):
+        client, incoming, outgoing = self.discover(True, with_audio=True)
+
+        def send(ch, message, flags=11):
+            client.write(bytes.fromhex(message))
+            self.send(outgoing.read(), flags, channel=ch)
+
+        def read(ch):
+            incoming.write(self.receive(ch, 11))
+            return client.read(16384)
+
+        send(3, "0008 0800", 15)
+        self.assertEqual(read(3), bytes.fromhex("8000 0801"))
+        send(3, "8003 0802 1018 1800")
+        self.wait_for_event("AUDIO_READY window=24")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as audio:
+            audio.connect(str(self.root / "video.sock.audio"))
+            audio.settimeout(2)
+            audio.send(bytes(1408))
+            self.assertEqual(read(0), bytes.fromhex("0012 0801"))
+            send(0, "0013 0801 1000")
+            self.wait_for_event("AUDIO_FOCUS state=1 granted")
+            # Exercise small PCM packets, decoded AAC blocks and full queued datagrams.
+            frames = 0
+            for count in (352, 1024, 1920, 352):
+                pcm = b"".join(struct.pack("<hh", i - 32768, 32767 - i) for i in range(count))
+                audio.send(pcm)
+                if not frames:
+                    self.assertEqual(read(3), bytes.fromhex("8001 0801 1000"))
+                packet = read(3)
+                self.assertEqual(packet[:2], bytes(2))
+                self.assertEqual(packet[10:], pcm)
+                timestamp = int.from_bytes(packet[2:10], "big")
+                if not frames:
+                    origin = timestamp
+                self.assertEqual(timestamp - origin, frames * 1_000_000 // 48000)
+                frames += count
+                send(3, "8004 0801 1001")
+
+    def test_radio_appearance_before_and_after_phone_connects(self):
+        night = self.root / "video.sock.night"
+        night.write_text("1\n")
+        client, _, outgoing = self.discover(True, True, with_night=True)
+        self.assertFalse(night.exists(), "a previous AA session left a stale reading")
+
+        def report(mode):
+            client.write(bytes.fromhex(f"8003 5202 08{mode:02x}"))
+            self.send(outgoing.read(), 11, channel=6)
+
+        report(0)
+        self.wait_for_event("AA_NIGHT_MODE night=0 forwarded=0")
+        self.assertEqual(night.read_text(), "0\n")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as receiver:
+            receiver.bind(str(self.root / "video.sock.touch"))
+            receiver.settimeout(3)
+            for mode in (1, 0):
+                report(1 - mode)  # Duplicate sample must not generate another command.
+                report(mode)
+                self.assertEqual(receiver.recv(16), bytes([0x26, mode]))
+                self.assertEqual(night.read_text(), f"{mode}\n")
+
+    def wait_for_event(self, event, count=1):
+        deadline = time.monotonic() + 5
+        while (self.root / "session.log").read_text().count(event) < count:
+            if time.monotonic() >= deadline:
+                self.fail(f"timed out waiting for {event}")
+            time.sleep(0.01)
+
+    def check_handoff(self, size, index, retry_setup=False, window=1):
+        fixture = (ROOT / f"assets/waiting/attente-{size}.h264").read_bytes()
+        (self.root / f"dashboard-{size}.h264").write_bytes(fixture)
+        cap = 0 if size == "1920x1080" else size.split("x")[1]
+        (self.root / "options.txt").write_text(f"max_resolution={cap}\n")
+        subaru = index in (0, 1)
+        if retry_setup:
+            # A previous session measured visible-area coordinates.
+            (self.root / "touch-v1-1920x1080-926x0-800x450.txt").write_text("124 869 360 1798\n")
+        client, incoming, outgoing = self.discover(subaru, retry_setup or window == 4)
+        display = self.root / "video.sock.display"
+        geometry = ["1920 1080 926 0", "800 480 184 0", "1280 720 0 0"][index]
+        self.assertEqual(display.read_text(), geometry + (" 800 450" if retry_setup or window == 4 else " 0 0") + "\n")
+
+        def send_video(message, flags=11):
+            client.write(bytes.fromhex(message))
+            self.send(outgoing.read(), flags, channel=self.video_channel)
+
+        def read_video():
+            incoming.write(self.receive(self.video_channel, 11))
+            return client.read()
+
+        def picture():
+            data = bytearray()
+            total = None
+            while True:
+                channel, flags, length = struct.unpack(">BBH", self.read_exact(4))
+                self.assertEqual(channel, self.video_channel)
+                self.assertIn(flags, (8, 10) if data else (9, 11))
+                if flags == 9:
+                    total, = struct.unpack(">I", self.read_exact(4))
+                incoming.write(self.read_exact(length))
+                data.extend(client.read(16384))
+                if flags & 2:
+                    break
+            if total is not None:
+                self.assertEqual(len(data), total)
+            self.assertEqual(data[:2], bytes(2))
+            return data[10:]  # skip message ID and timestamp
+
+        send_video("0008 0800", 15)
+        self.assertEqual(read_video(), bytes.fromhex("8000 0803"))
+        send_video(f"8003 0802 10{window:02x}")
+        self.assertEqual(read_video(), bytes.fromhex(f"8001 0801 10{index:02x}"))
+        self.assertEqual(read_video(), bytes.fromhex("8007 1001"))
+        send_video("8008 0801")
+        session = 1
+
+        def resume(bounce=False):
+            nonlocal session
+            self.assertEqual(read_video(), bytes.fromhex("8002"))  # STOP
+            if bounce:
+                # The Subaru can briefly grant focus, then revoke it 3 ms later.
+                send_video("8008 0801 1000")
+                time.sleep(.003)
+                send_video("8008 0802 1000")
+                self.wait_for_event("VIDEO_FOCUS native", 2)
+                self.assertFalse(select.select([self.master], [], [], .32)[0])
+            send_video("8008 0801 1000")
+            session += 1
+            self.assertEqual(read_video(), bytes.fromhex(f"8001 08{session:02x} 10{index:02x}"))
+
+        def ack(count=1):
+            send_video(f"8004 08{session:02x} 10{count:02x}")
+
+        initial = read_video()
+        self.assertEqual(initial[:2], b"\x00\x01")
+        menu = picture()
+        idrs = [n for n in nals(fixture) if n[0] & 31 == 5]
+        self.assertEqual(menu, START + idrs[0])
+        if retry_setup:
+            # System sits 52 px from the visible left edge at y=410. The
+            # very first press overlaps the advertised 800x450 grid.
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ui:
+                ui.bind(str(self.root / "input.sock"))
+                ui.settimeout(3)
+                for action in (0, 1):
+                    client.write(bytes.fromhex(f"8001 1a09 0a05 0834 109a03 18{action:02x}"))
+                    self.send(outgoing.read(), 11, channel=2)
+                    self.assertEqual(ui.recv(16), struct.pack("<BHH", action, 515, 410))
+            (self.root / "input.sock").unlink()
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as control, \
+             socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as live:
+            control.sendto(b"\x05", str(self.root / "video.sock.control"))
+            # The menu drains live video. Wait for the control event before
+            # delivering the only phone keyframe on the independent socket.
+            self.wait_for_event("CARPLAY_WAITING")
+            marker = self.root / "video.sock.streaming"
+            self.assertFalse(marker.exists())
+            if retry_setup:
+                (self.root / f"dashboard-wait-{size}.h264").write_bytes(fixture)
+                ack()
+                self.assertEqual(read_video(), initial)
+                self.assertEqual(picture(), START + idrs[0])
+                # Unsuccessful RTSP attempts send session-end events without
+                # ever opening a screen. They cannot reset the AA decoder.
+                for _ in range(4):
+                    control.sendto(b"\x04", str(self.root / "video.sock.control"))
+                self.assertFalse(select.select([self.master], [], [], 0.15)[0],
+                                 "failed setup sent video before the outstanding ACK")
+                send_video("8008 0802")  # Home swallows the outstanding ACK
+                self.wait_for_event("VIDEO_FOCUS native")
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as empty:
+                    empty.connect(str(self.root / "video.sock"))  # EOF before first video
+                resume()
+                self.assertEqual(read_video(), initial)
+                self.assertEqual(picture(), START + idrs[1])
+                self.wait_for_event("VIDEO_FOCUS_FRAME source=waiting")
+                for _ in range(4):
+                    control.sendto(b"\x04", str(self.root / "video.sock.control"))
+                ack()
+                self.assertEqual(picture(), START + idrs[0])  # next IDR, no extra config
+                self.wait_for_event("VIDEO_FOCUS_ACK", 2)
+                self.assertFalse(marker.exists())
+                trace = (self.root / "session.log").read_text()
+                self.assertNotIn("CARPLAY_DISCONNECTED", trace)
+                self.assertEqual(trace.count("TX codec_config"), 3)
+                self.assertIn("AA_TOUCH_DISPLAY input=800x450 canvas=1920x1080", trace)
+                # Press and release Back to menu via the encrypted input channel.
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ui:
+                    ui.bind(str(self.root / "input.sock"))
+                    ui.settimeout(3)
+                    for action in (0, 1):  # Back at visible (209, 757)
+                        client.write(bytes.fromhex(f"8001 1a0a 0a06 08d101 10f505 18{action:02x}"))
+                        self.send(outgoing.read(), 11, channel=2)
+                        self.assertEqual(ui.recv(16), struct.pack("<BHH", 0x80 | action, 672, 757))
+                    self.wait_for_event("AA_CALIBRATION state=loaded saved=1")
+                control.sendto(b"\x08", str(self.root / "video.sock.control"))
+                self.wait_for_event("CARPLAY_WAIT_CANCELLED")
+                ack()
+                self.assertEqual(read_video(), initial)
+                self.assertEqual(picture(), START + idrs[1])
+                control.sendto(b"\x05", str(self.root / "video.sock.control"))
+                self.wait_for_event("CARPLAY_WAITING", 2)
+            live.connect(str(self.root / "video.sock"))
+            payload = phone_frame(size, idrs[0])
+            live.sendall(struct.pack(">IQ", len(payload), 0) + payload)
+            ack()
+            # A decoder retaining the first configuration must see identical
+            # parameter sets, and the original slice must survive the round trip.
+            self.assertEqual(read_video(), initial)
+            self.assertEqual(picture(), menu)
+
+            self.wait_for_event("CARPLAY_FIRST_FRAME")
+            self.assertTrue(marker.exists())
+            if retry_setup:
+                # A late teardown from the previous attempt must not close live.
+                control.sendto(b"\x04", str(self.root / "video.sock.control"))
+
+            if window == 4:
+                control.sendto(struct.pack(">BBBI", 0x31, 2, 2, 48000), str(self.root / "video.sock.control"))
+                # Fill the Subaru's real window. Native Home can swallow all
+                # four ACKs and the queued fifth picture must be drained.
+                other = phone_frame(size, idrs[1])
+                for sample, expected in ((other, idrs[1]), (payload, idrs[0]), (other, idrs[1])):
+                    live.sendall(struct.pack(">IQ", len(sample), 0) + sample)
+                    self.assertEqual(picture(), START + expected)
+                live.sendall(struct.pack(">IQ", len(payload), 0) + payload)
+                self.assertFalse(select.select([self.master], [], [], 0.1)[0])
+                self.wait_for_event("VIDEO_ACK_STALL unacked=4 window=4")
+                metrics = self.root / "video.sock.rate"
+                data = json.loads(metrics.read_text())
+                self.assertEqual((data["fps"], data["phone"], data["sent"]), (30, 4, 4))
+                self.assertEqual(data["bytes"], 2 * (len(payload) + len(other)))
+                self.assertGreater(data["full_ms"], 1000)
+                self.assertEqual((data["codec"], data["hz"], data["channels"]), (2, 48000, 2))
+
+            # Native Home may swallow the last ACK. The Subaru simulation
+            # grants focus again but never replies to a second SETUP.
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as touch:
+                touch.bind(str(self.root / "video.sock.touch"))
+                touch.settimeout(3)
+                if window == 4:
+                    control.sendto(bytes([19]), str(self.root / "video.sock.control"))
+                    self.assertEqual(touch.recv(16), b"\x10")
+                    self.assertFalse(select.select([self.master], [], [], .05)[0])
+                send_video("8008 0802")
+                if subaru:
+                    resume(bounce=window == 4)
+                else:
+                    send_video("8008 0801")
+                    self.assertEqual(read_video(), bytes.fromhex("8000 0803"))
+                    send_video("8003 0802 1001")
+                    self.assertEqual(read_video(), bytes.fromhex(f"8001 0801 10{index:02x}"))
+                    self.assertEqual(read_video(), bytes.fromhex("8007 1001"))
+                    send_video("8008 0801")
+                self.assertEqual(touch.recv(16), b"\x10")
+                if window == 4:
+                    self.assertFalse(metrics.exists())
+                if index == 0:
+                    # A static phone may miss the first request and send nothing.
+                    self.assertEqual(touch.recv(16), b"\x10")
+                if index == 1:
+                    # A completely silent phone should give way to an actual
+                    # waiting screen. A later IDR can still recover the stream.
+                    (self.root / f"dashboard-wait-{size}.h264").write_bytes(fixture)
+                    self.assertEqual(initial, read_video())
+                    self.assertEqual(menu, picture())
+                    self.assertIn("VIDEO_RESUME_WAITING", (self.root / "session.log").read_text())
+                    self.assertFalse(marker.exists())
+                    ack()
+                # A stale delta frame must not reach the newly focused decoder.
+                delta = START + b"\x41\x80"
+                for data in (delta, payload):
+                    live.sendall(struct.pack(">IQ", len(data), 0) + data)
+                self.assertEqual(initial, read_video())
+                self.assertEqual(menu, picture())
+                if index == 1:
+                    self.wait_for_event("CARPLAY_FIRST_FRAME", 2)
+                self.assertTrue(marker.exists())
+                trace = (self.root / "session.log").read_text()
+                self.assertEqual("VIDEO_RESETUP" in trace, not subaru)
+                self.assertEqual("VIDEO_RESUME_PENDING" in trace, subaru)
+                self.assertIn("VIDEO_RESUME_IDR", trace.split("VIDEO_FOCUS native")[-1])
+                if window == 4:
+                    self.wait_for_event("VIDEO_FOCUS_FRAME source=phone")
+                    # An empty ACK does not establish progress after returning.
+                    send_video("8004 0801 1001")  # stale session
+                    self.wait_for_event("VIDEO_STALE_ACK session=1")
+                    ack(0)
+                    self.wait_for_event("RX video ack n=3")
+                    self.assertEqual((self.root / "session.log").read_text().count("VIDEO_FOCUS_ACK"), 1)
+                    ack()
+                    self.wait_for_event("VIDEO_FOCUS_ACK", 2)
+                    trace = (self.root / "session.log").read_text()
+                    self.assertEqual(trace.count("VIDEO_ACK_STALL"), 1)
+                    self.assertEqual(trace.count("VIDEO_FOCUS_ACK"), 2)
+                    self.assertIn("VIDEO_FOCUS_ACK", trace.split("VIDEO_FOCUS native")[-1])
+                    self.assertIn("VIDEO_RATE ", trace)
+                    # The parked owner's manual restart renegotiates once.
+                    # It also works when the radio never sends another CONFIG.
+                    for reply in (True, False):
+                        control.sendto(bytes([11]), str(self.root / "video.sock.control"))
+                        self.assertEqual(read_video(), bytes.fromhex("8002"))
+                        self.assertEqual(read_video(), bytes.fromhex("8000 0803"))
+                        if reply:
+                            send_video("8003 0802 1004")
+                        session += 1
+                        self.assertEqual(read_video(), bytes.fromhex(f"8001 08{session:02x} 1000"))
+                        self.assertEqual(touch.recv(16), b"\x10")
+                        live.sendall(struct.pack(">IQ", len(payload), 0) + payload)
+                        self.assertEqual(read_video(), initial)
+                        self.assertEqual(menu, picture())
+                        ack()
+                    self.wait_for_event("VIDEO_SETUP_TIMEOUT")
+                    send_video("8003 0802 1004")  # late CONFIG
+                    self.assertFalse(select.select([self.master], [], [], .12)[0])
+                if retry_setup:
+                    # Phone HID uses the same canvas after Home. Try both
+                    # legacy overrides, visible fine tuning and a reset.
+                    for code, mode, expected in (
+                        ([13], "grid", (672, 757)), ([14], "video", (280, 315)),
+                        ([15, 125], "visible", (768, 315)), ([12], "auto", (743, 315)),
+                    ):
+                        control.sendto(bytes(code), str(self.root / "video.sock.control"))
+                        self.wait_for_event(f"AA_TOUCH_MAP mode={mode} detected=0")
+                        for action in (0, 2, 1):
+                            client.write(bytes.fromhex(f"8001 1a0a 0a06 089802 10bb02 18{action:02x}"))
+                            self.send(outgoing.read(), 11, channel=2)
+                            self.assertEqual(touch.recv(16), struct.pack("<BHH", action != 1, *expected))
+                    self.wait_for_event("AA_TOUCH_MAP mode=visible detected=0 shift=488")
+            if retry_setup or window == 4:
+                if window == 4:
+                    # A partial next picture must never leak into the menu.
+                    live.sendall(struct.pack(">IQ", len(payload), 0) + payload[:53])
+                live.close()
+                self.wait_for_event("CARPLAY_DISCONNECTED screen=menu")
+                self.assertFalse(marker.exists())
+                self.assertEqual(read_video(), initial)
+                # Menu pictures alternate IDR IDs. Cancel already showed
+                # the second one in the waiting-retry case.
+                self.assertEqual(picture(), menu if retry_setup else START + idrs[1])
+            client.write(bytes.fromhex("000f 0801"))  # BYEBYE_REQUEST
+            self.send(outgoing.read(), flags=11)
+            incoming.write(self.receive(0, 11))
+            self.assertEqual(client.read(), bytes.fromhex("0010"))
+            self.assertEqual(self.child.wait(timeout=5), 0)
+            self.assertFalse(display.exists())
+            self.assertFalse(marker.exists())
+            self.assertIn("CARPLAY_FIRST_FRAME", (self.root / "session.log").read_text())
+
+    def test_three_point_calibration_over_live_projection(self):
+        # Even when the advertised grid is wrong, raw calibration touches
+        # must reach the fitter and never pass through to a phone or menu.
+        fixture = (ROOT / "assets/waiting/attente-1920x1080.h264").read_bytes()
+        (self.root / "dashboard-1920x1080.h264").write_bytes(fixture)
+        (self.root / "options.txt").write_text("max_resolution=0\n")
+        path = self.root / "touch-v1-1920x1080-926x0-800x450.txt"
+        peer, incoming, outgoing = self.discover(False, True)
+        status = self.root / "video.sock.calibration"
+
+        def send(message, ch=1, flags=11):
+            peer.write(bytes.fromhex(message))
+            self.send(outgoing.read(), flags, channel=ch)
+
+        def receive():
+            incoming.write(self.receive(1, 11))
+            return peer.read()
+
+        def picture():
+            while True:
+                ch, flags, length = struct.unpack(">BBH", self.read_exact(4))
+                self.assertEqual(ch, 1)
+                if flags == 9:
+                    self.read_exact(4)
+                incoming.write(self.read_exact(length))
+                data = peer.read(16384)
+                if flags & 2 and data[:2] != b"\x00\x01":
+                    return
+
+        def touch(x, y):
+            def varint(v):
+                return bytes([v]) if v < 128 else bytes([(v & 127) | 128, v >> 7])
+            pair = b"\x08" + varint(x) + b"\x10" + varint(y)
+            for action in (0, 2, 1):
+                send(f"8001 1a{len(pair)+4:02x} 0a{len(pair):02x} {pair.hex()} 18{action:02x}", 2)
+
+        send("0008 0800", flags=15)
+        self.assertEqual(receive(), bytes.fromhex("8000 0803"))
+        send("8003 0802 1001")
+        self.assertEqual(receive(), bytes.fromhex("8001 0801 1000"))
+        self.assertEqual(receive(), bytes.fromhex("8007 1001"))
+        send("8008 0801")
+        picture()
+        self.assertEqual(status.read_text().strip(), "ready 0")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ui, \
+             socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as phone, \
+             socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as live:
+            ui.bind(str(self.root / "input.sock"))
+            phone.bind(str(self.root / "video.sock.touch"))
+            ui.settimeout(3)
+            phone.settimeout(3)
+
+            def control(event):
+                ui.sendto(bytes([event]), str(self.root / "video.sock.control"))
+
+            # First tap, without calibration, even inside the reported 800x450 grid.
+            touch(52, 410)
+            for action in (0, 2, 1):
+                self.assertEqual(ui.recv(16), struct.pack("<BHH", action, 515, 410))
+            control(5)
+            self.wait_for_event("CARPLAY_WAITING")
+            live.connect(str(self.root / "video.sock"))
+            payload = phone_frame("1920x1080", next(n for n in nals(fixture) if n[0] & 31 == 5))
+
+            def send_phone():
+                live.sendall(struct.pack(">IQ", len(payload), 0) + payload)
+                picture()
+
+            send("8004 0801 1001")
+            send_phone()
+            self.wait_for_event("CARPLAY_FIRST_FRAME")
+            # DHU center and opposite corners with a mismatched radio grid.
+            for x, y in [(497, 540), (0, 0), (993, 1079)]:
+                touch(x, y)
+                for pressed in (1, 1, 0):
+                    self.assertEqual(phone.recv(16), struct.pack("<BHH", pressed, x + 463, y))
+            for outcome in ("saved", "invalid", "cancelled"):
+                control(16)
+                for step, (x, y) in enumerate([(587, 180), (1332, 180), (960, 899)], 1):
+                    self.assertEqual(ui.recv(32), struct.pack("<BB4H", 192, step, 1920, 1080, x, y))
+                    if outcome == "cancelled":
+                        control(17)
+                        break
+                    (self.root / f"calibration-{step}-1920x1080.h264").write_bytes(fixture)
+                    send("8004 0801 1001")
+                    picture()
+                    # A deliberately different origin proves a saved fit takes priority.
+                    touch(x - 443 if outcome == "saved" else 400, y)
+                self.wait_for_event(f"AA_CALIBRATION state={outcome} saved=1")
+                self.assertEqual(path.read_text(), "144 889 360 1798\n")
+                self.assertFalse(select.select([ui], [], [], 0)[0])
+                send("8004 0801 1001")
+                self.assertEqual(phone.recv(16), b"\x10")  # fresh keyframe, no stray taps
+                send_phone()
+                touch(52, 410)
+                for pressed in (1, 1, 0):
+                    self.assertEqual(phone.recv(16), struct.pack("<BHH", pressed, 495, 410))
+            control(18)
+            self.wait_for_event("AA_CALIBRATION state=cleared saved=0")
+            self.assertFalse(path.exists())
+            touch(400, 225)
+            self.assertEqual(phone.recv(16), struct.pack("<BHH", 1, 863, 225))
+            send("000f 0801", ch=0)
+            incoming.write(self.receive(0, 11))
+            self.assertEqual(peer.read(), bytes.fromhex("0010"))
+            self.assertEqual(self.child.wait(timeout=5), 0)
+            self.assertFalse(status.exists())
+
+    def test_subaru_waiting_retries_home_touch_and_recovery(self):
+        self.check_handoff("1920x1080", 0, retry_setup=True)
+
+    def test_subaru_home_with_four_unacknowledged_frames(self):
+        self.check_handoff("1920x1080", 0, window=4)
+
+    def test_handoff_1080(self):
+        self.check_handoff("1920x1080", 0)
+
+    def test_handoff_480(self):
+        self.check_handoff("800x480", 1)
+
+    def test_handoff_720(self):
+        self.check_handoff("1280x720", 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

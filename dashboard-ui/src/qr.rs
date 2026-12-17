@@ -342,10 +342,12 @@ mod tests {
 
     #[test]
     fn encodes_wifi_and_url_qr() {
-        let q1 = QrMatrix::encode("http://192.168.50.2").expect("url qr");
-        assert_eq!(q1.size, 25);
-        assert!(q1.modules[0]); // top-left finder corner
-        let q2 = QrMatrix::encode("WIFI:T:WPA;S:CarFluxoid-Pi_AP;P:carfluxoid123;;").expect("wifi qr");
+        for url in ["https://tarmac.local", "https://172.31.0.2"] {
+            let q1 = QrMatrix::encode(url).expect("url qr");
+            assert_eq!(q1.size, 25);
+            assert!(q1.modules[0]); // top-left finder corner
+        }
+        let q2 = QrMatrix::encode("WIFI:T:WPA;S:Tarmac;P:example-passphrase;;").expect("wifi qr");
         assert!(q2.size >= 29);
     }
 }

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Optional key-only maintenance shell on the AP. The station firewall is
+# installed before association, including when the same address is reused.
+set -eu
+case "${1:-start}" in
+ start)
+  [ -s /data/dropbear/authorized_keys ] || exit 0
+  umask 077
+  /usr/sbin/dropbear -s -R -j -k -p 172.31.0.2:22 -P /run/dropbear.pid
+  ;;
+ stop)
+  if [ -s /run/dropbear.pid ]; then
+   start-stop-daemon -K -q -p /run/dropbear.pid || true
+   rm -f /run/dropbear.pid
+  fi
+  ;;
+ restart) "$0" stop; "$0" start ;;
+esac

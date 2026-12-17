@@ -23,10 +23,12 @@ if [[ ${1:-} == --check ]]; then exit 0; fi
 
 # Include local edits, but keep Git metadata, credentials, bench data and release outputs out.
 git ls-files -z --cached --others --exclude-standard -- \
-    'dashboard-ui/*.rs' 'dashboard-ui/Cargo.*' 'dashboard-ui/ui/*.slint' 'dashboard-ui/ui/fonts/*.ttf' \
+    'bridge-aa/carplay-rx/*/Cargo.toml' \
     'bridge-aa/carplay-rx/*.rs' 'bridge-aa/carplay-rx/Cargo.*' 'bridge-aa/carplay-rx/assets/*.html' \
-    'bridge-aa/carplay-rx/assets/*.png' bridge-aa/tests/test_web.py profiles/subaru-impreza-rs/options.txt |
-    tar --null -T - -cf - | tar -C "$src" -xf -
+    'bridge-aa/carplay-rx/assets/*.png' supervisor/assets/owner.css bridge-aa/tests/test_web.py profiles/subaru-impreza-rs/options.txt |
+    while IFS= read -r -d '' path; do
+        if [[ -f "$path" ]]; then printf '%s\0' "$path"; fi
+    done | tar --null -T - -cf - | tar -C "$src" -xf -
 image=tarmac-receiver:dev
 docker build -q -t "$image" - < tooling/receiver.Dockerfile
 run=(docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL
@@ -42,7 +44,9 @@ manifest=bridge-aa/carplay-rx/Cargo.toml
 "${run[@]}" --network none "$image" sh -ec '
     cargo test --frozen --manifest-path "$1"
     cargo build --frozen --manifest-path "$1"
-    export AA_WEB_TEST_COMMAND="$CARGO_TARGET_DIR/debug/catplay-aa-rx --web"
+    "$CARGO_TARGET_DIR/debug/catplay-aa-rx" --self-test
+    "$CARGO_TARGET_DIR/debug/tarmac-settings" --self-test
+    export AA_WEB_TEST_COMMAND="$CARGO_TARGET_DIR/debug/tarmac-settings"
     export AA_OEM_INFO_TEST_COMMAND="$CARGO_TARGET_DIR/debug/catplay-aa-rx --oem-info"
     python3 -B bridge-aa/tests/test_web.py
 ' sh "$manifest"

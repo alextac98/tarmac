@@ -4,6 +4,13 @@ use tarmac_dashboard_ui::{render_screenshots, run_daemon, state::Paths};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["--self-test"] {
+        if let Err(error) = tarmac_dashboard_ui::self_test() {
+            eprintln!("Dashboard self-test failed · {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut paths = Paths::default();
     let mut screenshot_dir: Option<PathBuf> = None;
     let mut logo_path: Option<PathBuf> = None;

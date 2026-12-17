@@ -3,7 +3,7 @@ Description=Tarmac settings
 After=network.target
 [Service]
 Environment=AA_SETTINGS_DIR=/var/lib/carfluxoid/settings
-ExecStart=/opt/carfluxoid/bin/catplay-aa-rx --web
+ExecStart=/opt/carfluxoid/bin/tarmac-settings
 Restart=on-failure
 RestartSec=3
 [Install]

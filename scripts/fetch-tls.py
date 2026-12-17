@@ -2,9 +2,10 @@
 """Download and verify the reference Android Auto TLS certificate/key pair into local/tls/."""
 import hashlib
 import os
-import subprocess
 import urllib.request
 from pathlib import Path
+
+from provision import verify_aa_tls
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_URL = (
@@ -23,19 +24,18 @@ def main() -> None:
     os.chmod(folder, 0o700)
     for local_name, remote_name, expected_sha in FILES:
         dest = folder / local_name
-        if not dest.exists():
+        if dest.exists():
+            if hashlib.sha256(dest.read_bytes()).hexdigest() != expected_sha:
+                raise RuntimeError(f"Cached {local_name} differs from the reference. Preserving it.")
+        else:
             with urllib.request.urlopen(BASE_URL + remote_name, timeout=60) as resp:
                 data = resp.read()
             if hashlib.sha256(data).hexdigest() != expected_sha:
                 raise RuntimeError(f"Checksum mismatch for {remote_name}")
-            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
-    cert_pub = subprocess.check_output(["openssl", "x509", "-in", str(folder / "test-cert.pem"), "-pubkey", "-noout"])
-    key_pub = subprocess.check_output(["openssl", "pkey", "-in", str(folder / "test-key.pem"), "-pubout"])
-    if cert_pub != key_pub:
-        raise RuntimeError("TLS private key does not match certificate")
-    subprocess.run(["openssl", "x509", "-checkend", "0", "-noout", "-in", str(folder / "test-cert.pem")], check=True)
+    verify_aa_tls(folder)
     print(f"Reference Android Auto TLS pair ready in {folder}")
 
 

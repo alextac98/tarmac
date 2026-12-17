@@ -141,6 +141,12 @@ int main(void){
  close(receiver);
  unlink(address.sun_path);
  unlink(night_path);
+ /* Bench runs without a receiver should still deduplicate samples. */
+ assert(unsetenv("AA_VIDEO_SOCKET")==0);
+ parse_sensor_batch(night_on,sizeof night_on);
+ assert(car_night_mode==1);
+ parse_sensor_batch(night_off,sizeof night_off);
+ assert(car_night_mode==0);
  puts("Sensors, guidance audio, Bluetooth MAC and NowPlaying metadata: PASS");
  return 0;
 }

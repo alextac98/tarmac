@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tarmac · Updates</title><link rel="stylesheet" href="/owner.css"></head>
+<body>
+<header><span class="wordmark">TARMAC</span><nav><a href="/">Settings</a><button class="link" id="logout">Sign out</button></nav></header>
+<main>
+<h1>Software updates</h1>
+<p>Park first. Power the Pi through its power port and disconnect the USB data cable.</p>
+<output role="alert" id="error"></output>
+<section>
+<div class="line"><h2 id="version">Current version</h2><span class="badge">Stable</span></div>
+<div aria-live="polite"><p id="message">Reading device status…</p><small id="last"></small></div>
+<div id="progress" hidden><p>Keep this page open. Rejoin the Tarmac hotspot when it returns, then stay connected while Tarmac checks the new version.</p>
+<button id="cancel">Cancel update</button></div>
+<div id="controls" hidden>
+<p>The hotspot pauses for up to two minutes while the Pi checks GitHub. An update also restarts the bridge.</p>
+<label class="confirm"><input id="ready" type="checkbox">I’m parked and the Pi has stable power.</label>
+<div class="actions">
+<button id="check" disabled>Check only</button>
+<button id="install" class="primary" disabled>Update to latest stable</button></div>
+</div>
+</section>
+<section id="network">
+<div class="line"><h2>Maintenance Wi-Fi</h2><span class="badge" id="saved">No network</span></div>
+<p>Choose a trusted 2.4 GHz WPA2 network with internet access. Tarmac uses it only for maintenance.</p>
+<form autocomplete="off">
+<label for="ssid">Network name</label><input id="ssid" required maxlength="32" autocapitalize="off" spellcheck="false">
+<label for="password">Wi-Fi password</label><input id="password" type="password" autocomplete="new-password" minlength="8" maxlength="63" required>
+<div class="actions"><button type="button" id="forget" hidden>Forget network</button><button class="primary">Save network</button></div>
+</form>
+</section>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+let active=false, polling=false, allowed=false;
+async function request(path,method='GET',body) {
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),6000);
+  let res;
+  try {
+    res=await fetch(path,{method,body,cache:'no-store',signal:controller.signal});
+  } finally {clearTimeout(timer);}
+  if(res.status===401){location.reload();throw Error('Sign in again.');}
+  if(!res.ok)throw Error(await res.text());
+  return res;
+}
+const api=(path,method,body)=>request('/api/update/'+path,method,body);
+function buttons(){el('check').disabled=el('install').disabled=!allowed||!el('ready').checked||active;}
+async function render(){
+  if(polling)return;
+  polling=true;
+  try{
+    const s=await (await api('status')).json();
+    active=s.busy;
+    allowed=s.trusted&&s.configured;
+    el('version').textContent=s.running?'Running '+s.running:'Version unavailable';
+    el('message').textContent=!s.trusted?'Updates unavailable. This image needs a trusted release key or local recovery.':s.message;
+    el('last').textContent=s.last_check?'Last attempt · '+new Date(s.last_check*1000).toLocaleString():'No previous check';
+    el('progress').hidden=!active;
+    el('cancel').disabled=s.finalizing;
+    el('network').hidden=active;
+    el('saved').textContent=s.configured?'Network saved':'No network';
+    el('forget').hidden=!s.configured;
+    el('controls').hidden=active||!allowed;
+    el('logout').disabled=active;
+    buttons();
+    if(s.challenge)await api('rejoin','POST',s.challenge);
+  }catch{
+    el('message').textContent='Waiting for the Tarmac hotspot. Reconnect to continue.';
+    allowed=false; buttons();
+  }finally{polling=false;}
+}
+async function act(action){
+  el('error').textContent='';
+  try {await action();}
+  catch(e){el('error').textContent=e.message;}
+  await render();
+}
+el('ready').onchange=buttons;
+for(const op of ['check','install']) el(op).onclick=()=>act(async()=>{
+  if(!allowed||!el('ready').checked||active)return;
+  active=true; el('ready').checked=false; buttons();
+  await api(op,'POST',JSON.stringify({parked:true,stable_power:true,unix:Math.floor(Date.now()/1000)}));
+});
+el('cancel').onclick=()=>act(()=>api('cancel','POST'));
+el('logout').onclick=()=>act(async()=>{await request('/session','DELETE');location.reload();});
+el('forget').onclick=()=>act(()=>api('network','DELETE'));
+document.querySelector('form').onsubmit=e=>{
+  e.preventDefault();
+  act(async()=>{
+    await api('network','PUT',JSON.stringify({ssid:el('ssid').value,password:el('password').value}));
+    e.target.reset();
+  });
+};
+window.addEventListener('online',render);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)render();});
+render();setInterval(render,2500);
+</script></body></html>

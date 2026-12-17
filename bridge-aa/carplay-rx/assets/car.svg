@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="sky" x2=".35" y2="1">
+      <stop stop-color="#163946"/>
+      <stop offset="1" stop-color="#06101e"/>
+    </linearGradient>
+    <linearGradient id="road" x2=".65" y2="1">
+      <stop stop-color="#83ffe6"/>
+      <stop offset=".55" stop-color="#14e2be"/>
+      <stop offset="1" stop-color="#23bfdc"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H256V256H0Z"/>
+  <path fill="url(#road)" d="M40 48H216Q224 48 224 56V79Q224 87 216 87H150L178 207Q180 215 172 215H84Q76 215 78 207L106 87H40Q32 87 32 79V56Q32 48 40 48Z"/>
+  <path fill="#09202e" d="M126 97H130L131 113H125ZM124 126H132L134 151H122ZM120 169H136L139 215H117Z"/>
+</svg>

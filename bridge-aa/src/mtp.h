@@ -26,7 +26,7 @@ static int mtp_command(const unsigned char *cmd,size_t size,uint32_t *session,st
   const uint16_t ops[]={0x1001,0x1002,0x1003,0x1004,0x1006,0x1007};
   mtp_w32(r->data+at,6);at+=4;for(unsigned i=0;i<6;i++){mtp_w16(r->data+at,ops[i]);at+=2;}
   for(unsigned i=0;i<4;i++){mtp_w32(r->data+at,0);at+=4;}
-  mtp_string(r->data,&at,"CarFluxoid");mtp_string(r->data,&at,"CarFluxoid");
+  mtp_string(r->data,&at,"Tarmac");mtp_string(r->data,&at,"Tarmac");
   mtp_string(r->data,&at,"1.0");mtp_string(r->data,&at,"CARFLUXOID_USB");
  }else if(op==0x1002){
   if(size!=16 || !mtp_u32(cmd+12))status=0x201d;

@@ -4,15 +4,17 @@
 #include <assert.h>
 /* Fake head unit: every message the sender emits is captured instead of going through TLS. */
 static int out_n,out_ch[64],out_id[64];static size_t out_len[64];static unsigned char out_body[64][16];
+static int pcm_peer;static unsigned char pcm[3840];
 static void capture(int ch,int id,const void *data,size_t n){
+ if(ch==audio_channel&&id==0)assert(n==sizeof pcm+8&&!memcmp((const unsigned char*)data+8,pcm,sizeof pcm));
  assert(out_n<64);out_ch[out_n]=ch;out_id[out_n]=id;out_len[out_n]=n;memcpy(out_body[out_n],data,n<16?n:16);out_n++;
 }
-static int pcm_peer;static unsigned char pcm[3840];
 static void play(int blocks){for(int i=0;i<blocks;i++)assert(send(pcm_peer,pcm,sizeof pcm,0)==(ssize_t)sizeof pcm);}
 int main(void){
  send_hook=capture;audio_channel=4;
  int pair[2];assert(!socketpair(AF_UNIX,SOCK_DGRAM,0,pair));audio_fd=pair[0];pcm_peer=pair[1];
  for(size_t i=0;i<sizeof pcm;i+=2){pcm[i]=0x10;pcm[i+1]=0x27;} /* level 10000 */
+ pcm[0]=0xf0;pcm[1]=0xd8; /* opposite polarity in first left sample */
  const uint64_t start=0,t=10000000;
  /* Uconnect VP2 media sink CONFIG from the car: HEADUNIT, max_unacked 4096, index 0. */
  unsigned char uconnect[]={0x08,0x02,0x10,0x80,0x20,0x18,0x00};

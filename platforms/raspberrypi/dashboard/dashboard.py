@@ -234,8 +234,7 @@ class Dashboard:
             self.draft += action[4:]
 
     def radio_name(self, kind):
-        default = "CarFluxoid-Pi_AP" if kind == "wifi" else "Tarmac"
-        return read(self.settings / f"{kind}-name.txt", default)
+        return read(self.settings / f"{kind}-name.txt", "Tarmac")
 
     def render(self, waiting=False):
         # The grid shares one coordinate system with the touch hit targets.
@@ -336,7 +335,7 @@ class Dashboard:
             icon("next",745,397,MUTED)
             buttons.append(((28,368,772,427),"radio"))
             if not self.notice:
-                text(28,446,"Réglages web   192.168.50.2",16,MUTED)
+                text(28,446,"SSH   172.31.0.2",16,MUTED)
         elif page == "settings":
             bar={"left":"Gauche","right":"Droite","bottom":"En bas"}
             theme={"auto":"Automatique","day":"Clair","night":"Sombre"}
@@ -401,9 +400,9 @@ class Dashboard:
 
 def main():
     import sys
-    native_ui = "/opt/carfluxoid/bin/catplay-aa-rx"
+    native_ui = "/opt/carfluxoid/bin/tarmac-dashboard"
     if os.environ.get("CARFLUXOID_LEGACY_PIL") != "1" and os.access(native_ui, os.X_OK):
-        os.execv(native_ui, ["catplay-aa-rx", "--dashboard", *sys.argv[1:]])
+        os.execv(native_ui, ["tarmac-dashboard", *sys.argv[1:]])
     parser=argparse.ArgumentParser()
     parser.add_argument("--settings",type=Path,default=Path("/var/lib/carfluxoid/settings"))
     parser.add_argument("--assets",type=Path,default=Path("/opt/carfluxoid/assets"))

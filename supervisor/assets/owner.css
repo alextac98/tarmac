@@ -1,0 +1,31 @@
+:root{color-scheme:dark;--bg:#111519;--panel:#1a2026;--ink:#f5f7fa;--muted:#acb7c2;--edge:#333e48;--accent:#ffbf66;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:20px 18px 56px;max-width:660px}
+header,nav,.line,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{margin-bottom:34px}
+.wordmark{display:flex;align-items:center;font-weight:850;letter-spacing:.14em;font-size:15px}
+.wordmark::before{content:"";height:16px;width:18px;margin:0 13px 0 4px;transform:skew(-22deg);background:linear-gradient(90deg,var(--accent) 27%,transparent 27% 42%,var(--accent) 42% 69%,transparent 69% 84%,var(--accent) 84%)}
+a,button.link{color:var(--accent);text-decoration:none;font-size:.94rem}
+h1,h2,p{margin:0}
+h1{font-size:clamp(1.85rem,6vw,2.35rem);font-weight:650;letter-spacing:-.045em}
+h2{font-size:1.12rem;letter-spacing:-.018em;font-weight:620}
+p{color:var(--muted);margin:6px 0 16px}
+section{border:1px solid var(--edge);background:var(--panel);border-radius:17px;padding:20px;margin:16px 0}
+label{display:block;font-size:.94rem;margin:14px 0 5px}
+input,button{font:inherit;color:inherit;min-height:47px;border-radius:9px;padding:11px 14px;background:var(--bg);border:1px solid var(--edge);max-width:100%}
+input{display:block;width:100%}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button{font-weight:620;font-size:.92rem;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#181819}
+button.link{padding:5px 0;background:none;border:none;font-weight:500}
+button:disabled{opacity:.42;cursor:auto}
+.actions{margin-top:18px}
+.actions button{flex:auto}
+.confirm{display:flex;align-items:start;gap:12px;padding:12px 0}
+input[type=checkbox]{accent-color:var(--accent);width:21px;height:21px;min-height:auto;margin:1px 0;flex-shrink:0}
+#message{color:var(--ink);margin:10px 0 4px;overflow-wrap:anywhere}
+small{color:var(--muted);font-size:.86rem}
+.badge{background:#30353a;color:var(--accent);padding:4px 10px;border-radius:12px;font-size:.8rem;font-weight:600}
+output{display:block;color:#ffb7a8;overflow-wrap:anywhere}
+output:not(:empty){margin:14px 0;padding:12px;background:#431f1c;border-radius:8px}
+[hidden]{display:none!important}

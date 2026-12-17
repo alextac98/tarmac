@@ -90,6 +90,8 @@ def main():
         run([target], timeout=30)
     run([sys.executable, "-B", BRIDGE / "tests/test_mtp_runtime.py", "-v"],
         env={**os.environ, "AA_MTP_TEST_COMMAND": shlex.quote(str(phone))}, timeout=30)
+    run([sys.executable, "-B", BRIDGE / "tests/test_aa_tls.py", "-v"],
+        env={**os.environ, "AA_PHONE_TEST_COMMAND": shlex.quote(str(phone))}, timeout=30)
 
 
 if __name__ == "__main__":

@@ -591,7 +591,7 @@ pub fn parse_dtcs(raw: &str, mode_reply: u8, pending: bool) -> Vec<DtcCode> {
         if seen.insert(code.clone()) {
             let (desc, sev) = describe_dtc_fr(&code);
             out.push(DtcCode {
-                description_en: tarmac_dashboard_ui::state::describe_dtc(&code).into(),
+                description_en: tarmac_config::describe_dtc(&code).into(),
                 code,
                 pending,
                 description_fr: desc.to_string(),
@@ -668,7 +668,7 @@ pub fn parse_uds_1902(raw: &str) -> Vec<DtcCode> {
         if seen.insert(code.clone()) {
             let (desc, sev) = describe_dtc_fr(&code);
             out.push(DtcCode {
-                description_en: tarmac_dashboard_ui::state::describe_dtc(&code).into(),
+                description_en: tarmac_config::describe_dtc(&code).into(),
                 code,
                 pending: !confirmed,
                 description_fr: desc.to_string(),

@@ -1,5 +1,6 @@
-import subprocess,tempfile,os,time,http.client,json,shlex,plistlib,struct,zlib
+import socket,subprocess,tempfile,os,time,http.client,json,shlex,plistlib,struct,zlib
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 folder=tempfile.mkdtemp(prefix='aa-web-test-')
 diag_folder=tempfile.mkdtemp(prefix='aa-diag-test-')
 bridge_folder=tempfile.mkdtemp(prefix='aa-bridge-test-')
@@ -9,14 +10,20 @@ open(os.path.join(bridge_folder,'video.sock.night'),'w').write('1\n')
 open(os.path.join(bridge_folder,'video.sock.btmac'),'w').write('02:11:22:33:44:55\n')
 open(os.path.join(bridge_folder,'video.sock.gps'),'w').write('48.85660,2.35220 36 km/h\n')
 open(os.path.join(bridge_folder,'video.sock.guidance.fmt'),'w').write('16000 1\n')
-web_env={**os.environ,'AA_SETTINGS_DIR':folder,'AA_DIAG_DIR':diag_folder,'AA_BRIDGE_DIR':bridge_folder}
+web_env={**os.environ,'AA_SETTINGS_DIR':folder,'AA_DIAG_DIR':diag_folder,'AA_BRIDGE_DIR':bridge_folder,
+         'AA_LOG_DIR':bridge_folder,'AA_TEST_USB_STATE_DIR':bridge_folder}
+for key,value in {'usb_online':'Y','accessory_active':'Y','aoa_completed':'6','aoa_errors':'0','rx_bytes':'0','tx_bytes':'0'}.items():
+ Path(bridge_folder,key).write_text(value+'\n')
+Path(bridge_folder,'carfluxoid-aa.log').write_text('MTP_READY: PRIVATE\nMTP_CLOSED: disconnect\nMTP_READY: PRIVATE\nMTP_SWITCHED_TO_ACCESSORY: USB endpoints ready\n')
+Path(bridge_folder,'carfluxoid-radio.log').write_text('AIRPLAY_READY mac=02:11:22:33:44:55\nCP_RECORD waiting for screen\nCP_RTSP_END reason=closed\nCP_SESSION_END recorded=true video=false view=true record_ms=527\n')
 p=subprocess.Popen(shlex.split(os.environ.get('AA_WEB_TEST_COMMAND','/build/aa/web-server-test')),env=web_env,stderr=subprocess.DEVNULL)
 def req(method,path,body=None,headers={}):
  c=http.client.HTTPConnection('127.0.0.1',80,timeout=3);c.request(method,path,body,headers);r=c.getresponse();data=r.read();status=r.status;c.close();return status,data
 
 def test_oem_info(command):
+ video=Path(bridge_folder)/'video.sock'
  def read_info():
-  result=subprocess.run(shlex.split(command),env={**os.environ,'AA_SETTINGS_DIR':folder},
+  result=subprocess.run(shlex.split(command),env={**os.environ,'AA_SETTINGS_DIR':folder,'AA_VIDEO_SOCKET':str(video)},
                         capture_output=True,check=True)
   return plistlib.loads(result.stdout),result.stderr
  def chunk(kind,data):
@@ -25,6 +32,15 @@ def test_oem_info(command):
  pixels=(b'\0'+bytes([222,33,61])*256)*256
  uploaded=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',header)+chunk(b'IDAT',zlib.compress(pixels))+chunk(b'IEND',b'')
  previous, _ = read_info()
+ # Rehearse both music offers on the serialized CarPlay /info response.
+ assert any(f['type']==102 and f['audioOutputFormats']==1<<23 for f in previous['audioFormats'])
+ assert req('PUT','/options','sidebar=bottom\npcm_music=true')[0]==200
+ pcm,_=read_info()
+ assert all(f['type']!=102 for f in pcm['audioFormats']+pcm['audioLatencies'])
+ assert any(f['type']==100 and f['audioType']=='media' and f['audioOutputFormats']==1<<15 for f in pcm['audioFormats'])
+ for key in ('audioFormats','audioLatencies'):
+  assert [f for f in previous[key] if f['type']!=102]==pcm[key]
+ assert req('PUT','/options','sidebar=bottom')[0]==200
  assert req('PUT','/logo.png',uploaded)[0]==200
  assert req('GET','/logo.png')==(200,uploaded)
  current, journal=read_info()
@@ -40,12 +56,43 @@ def test_oem_info(command):
   assert isinstance(icon['imageData'],bytes) and icon['imageData'].startswith(b'\x89PNG\r\n\x1a\n')
   assert icon['imageData']!=old['imageData']
  print('Web upload reaches CarPlay binary /info with all three custom PNGs')
+ # Check the actual binary plist sent to the phone. Touch stays in the
+ # original coordinates even when the display has a narrower view area.
+ video.with_suffix('.sock.display').write_text('1920 1080 926 0\n')
+ info,_=read_info()
+ display,=info['displays']
+ assert (display['widthPixels'],display['heightPixels'],display['initialViewArea'])==(1920,1080,0)
+ view,=display['viewAreas']
+ assert (view['originXPixels'],view['originYPixels'],view['widthPixels'],view['heightPixels'])==(464,0,992,1080)
+ touch=next(dev for dev in info['hidDevices'] if dev['name']=='Bridge touchscreen')
+ assert touch['displayUUID']==display['uuid']
+ for axis,maximum in [(0x30,1919),(0x31,1079)]:
+  assert bytes([0x09,axis,0x15,0,0x26])+struct.pack('<H',maximum) in touch['hidDescriptor']
+ print('CarPlay binary /info advertises the Subaru view area and full touch canvas')
+ night=video.with_suffix('.sock.night')
+ assert info['nightMode'] is True
+ night.write_text('0\n')
+ assert read_info()[0]['nightMode'] is False
+ night.unlink()
+ assert 'nightMode' not in read_info()[0]
+ for theme in ('night','day'):
+  assert req('PUT','/options','sidebar=bottom\ntheme='+theme)[0]==200
+  assert read_info()[0]['nightMode'] is (theme=='night')
+  diag=json.loads(req('GET','/diag')[1])
+  assert diag['night_mode']=='unknown' and diag['requested_mode']==theme
+ assert req('PUT','/options','sidebar=bottom')[0]==200
+ print('CarPlay binary /info follows the radio, omits unknown readings and honors manual themes')
 
 try:
  for _ in range(30):
-  try:assert req('GET','/name')==(200,b'Car');break
+  try:assert req('GET','/name')==(200,b'Tarmac');break
   except OSError:time.sleep(.05)
  else:raise AssertionError('HTTP server not ready')
+ Path(folder,'name.txt').write_text('Car\n')
+ assert req('GET','/name')==(200,b'Tarmac')
+ Path(folder,'name.txt').write_text('My Radio')
+ assert req('GET','/name')==(200,b'My Radio')
+ assert req('PUT','/name','Car')[0]==200 and req('GET','/name')==(200,b'Car')
  assert req('PUT','/name','Peugeot')[0]==200
  assert req('GET','/name')==(200,b'Peugeot')
  logo=open('/input/bridge-aa/carplay-rx/assets/car.png','rb').read()
@@ -62,32 +109,132 @@ try:
  assert req('GET','/name')==(200,b'Peugeot')
  st,page=req('GET','/')
  assert st==200 and b'lang="en-US"' in page and b'Display and controls' in page
- assert b'<h1>Tarmac</h1>' in page
+ assert b'TARMAC' in page and b'href="/owner.css"' in page
+ assert b'Sign out' in page and b'"/session"' in page
+ assert b'http://' not in page and b'https://' not in page
+ assert req('DELETE','/session')[0]==404
+ assert req('GET','/owner.css')[0]==200
+ assert req('GET','/health',headers={'Host':'127.0.0.1:8080'})==(200,b'Tarmac settings ready')
+ assert req('GET','/health',headers={'Host':'127.0.0.1.evil.invalid:8080'})[0]==403
  assert req('GET','/health')==(200,b'Tarmac settings ready')
  assert b'Live status' in page and b'Vehicle logs' in page
+ assert b'Restart video' in page and b'Apply touch setting' in page
+ assert b'value="touch-visible"' in page and b'id="touch_trim"' in page
+ assert b'Calibrate touch' in page and b'Cancel calibration' in page and b'Clear calibration' in page
+ status_file=Path(bridge_folder,'video.sock.calibration')
+ assert json.loads(req('GET','/api/calibration')[1])['state']=='offline'
+ status_file.write_text('second 1\n')
+ display_file=Path(bridge_folder,'video.sock.display')
+ display_file.write_text('1920 1080 926 0 800 450\n')
+ assert json.loads(req('GET','/api/calibration')[1])==dict(state='second',saved=True,canvas=[1920,1080],visible=[994,1080],input=[800,450])
+ status_file.write_text('PRIVATE 1\n')
+ assert b'PRIVATE' not in req('GET','/api/calibration')[1]
+ display_file.write_text('800 480 0 32\n')
+ control=Path(bridge_folder,'video.sock.control')
+ assert req('POST','/api/projection','restart-video')[0]==503
+ with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as bridge:
+  bridge.bind(str(control))
+  bridge.settimeout(2)
+  assert req('POST','/api/projection',b'\x01')[0]==400
+  assert req('POST','/api/projection','restart-video',{'Origin':'http://evil.invalid'})[0]==403
+  assert req('GET','/api/projection')[0]==404
+  assert req('POST','/api/projection','refresh-picture')[0]==503
+  stream=Path(bridge_folder,'video.sock.streaming')
+  stream.touch()
+  assert req('POST','/api/projection','refresh-picture')[0]==202
+  assert bridge.recv(128)==bytes([19])
+  stream.unlink()
+  for cmd,code in [('restart-video',11),('touch-auto',12),('touch-grid',13),('touch-video',14),
+                   ('calibrate-start',16),('calibrate-cancel',17),('calibrate-clear',18)]:
+   assert req('POST','/api/projection',cmd)[0]==202
+   assert bridge.recv(128)==bytes([code])
+  for invalid in ('', '101', '-101', '1.5', '0\n', '0:11', '65536'):
+   assert req('POST','/api/projection','touch-visible:'+invalid)[0]==400
+  for trim in (-100,-12,0,15,100):
+   assert req('POST','/api/projection',f'touch-visible:{trim}')[0]==202
+   assert bridge.recv(128)==bytes([15,100+trim])
+ control.unlink()
  assert 'Tarmac · Live OBD-II Simulator'.encode() in req('GET','/sim')[1]
- defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True}
+ defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False}
  assert json.loads(req('GET','/options')[1])==defaults
  profile=Path(__file__).resolve().parents[2]/'profiles/subaru-impreza-rs/options.txt'
  assert req('PUT','/options',profile.read_bytes())[0]==200
  assert json.loads(req('GET','/options')[1])==dict(defaults,max_resolution=480,touch=True,assist_buttons=False,auto_start=False)
- assert req('PUT','/options','sidebar=right\nreturn_button=false\ntouch=false\nfps=15\ntheme=night\nassist_buttons=false\nmax_resolution=480\nscale_percent=125\ninset_top=0\ninset_bottom=40\nh264_poc2=0\nauto_start=false')[0]==200
- chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False}
+ assert req('PUT','/options','sidebar=right\nreturn_button=false\ntouch=false\nfps=15\ntheme=night\nassist_buttons=false\nmax_resolution=480\nscale_percent=125\ninset_top=0\ninset_bottom=40\nh264_poc2=0\nauto_start=false\npcm_music=true')[0]==200
+ chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True}
  assert json.loads(req('GET','/options')[1])==chosen
  assert req('PUT','/options','fps=99')==(400,b'Invalid options')
  assert req('PUT','/options','inset_bottom=900')[0]==400
  assert json.loads(req('GET','/options')[1])==chosen
- # Diagnostic, logs and OTA validation endpoints.
+ # Private settings and diagnostics. Maintenance belongs to the supervisor.
  st,diag_raw=req('GET','/diag');assert st==200
  diag=json.loads(diag_raw)
  assert diag['version'] and diag['build'] and diag['slot']
  assert diag['display']=='800x480 (margins 0x32)'
  assert diag['night_mode']=='night'
+ assert diag['theme']=='night' and diag['requested_mode']=='night'
  assert diag['bt_mac']=='02:11:22:33:44:55'
  assert diag['gps']=='48.85660,2.35220 36 km/h'
  assert diag['guidance']=='16000 Hz mono'
+ assert b'CarPlay setup' in page and b'Streaming CarPlay video' in page
+ def projection():
+  state=json.loads(req('GET','/diag')[1])
+  return [key for key in ('carplay_connecting','carplay_active','airplay_connecting','airplay_active') if state[key]]
+ assert projection()==[]
+ stream=Path(bridge_folder,'video.sock.streaming')
+ def media():return json.loads(req('GET','/api/media')[1])
+ rate=Path(bridge_folder,'video.sock.rate')
+ sample=dict(ms=2020,phone=60,sent=60,acked=59,full_ms=40,bytes=512000,fps=30,peak_tenths=297,
+             audio=True,codec=2,hz=48000,channels=2,underflows=0,stalls=1)
+ rate.write_text(json.dumps(sample))
+ assert media() is None
+ stream.touch()
+ assert media()==sample
+ os.utime(rate,(1,1))
+ assert media() is None
+ for bad in [dict(sample,ms=0),dict(sample,codec=9),dict(sample,private="PRIVATE")]:
+  rate.write_text(json.dumps(bad))
+  assert media() is None
+ stream.unlink()
+ rate.unlink()
+ for suffix,mode in [('touch','carplay'),('airplay','airplay')]:
+  marker=Path(bridge_folder,'video.sock.'+suffix)
+  marker.touch()
+  assert projection()==[mode+'_connecting']
+  stream.touch()
+  assert projection()==[mode+'_active']
+  marker.unlink()
+  assert projection()==[]
+  stream.unlink()
  assert req('GET','/logs?which=prev')==(200,b'TEST_PREV_LOG_OK\n')
- assert req('POST','/ota',b'not-a-tar-gz')[0]==400
+ assert b'Download report' in page and b'value="connection"' in page
+ def connection():
+  status,data=req('GET','/logs?which=connection')
+  assert status==200 and b'Current boot' in data and b'Previous boot' not in data
+  assert all(secret not in data for secret in (b'48.85660',b'02:11:',b'PRIVATE',b'TEST_PREV_LOG_OK'))
+  return data
+ report=connection()
+ assert b'Appearance radio=night theme=night requested=night' in report
+ assert b'No Android Auto bulk traffic' in report and b'aoa_completed=6' in report
+ assert b'MTP_READY -> MTP_CLOSED -> MTP_READY -> MTP_SWITCHED_TO_ACCESSORY' in report
+ assert b'CP_RTSP_END reason=closed' in report and b'record_ms=527' in report
+ Path(bridge_folder,'rx_bytes').write_text('1248\n')
+ Path(bridge_folder,'session.log').write_text('1 TLS_OK\n2 SERVICES bt=PRIVATE\n3 AA_TOUCH_DISPLAY input=800x450 canvas=1920x1080\n')
+ report=connection()
+ assert b'rx_bytes=1248' in report and b'AA_TOUCH_DISPLAY input=800x450 canvas=1920x1080' in report
+ assert b'No Android Auto bulk traffic' not in report
+ Path(bridge_folder,'session.log').write_text('4 VIDEO_FOCUS_ACK delay_ms=18\n')
+ assert b'VIDEO_FOCUS_ACK delay_ms=18' in connection()
+ tail=b'x'*(128*1024-5)+b'LAST\n'
+ Path(diag_folder,'car-diag.log').write_bytes(b'old data'+tail)
+ assert req('GET','/logs?which=current')==(200,tail)
+ assert b'href="/maintenance"' in page and b'/api/update/status' in page
+ assert b'/ota' not in page and b'ota_file' not in page
+ assert req('POST','/ota',b'not-a-tar-gz')[0]==404
+ assert req('POST','/ota',b'\x1f\x8b' + b'x' * 200)[0]==404
+ assert req('GET','/api/update/status')[0]==404
+ assert req('GET','/maintenance')[0]==404
+ assert req('GET','/diag',headers={'Host':'outside.invalid'})[0]==403
  assert req('POST','/ota',b'not-a-tar-gz',{'Origin':'http://evil.invalid'})[0]==403
  # A server restart must reload the stored options and logo.
  p.terminate();p.wait()
@@ -98,6 +245,7 @@ try:
    break
   except OSError:time.sleep(.05)
  else:raise AssertionError('restarted server not ready')
+ assert b'VIDEO_FOCUS_ACK delay_ms=18' in connection()
  assert req('GET','/logo.png')==(200,logo)
  assert req('PUT','/options','sidebar=bottom')[0]==200
  if os.environ.get('AA_OEM_INFO_TEST_COMMAND'):
@@ -106,8 +254,17 @@ try:
  assert b'value="bottom"' in req('GET','/')[1]
  assert req('PUT','/options','fps=10\nassist_buttons=false')[0]==200
  assert json.loads(req('GET','/options')[1])['fps']==10
+ # Concurrent browser requests cannot replace each other's staging files.
+ with ThreadPoolExecutor(max_workers=4) as pool:
+  names=[f'Tarmac {i}' for i in range(12)]
+  assert all(st==200 for st,_ in pool.map(lambda name: req('PUT','/name',name),names))
+ assert req('GET','/name')[1].decode() in names
  assert req('POST','/reset')[0]==200
- assert req('GET','/name')==(200,b'Car')
+ assert req('GET','/name')==(200,b'Tarmac')
+ if os.environ.get('AA_OEM_INFO_TEST_COMMAND'):
+  result=subprocess.run(shlex.split(os.environ['AA_OEM_INFO_TEST_COMMAND']),env=web_env,capture_output=True,check=True)
+  info=plistlib.loads(result.stdout)
+  assert info['oemIconLabel']=='Tarmac' and len(info['oemIcons'])==3
  assert json.loads(req('GET','/options')[1])==defaults
  print('HTTP settings: GET, persistence, upload, validation, origin guard and reset passed')
 finally:p.terminate();p.wait()

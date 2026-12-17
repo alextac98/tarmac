@@ -9,6 +9,132 @@ static void expect_report(int receiver,unsigned char type,unsigned char state){
  assert(report[0]==type&&report[1]==state);
 }
 
+static void expect_touch(int receiver,unsigned char action,unsigned x,unsigned y){
+ unsigned char report[6];
+ unsigned char expected[]={action,x&255,x>>8,y&255,y>>8};
+ assert(recv(receiver,report,sizeof report,MSG_DONTWAIT)==sizeof expected);
+ assert(!memcmp(expected,report,sizeof expected));
+}
+
+static void test_auto_touch(void){
+ /* Google DHU 2.1 sent visible coordinates at the corners, edge midpoints
+  * and center. Repeat with matching, unrelated and missing input grids. */
+ const struct display_geometry offers[]={
+  {1920,1080,926,0,994,1080},{1280,720,618,0,662,720},
+  {800,480,184,0,616,480},{800,480,0,32,800,448},
+  {1920,1080,0,0,1920,1080},{800,480,185,33,615,447}
+ };
+ for(size_t i=0;i<sizeof offers/sizeof *offers;i++){
+  geometry=offers[i];
+  unsigned w=geometry.touch_w,h=geometry.touch_h;
+  const unsigned cols[]={0,w/2,w-1},rows[]={0,h/2,h-1};
+  for(int grid=0;grid<3;grid++){
+   if(grid==1){geometry.touch_w=800;geometry.touch_h=450;}
+   if(grid==2)geometry.touch_w=geometry.touch_h=0;
+   for(unsigned j=0;j<9;j++){
+    unsigned u=cols[j%3],v=rows[j/3];
+    for(int act=0;act<2;act++){
+     unsigned x=u,y=v;
+     assert(!map_touch(act,&x,&y)&&gesture_map==TOUCH_VISIBLE);
+     assert(x==geometry.margin_w/2+u&&y==geometry.margin_h/2+v);
+    }
+   }
+  }
+ }
+ geometry=(struct display_geometry){1920,1080,926,0,800,450};
+ unsigned x=994,y=540;
+ assert(map_touch(0,&x,&y));
+ x=497;assert(map_touch(1,&x,&y));
+ assert(!map_touch(0,&x,&y)&&x==960&&y==540);
+ touch_override=TOUCH_GRID; /* the drag retains the original mapping */
+ x=999;y=500;assert(!map_touch(2,&x,&y)&&x==1456&&y==500);
+ x=UINT16_MAX;y=0;assert(!map_touch(1,&x,&y)&&x==1456&&y==500);
+ assert(map_touch(1,&x,&y));
+ touch_override=TOUCH_AUTO;
+}
+
+static void test_touch(int receiver){
+ /* Subaru input offer on channel 2, with a separate 800x450 touchscreen. */
+ const unsigned char offer[]={10,29,8,2,34,25,10,11,0x54,0x57,0x58,0x7e,0x7f,0x81,0x80,4,0x84,0x80,4,
+                              18,10,8,0xa0,6,16,0xc2,3,24,1,32,0};
+ uint64_t keys;
+ assert(find_input(offer,sizeof offer,&keys)==2&&keys==0x118c8000);
+ assert(geometry.touch_w==800&&geometry.touch_h==450);
+ geometry.width=1920;geometry.height=1080;geometry.margin_w=926;
+ touch_override=TOUCH_GRID; /* manual grid remains available */
+ const unsigned char center[]={26,10,10,6,8,0x90,3,16,0xe1,1,24,0};
+ forward_touch(center,sizeof center);expect_touch(receiver,1,961,541);
+ const unsigned char edge[]={26,10,10,6,8,0x9f,6,16,0xc1,3,24,1};
+ forward_touch(edge,sizeof edge);expect_touch(receiver,0,1919,1079);
+ const unsigned char origin[]={26,8,10,4,8,0,16,0,24,2};
+ forward_touch(origin,sizeof origin);expect_touch(receiver,1,0,0);
+ const unsigned char outside[]={26,10,10,6,8,0xa0,6,16,0xc1,3,24,0};
+ const unsigned char overflow[]={26,12,10,8,8,0x80,0x80,0x80,0x80,16,16,1,24,0};
+ forward_touch(outside,sizeof outside);forward_touch(overflow,sizeof overflow);
+ /* The Subaru's first System tap is inside the nominal grid. It must
+  * get the same horizontal offset as a tap outside the grid. */
+ const struct point taps[]={{124,180},{869,180},{497,899}};
+ assert(fit_touch(taps,&saved_touch));has_calibration=1;touch_override=TOUCH_AUTO;
+ const unsigned char system_press[]={26,9,10,5,8,52,16,0x9a,3,24,0};
+ const unsigned char visible_press[]={26,8,10,6,8,0xd1,1,16,0xf5,5}; /* implicit PRESS */
+ const unsigned char drag[]={26,10,10,6,8,0x90,3,16,0xe1,1,24,2};
+ const unsigned char invalid[]={26,10,10,6,8,0x80,15,16,0xe1,1,24,0};
+ forward_touch(invalid,sizeof invalid);forward_touch(overflow,sizeof overflow);
+ assert(gesture_map==TOUCH_CALIBRATED);
+ forward_touch(system_press,sizeof system_press);expect_touch(receiver,1,515,410);
+ forward_touch(visible_press,sizeof visible_press);expect_touch(receiver,1,672,757);
+ assert(gesture_map==TOUCH_CALIBRATED);
+ forward_touch(drag,sizeof drag);expect_touch(receiver,1,863,225);
+ forward_touch(edge,sizeof edge);expect_touch(receiver,0,1262,449);
+ forward_touch(visible_press,sizeof visible_press);expect_touch(receiver,1,672,757);
+ unsigned char far_release[sizeof invalid];
+ memcpy(far_release,invalid,sizeof invalid);far_release[sizeof invalid-1]=1;
+ forward_touch(far_release,sizeof far_release);expect_touch(receiver,0,672,757);
+ forward_touch(far_release,sizeof far_release); /* no double release */
+ /* No dead zones or grid rescaling across the entire 994-pixel width. */
+ for(unsigned col=0;col<994;col++){
+  unsigned x=col,y=col%2?1079:0;
+  assert(!map_touch(0,&x,&y)&&x==463+col&&y==(col%2?1079:0));
+ }
+ unsigned x=997,y=540;
+ assert(!map_touch(1,&x,&y)&&x==1456&&y==540); /* drag off the right */
+ x=1800;assert(map_touch(0,&x,&y)&&map_touch(1,&x,&y));
+ x=497;assert(!map_touch(0,&x,&y)&&x==960&&y==540);
+ touch_override=TOUCH_VISIBLE;touch_trim=-100;
+ x=497;assert(!map_touch(1,&x,&y)&&x==960); /* pinned until release */
+ x=0;assert(!map_touch(0,&x,&y)&&x==463);
+ touch_trim=100;x=993;assert(!map_touch(0,&x,&y)&&x==1456);
+ const unsigned char malformed_press[]={26,9,10,6,8,0xa0,5,16,0xf5,5,24};
+ forward_touch(malformed_press,sizeof malformed_press);
+ assert(find_input(offer,sizeof offer,&keys)==2&&!has_calibration);
+ forward_touch(center,sizeof center);expect_touch(receiver,1,863,225);
+ /* A new offer recomputes the origin independently of the reported grid. */
+ geometry.width=800;geometry.height=480;geometry.margin_w=184;
+ forward_touch(center,sizeof center);expect_touch(receiver,1,492,225);
+ x=400;y=470;assert(!map_touch(0,&x,&y)&&x==492&&y==470);
+ x=400;
+ touch_override=TOUCH_VIDEO;assert(!map_touch(0,&x,&y)&&x==400&&y==470);
+ touch_override=TOUCH_VISIBLE;
+ x=308;assert(!map_touch(0,&x,&y)&&x==400&&y==470);
+ geometry.margin_w=UINT32_MAX;
+ x=308;assert(!map_touch(0,&x,&y)&&x==308);
+ assert(find_input(offer,sizeof offer,&keys)==2);
+ geometry.margin_w=0;
+ forward_touch(center,sizeof center);expect_touch(receiver,1,400,225);
+ forward_touch(edge,sizeof edge);expect_touch(receiver,0,799,449);
+ /* Missing, incomplete, degenerate or oversized grids use display pixels. */
+ const unsigned char missing[]={10,4,8,2,34,0};
+ assert(find_input(missing,sizeof missing,&keys)==2);
+ assert(!geometry.touch_w&&!geometry.touch_h);
+ forward_touch(center,sizeof center);expect_touch(receiver,1,400,225);
+ const unsigned char malformed[]={18,4,8,1,16,2};
+ select_touchscreen(malformed,sizeof malformed);assert(!geometry.touch_w&&!geometry.touch_h);
+ const unsigned char partial[]={18,3,8,100,16};
+ select_touchscreen(partial,sizeof partial);assert(!geometry.touch_w&&!geometry.touch_h);
+ const unsigned char huge[]={18,6,8,0x80,0x80,4,16,80};
+ select_touchscreen(huge,sizeof huge);assert(!geometry.touch_w&&!geometry.touch_h);
+}
+
 int main(void){
  char bridge[64];
  snprintf(bridge,sizeof bridge,"/tmp/car-controls-%ld",(long)getpid());
@@ -62,6 +188,8 @@ int main(void){
  expect_report(receiver,0x25,0xfe);
  const unsigned char unknown[]={34,6,10,4,8,0x60,16,1};
  forward_car_controls(unknown,sizeof unknown);
+ test_auto_touch();
+ test_touch(receiver);
  unsigned char pending;
  assert(recv(receiver,&pending,1,MSG_DONTWAIT)==-1&&errno==EAGAIN);
  close(receiver);

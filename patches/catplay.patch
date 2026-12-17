@@ -1,5 +1,5 @@
 diff --git a/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs b/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs
-index 97a52b4..2359c66 100644
+index 97a52b4..bda9646 100644
 --- a/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs
 +++ b/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs
 @@ -2,7 +2,7 @@ use async_trait::async_trait;
@@ -23,7 +23,37 @@ index 97a52b4..2359c66 100644
  
      handle: Option<AirPlayReceiverHandleRef>,
  }
-@@ -201,7 +201,7 @@ impl AirPlayReceiver {
+@@ -161,6 +161,10 @@ impl EventSink<RtspReceiverEvent<'_>, RtspReceiverEventResult> for AirPlayReceiv
+             RtspReceiverEvent::SetPeerIp(peer_ip) => self.peer_ip = peer_ip,
+             RtspReceiverEvent::Request { request, response } => {
+                 if let Err(err) = self.process_request(request, response).await {
++                    // Only report setup milestones. RTSP payloads may contain pairing data.
++                    if self.features.contains(AirPlayFeature::CAR) && matches!(request.method, Setup | Record) {
++                        eprintln!("CP_RTSP_REJECT method={:?} status={}", request.method, err.to_code());
++                    }
+                     return if let Some(key) = self.pairing.transition_pending_to_encrypted() {
+                         self.state.change(AirPlayReceiverState::InitialSetup);
+                         RtspReceiverEventResult::encrypt(Err(err), key)
+@@ -177,6 +181,18 @@ impl EventSink<RtspReceiverEvent<'_>, RtspReceiverEventResult> for AirPlayReceiv
+                 };
+             }
+             RtspReceiverEvent::Eof(err) => {
++                if self.sink_had_init && self.features.contains(AirPlayFeature::CAR) {
++                    let reason = match &err {
++                        RtspError::Closed => "closed",
++                        RtspError::Timeout => "timeout",
++                        RtspError::KeepAliveTimeout => "keepalive",
++                        RtspError::Teardown => "teardown",
++                        RtspError::Io(_) => "io",
++                        RtspError::Idle => "idle",
++                        _ => "other",
++                    };
++                    eprintln!("CP_RTSP_END reason={reason}");
++                }
+                 warn!("Observed EOF on RTSP stream! {err:?}");
+                 self.shutdown().await;
+             }
+@@ -201,7 +217,7 @@ impl AirPlayReceiver {
      const ALLOW_PAIR_SETUP_DOWNGRADE: bool = true;
      const TCP_REVERSE_CONN_TIMEOUT: Duration = Duration::from_millis(2000);
      const CARPLAY_FORCE_HEVC: bool = false;
@@ -32,7 +62,7 @@ index 97a52b4..2359c66 100644
  
      pub fn new(
          iface: &str,
-@@ -370,7 +370,7 @@ impl AirPlayReceiver {
+@@ -370,7 +386,7 @@ impl AirPlayReceiver {
                  features |= AirPlayFeature::AUDIO_PCM;
                  features |= AirPlayFeature::AUDIO_UNENCRYPTED;
                  features |= AirPlayFeature::SCREEN;
@@ -41,7 +71,7 @@ index 97a52b4..2359c66 100644
                  features |= AirPlayFeature::UNIFIED_BONJOUR;
                  // features |= AirPlayFeature::CAR;
                  // features |= AirPlayFeature::CARPLAY_CONTROL;
-@@ -412,7 +412,7 @@ impl AirPlayReceiver {
+@@ -412,7 +428,7 @@ impl AirPlayReceiver {
              flags: AirPlayStatus::AUDIO,
              deviceid: match profile {
                  AirPlayReceiverProfile::CarPlay => format!("{}", device_id),
@@ -50,7 +80,7 @@ index 97a52b4..2359c66 100644
              },
  
              vv: match profile {
-@@ -452,7 +452,11 @@ impl AirPlayReceiver {
+@@ -452,7 +468,11 @@ impl AirPlayReceiver {
          self.state.change(AirPlayReceiverState::PostRecord);
          // Session has formally started
          info!("Session starting as RECORD was requested");
@@ -63,7 +93,16 @@ index 97a52b4..2359c66 100644
      }
  
      async fn respond_teardown(&mut self, req: &RtspRequest, _resp: &mut RtspResponse) -> RtspResult<()> {
-@@ -579,29 +583,57 @@ impl AirPlayReceiver {
+@@ -461,5 +481,8 @@ impl AirPlayReceiver {
+         let teardown_session = data.streams.is_empty();
+         if teardown_session {
++            if self.features.contains(AirPlayFeature::CAR) {
++                eprintln!("CP_RTSP_TEARDOWN");
++            }
+             info!("Session TEARDOWN was requested!");
+             let _ = self.close_pending_tx.try_send(RtspError::Teardown);
+             return Ok(());
+@@ -579,29 +602,57 @@ impl AirPlayReceiver {
          resp.set_plist(streams_resp)
      }
  
@@ -131,7 +170,7 @@ index 97a52b4..2359c66 100644
          }
  
          Ok(())
-@@ -887,10 +919,16 @@ impl AirPlayReceiver {
+@@ -887,10 +938,16 @@ impl AirPlayReceiver {
              self.close_pending_tx.clone(),
          ));
  
@@ -152,7 +191,7 @@ index 97a52b4..2359c66 100644
          if lock.is_none() {
              warn!("Rejected incoming AirPlay connection, because session is already active!");
              return Err(RtspError::Code(HttpStatus::NotEnoughBandwidth));
-@@ -898,11 +936,10 @@ impl AirPlayReceiver {
+@@ -898,11 +955,10 @@ impl AirPlayReceiver {
  
          self.lock.replace(lock.unwrap());
  
@@ -167,7 +206,7 @@ index 97a52b4..2359c66 100644
  
          let (keep_alive_socket, keep_alive_bind) = UdpHelper::bind(bind_ip, KeepAliveServer::new())?;
  
-@@ -995,6 +1032,9 @@ impl AirPlayReceiver {
+@@ -995,6 +1051,9 @@ impl AirPlayReceiver {
                  Ok(RtspResponse::new(None, HttpStatus::Ok))
              }
              Command::IApSendMessage(cmd) => {
@@ -485,10 +524,19 @@ index ac1d9de..aaaf5e7 100644
              self.publish(CarPlayServerSessionEventTx::StartLocationInformation(start_location.clone()));
          }
 diff --git a/catplay_carplay_rx_gadget/src/server_wireless.rs b/catplay_carplay_rx_gadget/src/server_wireless.rs
-index fce10a4..34fa664 100644
 --- a/catplay_carplay_rx_gadget/src/server_wireless.rs
 +++ b/catplay_carplay_rx_gadget/src/server_wireless.rs
-@@ -331,6 +331,9 @@ impl<T: AirPlayReceiverSink> Reconcilable for CarPlayWirelessGadget<T> {
+@@ -227,6 +227,9 @@
+
+     pub fn set_invites_blocked(&mut self, blocked: bool) {
+         self.invites_blocked = blocked;
++        if blocked {
++            self.last_bt_peer_task.take();
++        }
+     }
+ }
+
+@@ -331,6 +334,9 @@
              LocalState::StartingBluetooth { hci, mac } => {
                  let mfi = self.mfi.clone();
                  let identity = CarPlaySessionIdentity {
@@ -498,7 +546,7 @@ index fce10a4..34fa664 100644
                      display_name: self.name.clone(),
                      ncm_iface: None,
                      bt_mac: Some(*mac),
-@@ -339,7 +342,7 @@ impl<T: AirPlayReceiverSink> Reconcilable for CarPlayWirelessGadget<T> {
+@@ -339,7 +345,7 @@
                      wifi_is_wpa: self.wpa,
                      wifi_channel: self.channel,
                      is_usb_transport: false,
@@ -507,6 +555,53 @@ index fce10a4..34fa664 100644
                      wants_now_playing: false,
                      ..CarPlaySessionIdentity::default()
                  };
+@@ -463,6 +469,10 @@
+                 }
+             }
+             LocalState::StartingLastConnect { hci, peer_mac, .. } => {
++                // A cached Bluetooth peer must wait for the car just like a new invitation.
++                if self.invites_blocked {
++                    return LocalState::Passive.into();
++                }
+                 if self.last_bt_peer_task.is_none() {
+                     let hci = hci.clone();
+                     let peer_mac = *peer_mac;
+@@ -512,12 +522,12 @@
+                     return LocalError::UnexpectedState.into();
+                 };
+
++                if self.invites_blocked {
++                    server.stop_inviting();
++                    return LocalState::Passive.into();
++                }
+                 server.start_inviting();
+-
+-                match self.invites_blocked {
+-                    true => LocalState::Passive.into(),
+-                    false => LocalState::Inviting.into(),
+-                }
++                LocalState::Inviting.into()
+             }
+             LocalState::Receiving | LocalState::Passive => {
+                 let Some(server) = self.server.as_mut() else {
+@@ -532,6 +542,17 @@
+
+                 match self.find_active_session() {
+                     None if self.invites_blocked => LocalState::Passive.into(),
++                    None if _status == &LocalState::Passive => {
++                        if let (Some(mac), Some(peer_mac)) = (self.last_mac, self.last_bt_peer) {
++                            return LocalState::StartingLastConnect {
++                                hci: self.hci.clone(),
++                                mac,
++                                peer_mac,
++                            }
++                            .into();
++                        }
++                        LocalState::Inviting.into()
++                    }
+                     None => LocalState::Inviting.into(),
+                     Some(_) => LocalState::Receiving.into(),
+                 }
 diff --git a/core/catplay_hap/build.rs b/core/catplay_hap/build.rs
 index cbb8573..5f84902 100644
 --- a/core/catplay_hap/build.rs

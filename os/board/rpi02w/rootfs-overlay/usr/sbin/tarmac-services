@@ -1,0 +1,235 @@
+#!/bin/sh
+# Fixed local interface for the supervisor. No values from HTTP are arguments.
+# The caller holds maintenance.lock and owns the maintenance marker. "entered"
+# belongs to this helper until both the AP and app services have been restored.
+set -eu
+umask 077
+run=/run/tarmac
+svc=/run/carfluxoid-svc
+socket=/run/carfluxoid/video.sock
+init=/etc/init.d
+station=/data/tarmac/station.conf
+
+fail() { echo "Tarmac: $1" >&2; exit 1; }
+uptime_s() { cut -d. -f1 /proc/uptime; }
+
+usb_idle() {
+ # In direct discovery accessory_active=Y even without a USB cable.
+ # usb_online and the physical controller state distinguish a parked bench.
+ case "$(cat /sys/module/aa_bulk/parameters/usb_online)" in N|0) ;; *) return 1 ;; esac
+ for state in /sys/class/udc/*/state; do
+  [ "$(cat "$state")" = 'not attached' ] || return 1
+ done
+}
+
+check_app() {
+ pid=$(cat "$svc/carfluxoid-$1.pid") || return 1
+ [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null &&
+  [ "/proc/$pid/exe" -ef "$run/current/$2" ]
+}
+
+provisioned() {
+ [ -s /data/identity/certificate.p7b ] && [ -s /data/identity/identity.pk8 ]
+}
+
+idle() {
+ usb_idle || return 1
+ [ ! -e "$socket.touch" ] && [ ! -e "$socket.airplay" ] || return 1
+ if provisioned; then
+  check_app radio catplay-aa-rx &&
+   [ "$(cat "$socket.ready")" = "$pid" ] && [ "$(cat "$socket.idle")" = "$pid" ]
+ else
+  [ ! -e "$svc/carfluxoid-radio.pid" ]
+ fi
+}
+
+ap_ready() {
+ for service in hostapd dnsmasq; do
+  pid=$(cat "/run/$service.pid" 2>/dev/null) || return 1
+  [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "$service" ] || return 1
+ done
+ iw dev wlan0 info | grep -q 'type AP' &&
+  ip -4 addr show dev wlan0 | grep -q 'inet 172\.31\.0\.2/24 '
+}
+
+watch() {
+ # Detached from the HTTP worker and its process group. Give an unexpectedly
+ # restarted supervisor a short chance to resume, then cold boot into AP-only
+ # recovery. A stuck worker cannot extend either monotonic deadline.
+ [ "$(cat "$run/entered" 2>/dev/null)" = "$1" ] || exit 0
+ start=$(uptime_s)
+ unlocked=0
+ echo "$$" > "$run/watch.pid"
+ while [ "$(cat "$run/entered" 2>/dev/null)" = "$1" ]; do
+  now=$(uptime_s)
+  [ "$((now - start))" -lt 480 ] || break
+  if [ -s "$run/station" ]; then
+   since=$(cat "$run/station" 2>/dev/null || echo "$now")
+   [ "$((now - since))" -lt 120 ] || break
+  fi
+  if flock -n "$run/maintenance.lock" true; then
+   unlocked=$((unlocked + 1))
+   [ "$unlocked" -lt 10 ] || break
+  else
+   unlocked=0
+  fi
+  usb_idle || break
+  sleep 1
+ done
+ [ "$(cat "$run/entered" 2>/dev/null)" = "$1" ] || exit 0
+ # A raw reboot is the last resort if restoration cannot be coordinated.
+ sync &
+ sleep 1
+ [ "$(cat "$run/entered" 2>/dev/null)" = "$1" ] || exit 0
+ reboot -f
+}
+
+enter() {
+ [ -f "$run/maintenance" ] && [ ! -e "$run/entered" ] || fail 'Maintenance is not exclusive'
+ idle || fail 'Projection is active or its state is unknown'
+ ap_ready || fail 'Hotspot is not healthy'
+ rm -f "$run/watch.pid"
+ echo "$$" > "$run/entered"
+ setsid /usr/sbin/tarmac-services watch "$$" </dev/null >/dev/null 2>&1 &
+ i=0
+ while [ ! -s "$run/watch.pid" ]; do
+  [ "$i" -lt 20 ] || fail 'Cannot arm maintenance watchdog'
+  sleep 0.1
+  i=$((i + 1))
+ done
+ kill -0 "$(cat "$run/watch.pid")"
+ "$init/S45radio" stop
+}
+
+online() {
+ [ -s "$run/entered" ] && [ ! -e "$run/station" ] && [ -s "$station" ] || fail 'No maintenance network configured'
+ kill -0 "$(cat "$run/watch.pid")"
+ usb_idle || fail 'Disconnect USB data'
+ uptime_s > "$run/station"
+ # No client mode without the filter. Even an AP address reused on the
+ # upstream network must not expose the HTTPS or SSH endpoints.
+ if ! nft -f /etc/tarmac-station.nft; then
+  rm -f "$run/station"
+  fail 'Cannot install station isolation'
+ fi
+ "$init/S50ssh" stop
+ "$init/S30wifi" stop
+ ip link set wlan0 down
+ ip address flush dev wlan0
+ sysctl -qw net.ipv4.ip_forward=0 net.ipv6.conf.all.forwarding=0 net.ipv6.conf.wlan0.disable_ipv6=1
+ iw reg set US
+ iw dev wlan0 set type managed
+ ip link set wlan0 up
+ wpa_supplicant -B -P "$run/wpa.pid" -i wlan0 -D nl80211 -c "$station" >/dev/null 2>&1
+ i=0
+ until wpa_cli -i wlan0 status 2>/dev/null | grep -q '^wpa_state=COMPLETED$'; do
+  [ "$i" -lt 18 ] || fail 'Station association timed out'
+  sleep 1
+  i=$((i + 1))
+ done
+ rm -f /run/resolv.conf
+ # The DHCP hook whitelists only IPv4 addressing, one route and DNS. A
+ # short-lived client avoids background DHCP renewals after the AP returns.
+ udhcpc -f -n -q -i wlan0 -t 4 -T 2 -s /usr/sbin/tarmac-lease >/dev/null 2>&1
+ [ -s /run/resolv.conf ] || fail 'Incomplete station lease'
+ ip -4 route show default dev wlan0 | grep -q '^default via '
+}
+
+offline() {
+ if [ -e "$run/station" ]; then
+  # Never remove the station filter while the client can still associate.
+  if pidof wpa_supplicant >/dev/null; then
+   wpa_cli -i wlan0 terminate >/dev/null 2>&1 || true
+   i=0
+   while pidof wpa_supplicant >/dev/null; do
+    [ "$i" -lt 30 ] || fail 'Station did not stop'
+    sleep 0.1
+    i=$((i + 1))
+   done
+  fi
+  rm -f "$run/wpa.pid" /run/resolv.conf /run/resolv.conf.new
+  "$init/S30wifi" stop
+  ip link set wlan0 down
+  ip -4 route flush dev wlan0
+  ip address flush dev wlan0
+  sysctl -qw net.ipv6.conf.wlan0.disable_ipv6=0
+  tables=$(nft list tables)
+  if printf '%s\n' "$tables" | grep -qx 'table inet tarmac_station'; then
+   nft delete table inet tarmac_station
+  fi
+  rm -f "$run/station"
+ fi
+ if ! ap_ready; then
+  "$init/S30wifi" restart
+  "$init/S50ssh" restart
+ fi
+ ap_ready || fail 'Hotspot did not recover'
+}
+
+stop_apps() {
+ touch "$run/apps-stopped"
+ for service in S45radio S40dashboard S35web S15usb; do
+  "$init/$service" stop
+ done
+ # A screen or readiness file left by the old version is not evidence of a
+ # successful trial. Require fresh sockets and both newly encoded frames.
+ rm -f "$socket" "$socket".* /run/carfluxoid-ui/input.sock /run/carfluxoid-ui/dashboard-*.h264
+}
+
+start_apps() {
+ for service in S15usb S35web S40dashboard S45radio; do
+  "$init/$service" start
+ done
+ rm -f "$run/apps-stopped"
+}
+
+health() {
+ usb_idle && ap_ready || fail 'Projection or AP state changed during trial'
+ check_app aa aa-phone
+ check_app web tarmac-settings
+ check_app dashboard tarmac-dashboard
+ services="aa web dashboard"
+ if provisioned; then
+  check_app radio catplay-aa-rx
+  [ "$(cat "$socket.ready")" = "$pid" ]
+  services="$services radio"
+ fi
+ for service in $services; do
+  [ "$(cat "$svc/carfluxoid-$service.count")" = 1 ] || fail 'Application restarted during trial'
+ done
+ [ -S "$socket" ] && [ -S "$socket.control" ] && [ -S /run/carfluxoid-ui/input.sock ] || fail 'Bridge sockets missing'
+ frames=no
+ for menu in /run/carfluxoid-ui/dashboard-[0-9]*.h264; do
+  size=${menu##*/dashboard-}
+  if [ -s "$menu" ] && [ -s "/run/carfluxoid-ui/dashboard-wait-$size" ]; then frames=yes; fi
+ done
+ [ "$frames" = yes ] || fail 'Dashboard is not ready'
+ curl -q -fsS --max-time 2 http://127.0.0.1/health | grep -qx 'Tarmac settings ready'
+}
+
+leave() {
+ [ -e "$run/entered" ] || return 0
+ offline
+ if [ -e "$run/apps-stopped" ]; then
+  fail 'Application recovery incomplete'
+ elif provisioned && ! check_app radio catplay-aa-rx; then
+  "$init/S45radio" start
+ fi
+ rm -f "$run/entered" "$run/watch.pid"
+}
+
+if [ "${1:-}" = watch ]; then watch "$2"; exit 0; fi
+# Serialize a restarting supervisor with an orphaned command. Only this
+# shell holds the lock; it must not leak into long-lived background services.
+exec 8>>"$run/action.lock"
+flock -n 8 || fail 'Previous action still running'
+case "${1:-}" in
+ enter) enter 8>&- ;;
+ online) online 8>&- ;;
+ offline) offline 8>&- ;;
+ stop) stop_apps 8>&- ;;
+ start) start_apps 8>&- ;;
+ health) health 8>&- ;;
+ leave) leave 8>&- ;;
+ *) exit 2 ;;
+esac

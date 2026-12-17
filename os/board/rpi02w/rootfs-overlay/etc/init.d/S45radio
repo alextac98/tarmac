@@ -1,8 +1,9 @@
 #!/bin/sh
-# Launch wireless Apple CarPlay receiver (catplay-aa-rx).
+# Wireless projection is opt-in through a complete, device-local identity.
 set -eu
 
 start() {
+ [ -s /data/identity/certificate.p7b ] && [ -s /data/identity/identity.pk8 ] || return 0
  /usr/sbin/carfluxoid-supervise start carfluxoid-radio 2 -- \
   nice -n -5 /usr/sbin/carfluxoid-start-radio
 }

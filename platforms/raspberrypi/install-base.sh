@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")"
 install -d -m 755 /opt/carfluxoid/bin /opt/carfluxoid/assets
 install -d -m 700 /opt/carfluxoid/tls /var/lib/carfluxoid/settings /var/lib/carfluxoid/pairing
-install -m 755 aa-phone catplay-aa-rx /opt/carfluxoid/bin/
+install -m 755 aa-phone catplay-aa-rx tarmac-settings tarmac-dashboard /opt/carfluxoid/bin/
 install -m 644 assets/* /opt/carfluxoid/assets/
 install -m 600 test-cert.pem test-key.pem /opt/carfluxoid/tls/
 install -d /lib/modules/"$(uname -r)"/extra
@@ -18,7 +18,7 @@ printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=8M\n' > /etc/systemd/journald
 config=/boot/firmware/config.txt
 [ -f "$config.before-carfluxoid" ] || cp -p "$config" "$config.before-carfluxoid"
 if ! grep -qx 'dtoverlay=dwc2,dr_mode=peripheral' "$config";then
- printf '\n[all]\n# CarFluxoid USB device controller\ndtoverlay=dwc2,dr_mode=peripheral\n' >> "$config"
+ printf '\n[all]\n# Tarmac USB device controller\ndtoverlay=dwc2,dr_mode=peripheral\n' >> "$config"
 fi
 systemctl daemon-reload
 systemctl enable carfluxoid-aa.service

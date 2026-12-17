@@ -1,0 +1,21 @@
+# Install atomically before joining the network. Restrict both address families,
+# even if a DHCP lease happens to reuse the hotspot IP or the receiver crashes.
+table inet tarmac_station {
+ chain input {
+  type filter hook input priority filter; policy drop;
+  iifname "lo" accept
+  iifname "wlan0" meta nfproto ipv4 udp sport 67 udp dport 68 accept
+  iifname "wlan0" ct direction reply ct state established udp sport 53 accept
+  iifname "wlan0" ct direction reply ct state established tcp sport { 53, 443 } accept
+ }
+ chain output {
+  type filter hook output priority filter; policy drop;
+  oifname "lo" accept
+  oifname "wlan0" meta nfproto ipv4 udp sport 68 udp dport 67 accept
+  oifname "wlan0" meta nfproto ipv4 udp dport 53 accept
+  oifname "wlan0" meta nfproto ipv4 tcp dport { 53, 443 } accept
+ }
+ chain forward {
+  type filter hook forward priority filter; policy drop;
+ }
+}

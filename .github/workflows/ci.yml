@@ -23,7 +23,7 @@ jobs:
 
       - name: Shell & Python checks
         run: |
-          for script in scripts/dev scripts/*.sh platforms/raspberrypi/*.sh os/build.sh os/board/rpi02w/post-*.sh os/board/rpi02w/rootfs-overlay/etc/init.d/S* os/board/rpi02w/rootfs-overlay/usr/sbin/carfluxoid-*; do
+          for script in scripts/dev scripts/*.sh platforms/raspberrypi/*.sh os/build.sh os/board/rpi02w/post-*.sh os/board/rpi02w/rootfs-overlay/etc/init.d/S* os/board/rpi02w/rootfs-overlay/usr/sbin/*; do
             case "$(head -n 1 "$script")" in
               *bash) bash -n "$script" ;;
               *) sh -n "$script" ;;
@@ -35,7 +35,14 @@ jobs:
       - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libdbus-1-dev libopus-dev
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libdbus-1-dev libopus-dev ffmpeg
+
+      - name: Update supervisor and registry
+        run: |
+          cargo test --locked --manifest-path supervisor/Cargo.toml
+          cargo test --locked --manifest-path update-registry/Cargo.toml
+          cargo fmt --check --manifest-path supervisor/Cargo.toml
+          cargo fmt --check --manifest-path update-registry/Cargo.toml
 
       - name: Build pinned MbedTLS & run C unit tests
         run: |
@@ -55,7 +62,7 @@ jobs:
           PY
           make -C /tmp/mbedtls -j"$(nproc)" lib
           cd bridge-aa
-          for t in parser video_config audio_flow microphone car_controls sensors mtp aoa reader_eof; do
+          for t in parser video_config calibration audio_flow microphone car_controls sensors mtp aoa reader_eof; do
             echo "--- C test: $t ---"
             cc -O2 -DSYS_io_pgetevents_time64=SYS_io_pgetevents \
               -Isrc -Ikernel -I/tmp/mbedtls/include "tests/$t.c" \
@@ -63,8 +70,15 @@ jobs:
               -lpthread -o "/tmp/test_$t"
             "/tmp/test_$t"
           done
+          cc -O2 -DSYS_io_pgetevents_time64=SYS_io_pgetevents \
+            -Isrc -Ikernel -I/tmp/mbedtls/include src/aa_phone.c \
+            /tmp/mbedtls/library/libmbedtls.a /tmp/mbedtls/library/libmbedx509.a /tmp/mbedtls/library/libmbedcrypto.a \
+            -lpthread -o /tmp/aa-phone
+          AA_PHONE_TEST_COMMAND=/tmp/aa-phone python3 tests/test_aa_tls.py -v
 
       - name: Rust unit tests
         env:
           OPENSSL_NO_VENDOR: "1"
-        run: cargo test --locked --manifest-path bridge-aa/carplay-rx/Cargo.toml
+        run: |
+          cargo test --locked --manifest-path bridge-aa/carplay-rx/Cargo.toml
+          cargo test --locked --manifest-path dashboard-ui/Cargo.toml

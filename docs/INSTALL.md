@@ -1,6 +1,10 @@
-# Installation Guide — Raspberry Pi Zero 2 W
+# Raspberry Pi OS developer installation
 
-This guide covers a clean, from-scratch installation of CarFluxoid on a **Raspberry Pi Zero 2 W** running **Raspberry Pi OS Lite (64-bit)**.
+For the device that downloads signed updates, use the [Tarmac OS guide](../os/README.md).
+
+This alternative uses Raspberry Pi OS Lite (64-bit), systemd and manual
+developer deployment over SSH. It has no Tarmac supervisor, parked network
+transition or signed update channel. Keep the bench network isolated.
 
 ---
 
@@ -30,8 +34,10 @@ make tls
 
 Outputs in `local/raspberrypi/` (all gitignored):
 - `aa-phone` (Android Auto transport)
-- `catplay-aa-rx` (Wireless CarPlay receiver + Web/OTA server)
-- `update-bundle/` and `carfluxoid-update.tar.gz` (verified update bundle)
+- `catplay-aa-rx` (wireless CarPlay receiver)
+- `tarmac-settings` and `tarmac-dashboard` (local HTTP service and Slint dashboard)
+- `tarmac-supervisor` (used only in the Buildroot image)
+- `update-bundle/` (Pi OS installation files for SSH deployment)
 - `local/tls/test-cert.pem` and `local/tls/test-key.pem` (reference AA TLS pair)
 
 ---
@@ -56,6 +62,7 @@ Upload the binaries, assets, TLS pair, and base installer:
 
 ```sh
 scp local/raspberrypi/aa-phone local/raspberrypi/catplay-aa-rx \
+    local/raspberrypi/tarmac-settings local/raspberrypi/tarmac-dashboard \
     local/tls/test-cert.pem local/tls/test-key.pem \
     platforms/raspberrypi/install-base.sh \
     platforms/raspberrypi/carfluxoid-aa.service \
@@ -85,9 +92,13 @@ ssh -t pi@<PI_IP> 'sudo sh ~/carfluxoid-build/prepare-radio.sh && rm -f ~/carflu
 ```
 
 This creates:
-- NetworkManager AP profile `carfluxoid-ap` (`CarFluxoid-Pi_AP`, `192.168.50.2/24`, random WPA2 passphrase in `/etc/carfluxoid/radio.env`)
+- NetworkManager AP profile `carfluxoid-ap` (`Tarmac`, `172.31.0.2/24`, random WPA2 passphrase in `/etc/carfluxoid/radio.env`)
 - Root-only MFi identity & HomeKit pairing store in `/var/lib/carfluxoid/`
-- `carfluxoid-web.service` (`http://192.168.50.2`) and `carfluxoid-radio.service`
+- `carfluxoid-web.service` (loopback only) and `carfluxoid-radio.service`
+
+On an existing Pi OS installation, rerun the radio setup to migrate the
+original hotspot name and IP. The script preserves custom names, addresses
+and passwords. NetworkManager applies the changes on the next activation.
 
 ---
 
@@ -97,34 +108,32 @@ This creates:
 make deploy HOST=pi@<PI_IP>
 ```
 
-On the first run, `install-dashboard.sh` installs `python3-pil`, `ffmpeg`, and `fonts-dejavu-core` if missing, verifies `SHA256SUMS`, runs `catplay-aa-rx --self-test`, tests dashboard H.264 rendering, installs the systemd services (`carfluxoid-dashboard`, `carfluxoid-car-diag`), and restarts the bridge cleanly.
+On the first run, `install-dashboard.sh` installs `python3-pil`, `ffmpeg`, and `fonts-dejavu-core` if missing, verifies `SHA256SUMS`, runs all three Rust app self-tests, tests dashboard H.264 rendering, installs the systemd services (`carfluxoid-dashboard`, `carfluxoid-car-diag`), and restarts the bridge.
 
 ---
 
-## 7. In-Car Use
+## 7. Settings and diagnostics
 
-1. Plug a micro-USB **data** cable from your car’s Android Auto USB port into the Pi’s **USB** port (closest to mini-HDMI).
-2. Wait ~15 s for boot; Android Auto launches automatically on the head unit.
-3. By default, **auto-start** switches to CarPlay after 2 s (tap any button on the menu during those 2 s to stay in the settings menu).
-4. Pair your iPhone with Bluetooth device **CarFluxoid** and accept CarPlay.
-5. Open `http://192.168.50.2` while connected to CarPlay Wi-Fi to customize sidebar position, theme (`Auto` follows car headlights), FPS, custom vehicle icon, view live GPS/diagnostics, or upload OTA updates.
+Use a local SSH forward to reach the settings page. Replace `<PI_IP>`
+with the current Pi address.
 
----
-
-## 8. Updating & Diagnostics After First Setup
-
-Once the AP profile (`carfluxoid-ap`) has been activated by the dashboard, the Pi remains in AP mode (**`CarFluxoid-Pi_AP`**, IP **`192.168.50.2`**) and does not switch back to your home Wi-Fi on its own.
-
-To deploy updates or pull logs later:
-1. Join the **`CarFluxoid-Pi_AP`** Wi-Fi network from your Mac/PC (passphrase stored in `/etc/carfluxoid/radio.env` on the Pi).
-2. Run:
-   ```sh
-   make deploy   # SSH update to aymene@192.168.50.2 (override with HOST=user@192.168.50.2)
-   make logs     # pull /var/lib/carfluxoid/car-diag.prev.log
-   ```
-   Or upload `local/raspberrypi/carfluxoid-update.tar.gz` directly from `http://192.168.50.2`.
-
-If you ever need Internet access on the Pi again (e.g. for `apt-get`), list saved NetworkManager profiles with `nmcli -f NAME,UUID connection show` and switch back via:
 ```sh
-sudo /opt/carfluxoid/bin/return-home.sh <HOME_UUID>
+ssh -N -L 127.0.0.1:8080:127.0.0.1:80 pi@<PI_IP>
 ```
+
+Open `http://127.0.0.1:8080` on that computer. Only trusted local callers
+should have access to this port. Close the tunnel when finished.
+
+When the dashboard starts the hotspot, reconnect to `Tarmac`
+using the password in `/etc/carfluxoid/radio.env`. The Pi address on that
+network is `172.31.0.2`. From the repository root use the following to
+deploy a new developer build or pull the last diagnostic log.
+
+```sh
+make deploy HOST=pi@172.31.0.2
+make logs HOST=pi@172.31.0.2
+```
+
+To switch back, find the saved network with `nmcli -f NAME,UUID connection show`
+on the Pi and run `sudo nmcli connection up uuid <HOME_UUID>` when parked.
+Switching breaks the current SSH connection. Keep the card and logs private.

@@ -23,7 +23,7 @@ class MtpRuntime(unittest.TestCase):
   try:
    request(0x1001,0x12345678);kind,code,tx,data=packet()
    self.assertEqual((kind,code,tx),(2,0x1001,0x12345678));self.assertEqual(struct.unpack_from('<H',data)[0],100)
-   self.assertIn('CarFluxoid'.encode('utf-16le'),data)
+   self.assertEqual(data.count('Tarmac'.encode('utf-16le')),2)
    self.assertEqual(packet(),(3,0x2001,0x12345678,b''))
    request(0x1002,1,7);self.assertEqual(packet(),(3,0x2001,1,b''))
    request(0x1004,2);self.assertEqual(packet(),(2,0x1004,2,b'\0'*4));self.assertEqual(packet(),(3,0x2001,2,b''))
@@ -42,6 +42,7 @@ class MtpRuntime(unittest.TestCase):
    (p/'accessory_active').write_text('N');(p/'usb_online').write_text('N')
    (p/'mire.h264').write_bytes(b'test')
    log=p/'phone.log';sock=p/'video.sock'
+   display=p/'video.sock.display';display.write_text('1920 1080 926 0\n')
    env={**os.environ,'AA_MTP_DISCOVERY':'1','AA_AUTONOMOUS':'1','AA_VIDEO_SOCKET':str(sock),'AA_TEST_USB_STATE_DIR':str(p)}
    command=shlex.split(os.environ['AA_MTP_TEST_COMMAND'])+['--raw',os.ttyname(slave),'missing-cert','missing-key',str(p/'mire.h264')]
    with log.open('wb') as output:
@@ -51,6 +52,7 @@ class MtpRuntime(unittest.TestCase):
      deadline=time.monotonic()+5
      while time.monotonic()<deadline and not sock.exists():time.sleep(.02)
      self.assertTrue(sock.exists());peer.connect(str(sock));inode=sock.stat().st_ino
+     self.assertFalse(display.exists(), 'stale display invited a phone during discovery')
      (p/'accessory_active').write_text('Y');time.sleep(.2)
      self.assertNotIn('USB_CONTINUOUS_READER',log.read_text())
      (p/'usb_online').write_text('Y');deadline=time.monotonic()+5
@@ -58,6 +60,7 @@ class MtpRuntime(unittest.TestCase):
      self.assertIn('MTP_SWITCHED_TO_ACCESSORY',log.read_text())
      self.assertIn('USB_CONTINUOUS_READER',log.read_text())
      self.assertEqual(sock.stat().st_ino,inode);self.assertIsNone(child.poll())
+     self.assertFalse(display.exists(), 'USB enumeration alone is not video negotiation')
      # Deliver a version request; TLS is intentionally not configured in this test.
      os.write(master,bytes.fromhex('00030006000100010007'))
      child.wait(timeout=5);self.assertIn('AA VERSION 1.7 negotiated',log.read_text())

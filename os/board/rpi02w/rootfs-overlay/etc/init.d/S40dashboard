@@ -4,8 +4,9 @@ set -eu
 
 start() {
  mkdir -p /run/carfluxoid-ui
+ if avahi-daemon -c; then export TARMAC_MDNS=1; fi
  /usr/sbin/carfluxoid-supervise start carfluxoid-dashboard 1 -- \
-  /opt/carfluxoid/bin/catplay-aa-rx --dashboard
+  /run/tarmac/current/tarmac-dashboard
 }
 
 stop() {

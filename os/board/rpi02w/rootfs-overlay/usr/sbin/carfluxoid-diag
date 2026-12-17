@@ -1,5 +1,5 @@
 #!/bin/sh
-# Persists bounded CarFluxoidOS vehicle diagnostics to /data (symlinked at /var/lib/carfluxoid).
+# Persists bounded Tarmac OS vehicle diagnostics to /data (symlinked at /var/lib/carfluxoid).
 set -u
 DIR=/data
 LOG="$DIR/car-diag.log"

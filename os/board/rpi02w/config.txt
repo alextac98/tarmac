@@ -1,4 +1,4 @@
-# CarFluxoidOS — Raspberry Pi Zero 2 W (ARM64) low-power single-USB profile
+# Tarmac OS — Raspberry Pi Zero 2 W (ARM64) low-power single-USB profile
 arm_64bit=1
 kernel=Image
 
@@ -8,7 +8,7 @@ disable_splash=1
 
 # Power optimization for 500 mA automotive USB data ports:
 # - Stock 1000 MHz max clock with dynamic schedutil governor (600 MHz idle -> 1000 MHz on CarPlay load).
-# - Use gpu_mem=64 (full start.elf requires >=32 MB; 448 MB remains for CarFluxoid's ~35 MB).
+# - Use gpu_mem=64 (full start.elf requires >=32 MB; 448 MB remains for Tarmac's ~35 MB).
 gpu_mem=64
 hdmi_blanking=2
 dtparam=audio=off

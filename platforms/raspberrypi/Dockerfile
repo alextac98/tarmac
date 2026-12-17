@@ -1,23 +1,9 @@
-FROM python:3.11-slim@sha256:e031123e3d85762b141ad1cbc56452ba69c6e722ebf2f042cc0dc86c47c0d8b3
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    ca-certificates \
-    curl \
-    git \
-    libdbus-1-dev \
-    libopus-dev \
-    libssl-dev \
-    openssl \
-    pkg-config \
+# Match the local receiver toolchain. Mount input only after building this image.
+FROM rust:1.98.1-slim-bookworm@sha256:ff521445a372125ed4f76e1453a1f8098f2d05332d1601d30db1c1f62757e730
+RUN rm /etc/apt/sources.list.d/debian.sources \
+ && echo 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261201T000000Z/ bookworm main' > /etc/apt/sources.list \
+ && apt-get -o Acquire::Retries=3 update -eany \
+ && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+    build-essential ca-certificates ffmpeg git libdbus-1-dev libopus-dev libssl-dev openssl pkg-config python3 \
  && rm -rf /var/lib/apt/lists/*
-
-ENV RUSTUP_HOME=/opt/rustup \
-    CARGO_HOME=/opt/cargo \
-    PATH=/opt/cargo/bin:$PATH
-
-RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup.sh \
- && sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.100.0 \
- && rm /tmp/rustup.sh
-
 WORKDIR /input

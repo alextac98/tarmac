@@ -26,7 +26,8 @@ check_dashboard() {
 check_host() {
     [[ $(uname -s) == Linux ]] || { echo 'The bridge needs Linux AIO and PTYs.' >&2; exit 1; }
     check_dashboard
-    require_tools python3 make ffmpeg
+    require_tools python3 make ffmpeg pkg-config openssl
+    pkg-config --modversion openssl
     ffmpeg -hide_banner -encoders 2>/dev/null | grep -w libx264
     python3 -c 'import sys, tarfile, pty
 if sys.version_info < (3, 11) or not hasattr(tarfile, "data_filter"):
@@ -40,9 +41,15 @@ print(sys.version.split()[0], "with PTY support")'
     "${compiler[@]}" --version | head -n 1
 }
 
+update_tests() {
+    cargo test --locked --manifest-path update-registry/Cargo.toml
+    cargo test --locked --manifest-path supervisor/Cargo.toml
+}
+
 host_tests() {
     check_host
     python3 -m unittest discover -s tests -v
+    update_tests
     cargo test --locked --manifest-path "$manifest"
     python3 scripts/dev-protocol.py
 }
@@ -60,9 +67,11 @@ case "${1:-help}" in
         scripts/dev-receiver.sh --check
         echo 'Host and receiver prerequisites available.'
         ;;
+    updates) update_tests ;;
     test) host_tests ;;
     screenshots) screenshots ;;
     receiver) scripts/dev-receiver.sh ;;
-    all) host_tests; screenshots; scripts/dev-receiver.sh ;;
-    *) echo "Usage: ./scripts/dev {doctor|test|screenshots|receiver|all}" >&2; exit 2 ;;
+    rehearsal) scripts/dev-receiver.sh; scripts/dev-update-rehearsal.sh ;;
+    all) host_tests; screenshots; scripts/dev-receiver.sh; scripts/dev-update-rehearsal.sh ;;
+    *) echo "Usage: ./scripts/dev {doctor|test|updates|screenshots|receiver|rehearsal|all}" >&2; exit 2 ;;
 esac

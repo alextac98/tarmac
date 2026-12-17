@@ -27,6 +27,29 @@ static void check_send_string(void){
 
 int main(void){
  check_send_string();
+ /* The Subaru answered both GET_PROTOCOL probes, with no ID strings or
+  * bulk data. Retry MTP once, then offer the accessory directly. */
+ struct aa_probe_timer t={0};
+ assert(aa_probe_arm(&t,7,100,12));
+ assert(!aa_probe_arm(&t,7,110,12));
+ assert(aa_probe_timeout(&t,7,111,1,0,0,0,0)==AA_WAIT);
+ /* A silent probe is actionable before SET_CONFIGURATION. A reset
+  * invalidates even a timer already dispatched for the old host. */
+ assert(aa_probe_timeout(&t,7,112,1,0,0,0,0)==AA_REPROBE);
+ assert(aa_probe_timeout(&t,7,112,1,1,0,0,0)==AA_REPROBE);
+ assert(aa_probe_timeout(&t,8,112,1,1,0,0,0)==AA_WAIT);
+ t.armed=0;
+ assert(aa_probe_timeout(&t,7,112,1,0,0,0,0)==AA_WAIT);
+ assert(aa_probe_arm(&t,8,113,12));
+ assert(aa_probe_timeout(&t,8,114,1,0,0,0,1)==AA_WAIT);
+ assert(aa_probe_timeout(&t,8,125,1,0,0,0,1)==AA_SWITCH);
+ assert(aa_probe_timeout(&t,8,125,1,1,0,0,1)==AA_SWITCH);
+ assert(aa_probe_timeout(&t,8,125,0,0,0,0,0)==AA_WAIT);
+ assert(aa_probe_timeout(&t,8,125,0,1,0,0,0)==AA_SWITCH);
+ for(int retried=0;retried<=1;retried++){
+  assert(aa_probe_timeout(&t,8,125,1,0,1,0,retried)==AA_WAIT);
+  assert(aa_probe_timeout(&t,8,125,1,1,0,1,retried)==AA_WAIT);
+ }
  assert(aa_aoa_length(0xc0,51,0,0,2)==2);
  assert(aa_aoa_length(0x40,51,0,0,2)<0);
  assert(aa_aoa_length(0xc1,51,0,0,2)<0);
