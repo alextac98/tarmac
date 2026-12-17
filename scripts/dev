@@ -51,6 +51,12 @@ host_tests() {
     python3 -m unittest discover -s tests -v
     update_tests
     cargo test --locked --manifest-path "$manifest"
+    python3 tests/dashboard_preview.py
+    if command -v node >/dev/null && [[ $(node -p 'parseInt(process.versions.node)') -ge 18 ]]; then
+        node --test tests/dashboard_displays.mjs
+    else
+        echo 'Skipped dashboard display tests (Node 18+ unavailable).' >&2
+    fi
     python3 scripts/dev-protocol.py
 }
 
@@ -69,9 +75,14 @@ case "${1:-help}" in
         ;;
     updates) update_tests ;;
     test) host_tests ;;
+    preview)
+        check_dashboard
+        require_tools python3
+        exec python3 scripts/dev-preview.py
+        ;;
     screenshots) screenshots ;;
     receiver) scripts/dev-receiver.sh ;;
     rehearsal) scripts/dev-receiver.sh; scripts/dev-update-rehearsal.sh ;;
     all) host_tests; screenshots; scripts/dev-receiver.sh; scripts/dev-update-rehearsal.sh ;;
-    *) echo "Usage: ./scripts/dev {doctor|test|updates|screenshots|receiver|rehearsal|all}" >&2; exit 2 ;;
+    *) echo "Usage: ./scripts/dev {doctor|test|updates|preview|screenshots|receiver|rehearsal|all}" >&2; exit 2 ;;
 esac

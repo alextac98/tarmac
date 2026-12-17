@@ -4,8 +4,11 @@
 //! - headless on Raspberry Pi Zero 2 W (`run_daemon`) using Slint's zero-GPU
 //!   software renderer + H.264 SPS/PPS alignment for Android Auto projection,
 //! - as an interactive native preview window on macOS/Linux (`--features preview`),
+//! - in a browser through `./scripts/dev preview`,
 //! - or in screenshot mode (`render_screenshots`) for visual verification.
 
+#[cfg(feature = "browser-preview")]
+pub mod browser_preview;
 pub mod h264_align;
 pub mod qr;
 pub mod state;

@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [features]
 default = []
+browser-preview = []
 preview = ["slint/std", "slint/backend-default", "slint/renderer-femtovg"]
 
 [dependencies]

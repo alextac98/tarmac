@@ -7,15 +7,169 @@ credentials, USB gadget and Android Auto certificate. No hardware setup is neede
 | Command | T3 action | What runs |
 | --- | --- | --- |
 | `./scripts/dev doctor` | Check dependencies | Linux headers, PTY, compilers, FFmpeg/libx264, Docker/Buildx and a disposable patch check |
-| `./scripts/dev test` | Host tests | Dashboard, supervisor, registry, maintenance helpers, C protocol suite, MTP and Android Auto TLS over PTYs |
+| `./scripts/dev preview` | Dashboard preview | Interactive Slint dashboard in the browser with temporary settings and optional OBD data |
+| `./scripts/dev test` | Host tests | Dashboard and preview, supervisor, registry, maintenance helpers, C protocol suite, MTP and Android Auto TLS over PTYs |
 | `./scripts/dev updates` | Terminal | Locked Rust supervisor and registry tests with disposable signatures |
 | `./scripts/dev rehearsal` | Terminal | Isolated HTTPS owner session, simulated registry, signed install, failed startup, supervisor restart and offline boot |
 | `./scripts/dev screenshots` | Dashboard screenshots | Software rendering to `local/dev/screenshots/` without X11, Wayland or a GPU |
 | `./scripts/dev receiver` | Receiver + HTTP tests | Native-architecture Docker build, Rust receiver tests, isolated HTTP and OEM icon integration |
 | **`./scripts/dev all`** | **All local checks** | Host tests, screenshots, receiver and update rehearsal in sequence |
 
-T3 actions are manual and relative to the active checkout. Use the worktree
-containing these scripts. No action runs automatically on creation or settlement.
+T3 Code actions are manual project settings. If a new project has no actions,
+run the commands in its terminal or add the ones you use from the table.
+Run them in the worktree containing your edits. [AGENTS.md](../AGENTS.md)
+lists the checks to start with for each part of Tarmac.
+
+## Interactive dashboard
+
+Use T3 Code's **Browser** panel for the Linux dashboard. The **Device**
+panel runs Android and iOS apps. The preview needs Python 3, Cargo, Rust
+and a C linker. You can skip Docker, CatPlay and `./scripts/dev doctor`
+for this workflow.
+
+1. Run **Dashboard preview** in the active worktree. If the action is
+   missing, run `./scripts/dev preview` in the terminal and open the URL it
+   prints. To save it as a T3 Code action, use that command, set the preview
+   URL to [http://127.0.0.1:8089/](http://127.0.0.1:8089/) and enable
+   automatic opening of the preview.
+2. Wait for the first page load to build the dashboard. The toolbar is HTML.
+   The touchscreen below it is one canvas. Click directly on its controls
+   to exercise the Slint renderer and touch handler.
+3. After Rust, Slint or browser changes, reload the tab or click **Restart**.
+   This resets temporary dashboard settings and keeps saved display choices.
+   After changing the Python server, restart the command too. Stop a terminal
+   preview with Ctrl+C.
+
+**Sharing a worktree or testing another branch?** Each server supports one
+active dashboard. Opening a second tab on the same URL ends the first session.
+Use `PORT=0 ./scripts/dev preview` for an independent session and open the
+printed URL in Browser. This also works when port 8089 is busy. Use a fixed
+port such as `PORT=8091` to reuse the same saved displays between runs.
+If you forward the port, open it through `localhost`, `127.0.0.1` or
+`[::1]`. The browser-facing port can differ from the server's port.
+
+### Browser smoke test
+
+Use a fresh port if you want to leave existing radio overrides untouched.
+Run the steps that exercise your change.
+
+1. In **Car / radio**, search for `2024 Subaru`. Expect one STARLINK 11.6″
+   result shared by several models. Select it. Under **Resolution**, choose
+   **Radio default** then **Apply**. The footer should show a 1920 × 1080
+   frame with 994 × 1080 visible.
+2. Tap **Network** and edit **Hotspot name** with the on-screen keyboard.
+   Tap **Save**. Check that the new name appears and that clicking the
+   dashboard doesn't highlight the whole frame.
+3. In **Resolution**, paste `1024x600` into **Frame width** and click
+   **Apply**. The Network page should stay open with 1024 × 600 visible.
+   Select the same radio through `2024 Outback`. It should keep that size.
+4. Click **Restart**. Reopen **Network** and check that the hotspot name
+   reset while the size persisted. Under **Resolution**, restore
+   **Radio default** and click **Apply**. Tap
+   **CarPlay** and then **Back to menu**. Check that you return home even
+   with the cropped frame.
+5. Enable **OBD demo**, open **Perf** and watch the gauges update. Disable
+   the demo and check that the dashboard returns home.
+
+To have an agent run a specific check in T3 Code, name the panel and the
+interaction in your request. For example, “Use the T3 Browser in a separate
+preview session. Test CarPlay and Back to menu at 1024 × 600 and on the
+cropped STARLINK display. Report the visible sizes and where each tap lands.”
+
+### Choose a display
+
+Open **Car / radio** and search for a model, model year or radio. A radio
+appears once even if it matches several cars. For example, `2024 Outback`
+and `2024 Impreza` both find the 11.6-inch Subaru STARLINK layout. If a year
+and model have several equipment options, choose the radio fitted to the car.
+
+The preview starts with a generic 1280 × 720 frame. **Sample** means that
+the catalog has no measured Android Auto layout for this family. Verify the
+frame and margins on the actual radio before relying on a match.
+
+- **Resolution** opens the current layout. Choose a starting layout or
+  edit the frame width (320–3840) and height (240–2160). Paste a size like
+  `1024x600` in either frame field to use that exact visible area.
+- For a cropped display, enter the **total** hidden pixels across each
+  pair of edges. For example, 1920 × 1080 with 926 horizontal and 0 vertical
+  pixels hidden leaves 994 × 1080 visible. Taps include the offset to the
+  full frame. **Clear margins** uses the entire frame.
+- **Apply** keeps the current dashboard page. The browser remembers the
+  chosen layout per radio, across vehicles and reloads. **Radio default**
+  followed by **Apply** clears that override.
+- For an unlisted radio, choose **New custom display**. Check **Save as
+  a radio in this browser** and enter one name plus any comma-separated car
+  names. Reopen **Resolution** to update or remove it. Saved displays are
+  local to the browser profile and origin, including the port. A different
+  port has its own library. Reload resets the app's temporary settings.
+- Switch **Night** and **Day** with the dashboard theme set to **Auto**.
+  Enable **OBD demo** and tap **Perf** to try the gauges, trip and diagnostics.
+  **CarPlay** opens the waiting screen. Tap **Back to menu** to return.
+
+The server listens on loopback. It runs the dashboard's software renderer
+and touch handler in dry-run mode with temporary demo settings. Search terms
+and vehicle names stay in the browser. The Wi-Fi QR code contains sample text.
+Phone pairing, USB, projection video, audio and physical touch calibration
+still require hardware.
+
+### Add a shared radio
+
+The [preview catalog](../tooling/radios.json) is offline and independent of
+the Pi's USB selector. Add a car to the existing radio's `cars` list as
+`["Make Model Trim", firstYear, lastYear]` or `["Make Model"]` if years
+are unknown. The same vehicle can appear under multiple radios. Include
+year or trim information when a model changes equipment.
+
+Give a new radio a stable `id`, a display `name` and a `cars` list. Add
+`modes` only for known layouts, default first. Each mode follows the four
+fields of `video.sock.display` in order, frame width, frame height, total
+horizontal margin and total vertical margin. Use `note` to name the source.
+If a radio revision reports different margins at the same frame size,
+give it a separate entry. Identical pixel dimensions alone do not establish
+that two radios are the same. Without modes the editor offers the shared
+full-frame samples. Run `node --test tests/dashboard_displays.mjs` with
+Node 18+ for catalog checks. The host suite includes them when available.
+
+**Scope of the built-in examples**
+
+- [Impreza RS observations](IMPREZA.md#earlier-upstream-test) supply the
+  1080p and 480p Subaru margins. U.S. 2024 press kits list STARLINK 11.6-inch
+  Multimedia Plus equipment for the [Impreza](https://media.subaru.com/newsrelease.do?id=1996&mid=138),
+  [Crosstrek](https://media.subaru.com/newsrelease.do?id=2051&mid=156),
+  [Ascent](https://media.subaru.com/newsrelease.do?id=2067&mid=260),
+  [Outback](https://media.subaru.com/newsrelease.do?id=2159&mid=147) and
+  [WRX](https://media.subaru.com/newsrelease.do?id=2230&mid=173).
+  Only the Impreza RS has a measurement here.
+- The Fiat Tipo Uconnect VP2 layout uses the existing
+  [simulator](../scripts/obd-sim.py) with 32 total hidden rows.
+- The U.S. [Hyundai](https://update.hyundai.com/US/EN/updateNoticeView/software-version),
+  [Kia](https://update.kia.com/US/EN/updateNoticeView/software-version) and
+  [Genesis](https://update.genesis.com/US/EN/updateNoticeView/software-version)
+  software lists supply model-year examples by software family through
+  2026. These entries use sample frames. A family match does not establish
+  an identical physical unit, wired Android Auto support or vehicle testing.
+
+## Focused dashboard tests
+
+The two preview tests run independently of a live Browser tab. Run either
+from the repository root.
+
+| Command | What it checks |
+| --- | --- |
+| `node --test tests/dashboard_displays.mjs` | Model, trim and year search, shared radios, saved displays across tabs and margin calculations (Node 18+) |
+| `python3 tests/dashboard_preview.py` | A private loopback server and real Slint worker, including taps, page changes, PNG dimensions and temporary settings |
+
+Both run in [CI](../.github/workflows/ci.yml). The **Host tests** action
+runs the Python check and adds the Node checks when Node 18+ is installed.
+Python unittest discovery alone misses both. To reuse the preview's Cargo
+cache for just the Slint tests, run
+`CARGO_TARGET_DIR="$PWD/local/dev/target" CARGO_PROFILE_DEV_DEBUG=0 python3 tests/dashboard_preview.py`.
+
+Neither test drives the HTML toolbar. Use the
+[browser smoke test](#browser-smoke-test) for the picker, focus and saved
+overrides. For a visual review, run **Dashboard screenshots** and inspect
+the affected PNGs in `local/dev/screenshots/`. The command renders images
+without comparing them to a baseline.
 
 ## First run
 
@@ -26,8 +180,8 @@ with libx264 for video encoding. The receiver needs Git, GNU tar, Docker Engine
 and Buildx with a local daemon. D-Bus, Opus and OpenSSL development packages
 for it live inside the image.
 
-In a fresh clone, initialize only the recorded CatPlay revision before the
-receiver check. Host tests and screenshots also work without the submodule.
+For the full local suite, initialize the recorded CatPlay revision before
+the receiver check. Host tests and screenshots also work without the submodule.
 
 ```sh
 git submodule update --init -- catplay
@@ -108,10 +262,10 @@ and Git reported a clean tree. Use disk-backed storage. A trial on Fedora's
 quota-limited temporary filesystem ran out of space during the receiver build.
 
 Host checks exercise the Python helpers, Rust dashboard, supervisor,
-registry, nine C programs and two live MTP integrations. The receiver tests
+registry, ten C programs and two live MTP integrations. The receiver tests
 cover radio admission, configuration, loopback HTTP and OEM icons.
-The screenshot command generates 15 dashboard previews, including the
-Impreza home and waiting screens, 720p, keyboard, settings and diagnostics.
+The screenshot command generates 17 dashboard previews, including the
+Impreza home and waiting screens, 720p, keyboard, network, settings and diagnostics.
 The Wi-Fi QR in the dry-run preview encodes sample text only.
 The command also renders three static pairing frames without touch controls.
 To update the USB fallback artwork, install Pillow and run the following

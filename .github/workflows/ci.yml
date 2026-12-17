@@ -76,9 +76,11 @@ jobs:
             -lpthread -o /tmp/aa-phone
           AA_PHONE_TEST_COMMAND=/tmp/aa-phone python3 tests/test_aa_tls.py -v
 
-      - name: Rust unit tests
+      - name: Rust and dashboard preview tests
         env:
           OPENSSL_NO_VENDOR: "1"
         run: |
           cargo test --locked --manifest-path bridge-aa/carplay-rx/Cargo.toml
           cargo test --locked --manifest-path dashboard-ui/Cargo.toml
+          python3 tests/dashboard_preview.py
+          node --test tests/dashboard_displays.mjs
