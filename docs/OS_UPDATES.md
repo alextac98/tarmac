@@ -220,11 +220,15 @@ uses this exception for a candidate or a device installation.
 - The new supervisor checks the slot and receipt, app processes, sockets,
   dashboard frames, idle USB, Bluetooth, hotspot, local settings and owner
   HTTPS. Two successful health checks precede RAUC mark-good. The browser
-  can reconnect after reboot. Once retries are exhausted, the page reports
-  the restored OS and the device refuses the failed version and older
-  releases. Publish a higher corrected version. An unconfirmed trial blocks
-  both update controls even if its receipt is lost. If the receipt is
-  unreadable or recovery cannot be recorded, the verified app still runs.
+  can reconnect after reboot. Once retries are exhausted, U-Boot returns to
+  the previous slot. With an intact receipt, the page reports the restored
+  OS and the device refuses the failed version and older releases. Publish
+  a higher corrected version.
+- An unconfirmed trial blocks both update controls even if its receipt is
+  lost. Without the receipt, fallback still works, but the supervisor cannot
+  identify the failed version. The page may offer a retry. If two trials
+  already failed, check the card and release before trying again. If the
+  receipt is unreadable or recovery cannot be recorded, the verified app still runs.
   Check free space, `/data/tarmac/os-pending.json` and the boot counters
   before repairing storage or boot state. Restart on external power.
 - Credentials, settings and pairings are shared. App overrides live under
