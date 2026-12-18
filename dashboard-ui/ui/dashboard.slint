@@ -359,7 +359,7 @@ export component DashboardWindow inherits Window {
     in property <length> target-y;
     // The USB bridge can show a static pairing frame before the UI is ready.
     in property <bool> static-wait: false;
-    in-out property <string> active-page: "home"; // home | obd | settings | network | system | keyboard
+    in-out property <string> active-page: "home"; // home | obd | settings | network | trust | forget | system | keyboard
     in-out property <bool> day-mode: false;
     // Safe-area insets matching CarPlay CP_VIEW_AREA margins (e.g. Uconnect 7": y=16px top/bottom)
     in property <length> safe-inset-x: 0px;
@@ -465,6 +465,11 @@ export component DashboardWindow inherits Window {
     in property <bool> has-qr-wifi: false;
     in property <image> qr-web-image;
     in property <bool> has-qr-web: false;
+    in property <bool> can-manage-trust: false;
+    in property <string> trust-notice: "";
+    in property <bool> phones-forgotten: false;
+    in property <image> qr-trust-image;
+    in property <bool> has-qr-trust: false;
 
     // 4-second CarPlay Critical Alert Flash overlay
     in property <bool> alert-flash-active: false;
@@ -474,6 +479,7 @@ export component DashboardWindow inherits Window {
 
     // Callbacks handled in Rust
     callback navigate(string);
+    callback forget-phones();
     callback reset-perf();
     callback toggle-fuel-type();
     callback set-perf-tab(string);
@@ -759,7 +765,8 @@ export component DashboardWindow inherits Window {
                 NavRailButton {
                     height: root.obd-connected ? 62px : 79px;
                     label: "Network";
-                    active: root.active-page == "network" || root.active-page == "keyboard";
+                    active: root.active-page == "network" || root.active-page == "keyboard"
+                        || root.active-page == "trust" || root.active-page == "forget";
                     icon-commands: "M 5 12.5 C 8.9 9 15.1 9 19 12.5 M 8.5 16 C 10.5 14.2 13.5 14.2 15.5 16 M 2 9 C 7.6 4 16.4 4 22 9 M 12 19.5 L 12.01 19.5";
                     clicked => { root.navigate("network"); }
                 }
@@ -820,6 +827,8 @@ export component DashboardWindow inherits Window {
                             : root.active-page == "perf" ? "Performance"
                             : root.active-page == "settings" ? "CarPlay Settings"
                             : root.active-page == "network" ? "Wi-Fi & Bluetooth"
+                            : root.active-page == "trust" ? "Trust a phone"
+                            : root.active-page == "forget" ? "Forget trusted phones"
                             : root.active-page == "system" ? "System & Sensors"
                             : root.edit-target == "wifi" ? "Wi-Fi name"
                             : "Bluetooth name";
@@ -2725,6 +2734,115 @@ export component DashboardWindow inherits Window {
                                 }
                             }
                         }
+                    }
+                }
+
+                if !root.ssh-settings && root.can-manage-trust: HorizontalLayout {
+                    height: 76px;
+                    spacing: 10px;
+                    QuickCard {
+                        horizontal-stretch: 1;
+                        title: "Trust a phone";
+                        subtitle: "Unlock logs and updates";
+                        icon-commands: "M 3 3 H 9 V 9 H 3 Z M 15 3 H 21 V 9 H 15 Z M 3 15 H 9 V 21 H 3 Z M 15 15 H 18 V 18 H 21 M 15 21 H 15.1 M 21 21 H 21.1";
+                        clicked => { root.navigate("trust"); }
+                    }
+                    QuickCard {
+                        horizontal-stretch: 1;
+                        title: "Forget trusted phones";
+                        subtitle: "Remove access for all browsers";
+                        icon-tint: Palette.amber;
+                        icon-bg: Palette.amber-bg;
+                        icon-commands: "M 5 10 H 19 V 21 H 5 Z M 8 10 V 7 A 4 4 0 0 1 16 7 V 10 M 12 15 V 17";
+                        clicked => { root.navigate("forget"); }
+                    }
+                }
+            }
+
+            if root.active-page == "trust" || root.active-page == "forget": VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 12px;
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 16px;
+                    background: Palette.surface;
+                    border-color: Palette.border;
+                    border-width: 1px;
+                    HorizontalLayout {
+                        padding: 22px;
+                        spacing: 24px;
+                        if root.active-page == "trust" && root.has-qr-trust: Rectangle {
+                            width: 246px;
+                            height: 246px;
+                            y: (parent.height - self.height) / 2;
+                            background: #ffffff;
+                            border-radius: 12px;
+                            Image {
+                                source: root.qr-trust-image;
+                                x: 6px;
+                                y: 6px;
+                                width: parent.width - 12px;
+                                height: parent.height - 12px;
+                                image-rendering: pixelated;
+                                image-fit: contain;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 12px;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: root.trust-notice != "" ? root.trust-notice
+                                    : root.active-page == "forget" ? "Remove access for every browser?"
+                                    : "Scan once while parked";
+                                color: root.active-page == "forget" ? Palette.amber : Palette.accent;
+                                font-size: 21px;
+                                font-weight: 700;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.active-page == "forget"
+                                    ? "Browsers will need a new code to open logs, trips and updates. This keeps your Wi-Fi and CarPlay pairings."
+                                    : root.has-qr-trust
+                                        ? "Join the " + root.wifi-name + " hotspot and scan with your camera. Your browser will remember access to trips, logs and software updates."
+                                        : "Use the same browser and address when you return.";
+                                color: Palette.ink;
+                                font-size: 16px;
+                                wrap: word-wrap;
+                            }
+                            if root.active-page == "trust" && root.has-qr-trust: Text {
+                                text: "One use · Expires in 2 minutes";
+                                color: Palette.muted;
+                                font-size: 14px;
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    height: 62px;
+                    spacing: 12px;
+                    QuickCard {
+                        horizontal-stretch: 1;
+                        title: "Back to Network";
+                        subtitle: root.active-page == "trust" && root.has-qr-trust ? "Cancel this code" : "Wi-Fi and Bluetooth";
+                        icon-commands: "M 20 12 H 4 M 10 6 L 4 12 L 10 18";
+                        clicked => { root.navigate("network"); }
+                    }
+                    if root.active-page == "trust": QuickCard {
+                        horizontal-stretch: 1;
+                        title: "New code";
+                        subtitle: "Replace the previous code";
+                        icon-commands: "M 20 12 A 8 8 0 1 1 17.5 6 M 18 2 V 7 H 13";
+                        clicked => { root.navigate("trust"); }
+                    }
+                    if root.active-page == "forget" && !root.phones-forgotten: QuickCard {
+                        horizontal-stretch: 1;
+                        title: "Forget all phones";
+                        subtitle: "End trusted access now";
+                        icon-tint: Palette.red;
+                        icon-bg: Palette.red-bg;
+                        icon-commands: "M 4 6 H 20 M 9 6 V 3 H 15 V 6 M 6 6 L 7 21 H 17 L 18 6 M 10 10 V 17 M 14 10 V 17";
+                        clicked => { root.forget-phones(); }
                     }
                 }
             }

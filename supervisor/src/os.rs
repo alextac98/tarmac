@@ -393,7 +393,7 @@ impl Store {
             ops.status("Activating the new OS. Keep power connected through reboot.");
             ops.activate()?;
             Ok(format!(
-                "Rebooting to test OS {}. Rejoin the hotspot and sign in again.",
+                "Rebooting to test OS {}. Rejoin the hotspot to check the result.",
                 pending.version
             ))
         })();

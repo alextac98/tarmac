@@ -37,12 +37,26 @@ location data. Keep them private. Never share the contents of
 
 - [The supervisor](../supervisor/src/https.rs) listens on the hotspot address
   over HTTPS. It accepts `tarmac.local` and `172.31.0.2` as separate browser
-  origins. The local certificate and owner code are per device. One
-  30-minute session uses a Secure, HttpOnly, SameSite=Strict cookie. Writes
-  require a matching Origin. The HTTPS handshake and incoming request share
-  a 12-second read deadline. The supervisor rebuilds requests to loopback
+  origins. Settings, calibration and live display statistics are available
+  to anyone on the hotspot. Private diagnostics, vehicle operations and
+  maintenance require [trusted access](../README.md#trust-a-phone-for-private-features).
+  Both trusted and temporary browser cookies use Secure, HttpOnly and
+  SameSite=Strict. Writes require a matching Origin. The HTTPS handshake
+  and incoming request share a 12-second read deadline. The supervisor rebuilds requests to loopback
   settings without passing the cookie. The recovery page remains available
   during app restarts. SSH requires provisioned public keys.
+- The [pairing service](../supervisor/src/https/trust.rs) accepts commands
+  on `/run/tarmac/trust.sock` inside a root-only directory. The dashboard
+  requests a random, single-use code and keeps the connection open while
+  showing it. Closing the screen or losing the connection cancels the code.
+  It also expires after two minutes or when replaced. The browser removes
+  the code from the URL fragment and submits it over HTTPS. Only digests
+  of the last 16 browser tokens persist in `/data/tarmac/trusted-browsers.json`.
+  Browsers expire the cookie after a year. The Pi has no battery-backed
+  clock and retains each digest until revocation or eviction. Changing
+  the provisioned owner code invalidates saved tokens. A recovery sign-in lasts 30 minutes or until
+  the supervisor restarts. Forgetting all phones also ends recovery and
+  cancels any outstanding QR code.
 - [The controller](../supervisor/src/controller.rs) saves the maintenance
   SSID as hex and the derived WPA2 key in a root-only file. Treat this key
   as a password. Forgetting the network removes the file. This does not
@@ -79,6 +93,10 @@ checks](OS_UPDATES.md#bench-acceptance) when testing a new system image.
    the US regulatory domain, AP channel, Bluetooth readiness, DHCP, owner
    certificate and key-only SSH. Confirm boot without an uplink. Test
    `https://tarmac.local` and `https://172.31.0.2` with the same certificate.
+   On the parked display, verify a new browser can change the theme but
+   cannot read logs. Scan **Network → Trust a phone** and check logs after
+   reboot. Check that another browser cannot reuse the code and that
+   **Forget trusted phones** revokes access without breaking CarPlay.
 2. Use **Check only** first. Verify no unsolicited station-side access over
    IPv4 or IPv6, including when the maintenance LAN uses the AP subnet.
    Exercise bad Wi-Fi credentials, no DHCP, DNS failure, loss of internet,

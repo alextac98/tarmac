@@ -111,6 +111,7 @@ try:
  assert st==200 and b'lang="en-US"' in page and b'Display and controls' in page
  assert b'TARMAC' in page and b'href="/owner.css"' in page
  assert b'Sign out' in page and b'"/session"' in page
+ assert b'href="/pair"' in page and b'"/api/display"' in page
  assert b'http://' not in page and b'https://' not in page
  assert req('DELETE','/session')[0]==404
  assert req('GET','/owner.css')[0]==200
@@ -176,6 +177,10 @@ try:
  assert diag['bt_mac']=='02:11:22:33:44:55'
  assert diag['gps']=='48.85660,2.35220 36 km/h'
  assert diag['guidance']=='16000 Hz mono'
+ public=json.loads(req('GET','/api/display')[1])
+ assert public.keys()==diag.keys()-{'gps','gps_carplay','bt_mac'}
+ for key in ('display','night_mode','theme','requested_mode','guidance'):
+  assert public[key]==diag[key]
  assert b'CarPlay setup' in page and b'Streaming CarPlay video' in page
  def projection():
   state=json.loads(req('GET','/diag')[1])

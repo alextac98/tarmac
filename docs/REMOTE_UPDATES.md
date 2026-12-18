@@ -24,9 +24,10 @@ before flashing. The old software cannot establish the new boot layout.
 Follow the [card preparation steps](../os/README.md#prepare-a-card) to
 include the Android Auto certificate and key for the car display. Running
 `python3 scripts/provision.py` alone prepares Wi-Fi and maintenance access.
-Keep the owner code,
-hotspot password and HTTPS certificate with the device record. The owner
-code authenticates the person using the page. The OS certificate and app public key
+Keep the recovery owner code, hotspot password and HTTPS certificate
+with the device record. While parked with the display connected, you can
+[trust your browser](../README.md#trust-a-phone-for-private-features) once
+before disconnecting USB data. The OS certificate and app public key
 authenticate software from the publisher.
 
 ## From your phone
@@ -37,8 +38,9 @@ authenticate software from the publisher.
    [Software updates](https://tarmac.local/maintenance) or use the
    [IP address](https://172.31.0.2/maintenance) if Bonjour is unavailable.
    Use the same address throughout the update. Compare the device
-   certificate fingerprint with your saved certificate before entering the
-   owner code. Stop if it differs. Sign in again if your session has expired.
+   certificate fingerprint with your saved certificate. Stop if it differs.
+   A trusted browser opens maintenance directly. Otherwise choose
+   **Use the owner code instead** for 30 minutes of access.
 3. Save one trusted 2.4 GHz WPA2-Personal network with internet access. A
    guest network without a captive portal works. Check your phone's date
    and time. The Pi uses it for HTTPS certificate validation.
@@ -53,7 +55,8 @@ authenticate software from the publisher.
    install. Reopen the same URL if your browser stopped polling.
 6. Keep the page in the foreground through an app trial. For the OS, wait
    through the reboot and automatic health checks, then rejoin Tarmac and
-   sign in again. Check the result, running version and slot. Keep power
+   reopen maintenance. Temporary access needs a new sign-in after reboot.
+   Check the result, running version and slot. Keep power
    connected and USB data disconnected until the trial ends.
 
 The Pi never scans for updates during normal boot or driving. It cannot use

@@ -1,25 +1,65 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tarmac · Owner sign-in</title><link rel="stylesheet" href="/owner.css"></head>
+<title>Tarmac · Trusted access</title><link rel="stylesheet" href="/owner.css"></head>
 <body>
-<header><span class="wordmark">TARMAC</span><small>Local access</small></header>
-<main><h1>Owner sign-in</h1>
-<p>Use the owner code saved when you prepared this device.</p>
-<section><form>
+<header><span class="wordmark">TARMAC</span><a href="/">Settings</a></header>
+<main>
+<h1>Trust this phone</h1>
+<p>Trusted browsers can see trip history and logs, use vehicle diagnostics and install updates.</p>
+<output role="alert"></output>
+<section>
+<h2 id="title" aria-live="polite">Scan once while parked</h2>
+<p>On the car screen, open <strong>Network → Trust a phone</strong>. Join the Tarmac hotspot and scan the QR code with your phone’s camera.</p>
+<small>Use the same browser and address next time. You can forget this browser in Settings.</small>
+</section>
+<section><details>
+<summary>Use the owner code instead</summary>
+<p>Without the car screen, use the code saved when you prepared the card. This gives you 30 minutes of access.</p>
+<form>
 <label for="code">Owner code</label>
 <input id="code" type="password" autocomplete="current-password" maxlength="128" required>
-<output role="alert"></output>
-<div class="actions"><button class="primary">Sign in</button></div>
-</form></section></main>
+<div class="actions"><button class="primary">Sign in temporarily</button></div>
+</form></details></section>
+</main>
 <script>
-document.querySelector('form').onsubmit=async e=>{
-  e.preventDefault();
-  const field=document.getElementById('code'), error=document.querySelector('output');
+const error=document.querySelector('output');
+const destination=location.pathname==='/pair' ? '/' : location.pathname;
+async function hasAccess(){
+  const access=await (await fetch('/session')).text();
+  return access==='trusted' || access==='temporary';
+}
+async function resume(){
   try {
-    const res=await fetch('/session',{method:'POST',body:field.value});
-    field.value='';
-    if(res.ok) location.reload();
-    else error.textContent=await res.text();
-  } catch { error.textContent='Reconnect to the Tarmac hotspot, then try again.'; }
+    if(!document.hidden && await hasAccess()) location.replace(destination);
+  } catch {error.textContent='Reconnect to the Tarmac hotspot to continue.';}
+}
+async function unlock(path,body){
+  try {
+    const res=await fetch(path,{method:'POST',body});
+    if(!res.ok){error.textContent=await res.text();return;}
+    if(!await hasAccess()){
+      error.textContent='Allow cookies for this address and try again.';
+      return;
+    }
+    location.replace(path==='/pair' ? '/#trusted' : destination);
+  } catch {error.textContent='Reconnect to the Tarmac hotspot, then try again.';}
+}
+if(location.pathname==='/pair' && location.hash){
+  const ticket=location.hash.slice(1);
+  history.replaceState(null,'','/pair');
+  document.getElementById('title').textContent='Connecting…';
+  unlock('/pair',ticket).finally(()=>document.getElementById('title').textContent='Scan once while parked');
+} else {
+  // A link from another site can omit the Strict cookie on the initial GET.
+  if(location.pathname==='/') document.getElementById('title').textContent='Settings unavailable. Trust this browser to open maintenance.';
+  resume();
+}
+document.querySelector('form').onsubmit=e=>{
+  e.preventDefault();
+  const field=document.getElementById('code');
+  unlock('/session',field.value);
+  field.value='';
 };
+// A camera scan can open a new tab in this browser.
+document.addEventListener('visibilitychange',resume);
 </script></body></html>

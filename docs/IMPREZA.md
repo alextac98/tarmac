@@ -143,7 +143,7 @@ about 40 seconds for discovery.
 
 Leave touch on **Automatic**. While parked, try controls on the left,
 center and right of the visible screen. If the taps line up, skip calibration.
-If they miss, keep Android Auto open, sign in to [Tarmac](https://tarmac.local)
+If they miss, keep Android Auto open, visit [Tarmac](https://tarmac.local)
 on your phone and choose **Diagnostics → Calibrate touch**. This works
 even if you cannot tap a dashboard button or CarPlay has already opened.
 Tap the center of each ring on the car screen once, lifting your finger
@@ -157,8 +157,9 @@ only the mapping for the current display setup and restores automatic
 mapping from the video margins.
 
 If anything fails, leave the Pi powered if possible. While parked, join the
-Tarmac hotspot, sign in at `https://tarmac.local` or `https://172.31.0.2`
-and choose **Diagnostics → Download report**. No preview is needed. Save
+Tarmac hotspot, open `https://tarmac.local` or `https://172.31.0.2` in a
+[trusted browser](../README.md#trust-a-phone-for-private-features) and choose
+**Diagnostics → Download report**. No preview is needed. Save
 `tarmac-connection.txt` and note what was visible and which button you
 pressed. If you already unplugged, download it after the next boot.
 

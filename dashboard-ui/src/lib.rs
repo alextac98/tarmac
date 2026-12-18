@@ -18,7 +18,7 @@ use std::{
     collections::HashMap,
     fs,
     io::{Read, Write},
-    os::unix::net::UnixDatagram,
+    os::unix::net::{UnixDatagram, UnixStream},
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
     rc::Rc,
@@ -208,11 +208,60 @@ fn refresh_qr_codes(ui: &DashboardWindow, ctrl: &DashboardController) {
         ui.set_has_qr_wifi(true);
     }
     ui.set_has_qr_web(false);
+    // App-only upgrades can run on an OS without dashboard pairing.
+    ui.set_can_manage_trust(ctrl.dry_run || ctrl.paths.supervisor.join("trust.sock").exists());
     let host = ui.get_web_url();
     if !host.is_empty() && let Some(m) = qr::QrMatrix::encode(&format!("https://{host}")) {
         ui.set_qr_web_image(m.to_slint_image(5));
         ui.set_has_qr_web(true);
     }
+}
+
+// The local supervisor alone can mint a one-use QR code. Never touch a
+// device's trust socket in previews, even if run on the Pi.
+fn trust_request(ctrl: &mut DashboardController, command: u8) -> Option<String> {
+    if ctrl.dry_run {
+        return Some(match command {
+            b'P' => "00000000000000000000000000000000",
+            b'S' => "pending",
+            _ => "ok",
+        }.into());
+    }
+    let mut socket = UnixStream::connect(ctrl.paths.supervisor.join("trust.sock")).ok()?;
+    let timeout = Some(Duration::from_millis(750));
+    socket.set_write_timeout(timeout).ok()?;
+    socket.set_read_timeout(timeout).ok()?;
+    socket.write_all(&[command]).ok()?;
+    if command == b'P' {
+        // Hold the original connection until we leave the pairing screen.
+        // Closing it revokes the code even if a status request fails.
+        let mut code = [0; 32];
+        socket.read_exact(&mut code).ok()?;
+        ctrl.pairing_socket = Some(socket);
+        return String::from_utf8(code.to_vec()).ok();
+    }
+    let mut reply = String::new();
+    socket.take(64).read_to_string(&mut reply).ok()?;
+    Some(reply)
+}
+
+fn show_pairing_code(ui: &DashboardWindow, ctrl: &mut DashboardController) {
+    let code = trust_request(ctrl, b'P')
+        .filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    let host = ui.get_web_url();
+    let host = if ctrl.dry_run { "preview.invalid" } else { host.as_str() };
+    if let Some(qr) = code.and_then(|code| qr::QrMatrix::encode(&format!("https://{host}/pair#{code}"))) {
+        ui.set_qr_trust_image(qr.to_slint_image(6));
+        ui.set_has_qr_trust(true);
+    } else {
+        cancel_pairing(ui, ctrl);
+        ui.set_trust_notice("Pairing unavailable. Use the owner code on your phone.".into());
+    }
+}
+
+fn cancel_pairing(ui: &DashboardWindow, ctrl: &mut DashboardController) {
+    ctrl.pairing_socket = None;
+    ui.set_has_qr_trust(false);
 }
 
 fn wire_callbacks(
@@ -239,13 +288,35 @@ fn wire_callbacks(
             c.active_page = page.to_string();
             c.leave_disconnected_obd();
             c.dtc_clear_armed = false;
-            if c.active_page == "network" {
-                if let Some(ui) = network_ui.upgrade() {
-                    refresh_qr_codes(&ui, &c);
+            if let Some(ui) = network_ui.upgrade() {
+                cancel_pairing(&ui, &mut c);
+                ui.set_trust_notice("".into());
+                ui.set_phones_forgotten(false);
+                match c.active_page.as_str() {
+                    "network" => refresh_qr_codes(&ui, &c),
+                    "trust" => show_pairing_code(&ui, &mut c),
+                    _ => {}
                 }
             }
             refresh(&c, false);
             *dirty.borrow_mut() = true;
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        let dirty = dirty.clone();
+        let network_ui = ui.as_weak();
+        ui.on_forget_phones(move || {
+            if let Some(ui) = network_ui.upgrade() {
+                let forgotten = trust_request(&mut ctrl.borrow_mut(), b'F').as_deref() == Some("ok");
+                ui.set_phones_forgotten(forgotten);
+                ui.set_trust_notice(if forgotten {
+                    "All trusted phones forgotten."
+                } else {
+                    "Could not forget phones. Check the device and try again."
+                }.into());
+                *dirty.borrow_mut() = true;
+            }
         });
     }
     {
@@ -1042,6 +1113,10 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
             if c.maybe_auto_start() {
                 need_publish = true;
             }
+            if c.active_page != "trust" && ui.get_has_qr_trust() {
+                cancel_pairing(&ui, &mut c);
+                need_publish = true;
+            }
             if c.display != c.negotiated_display() {
                 need_publish = true;
             }
@@ -1098,7 +1173,19 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
         // Re-encode only if the visible message or maintenance state changed.
         if last_update_refresh.elapsed() >= Duration::from_secs(1) {
             last_update_refresh = Instant::now();
-            let c = ctrl.borrow();
+            let mut c = ctrl.borrow_mut();
+            if ui.get_has_qr_trust() {
+                let status = trust_request(&mut c, b'S');
+                if status.as_deref() != Some("pending") {
+                    cancel_pairing(&ui, &mut c);
+                    ui.set_trust_notice(match status.as_deref() {
+                        Some("paired") => "Phone trusted. You can open logs and updates.",
+                        Some("expired") => "Code expired. Request a new code to try again.",
+                        _ => "Pairing unavailable. Use the owner code on your phone.",
+                    }.into());
+                    need_publish = true;
+                }
+            }
             let active = c.maintenance_active();
             let (theme, night) = c.lighting();
             if c.obd_connected() != ui.get_obd_connected()
@@ -1192,6 +1279,9 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         ("15_diagnostics.png", "sante", false, "800 480 0 0"),
         ("16_network_pi_os.png", "network", false, "800 480 0 0"),
         ("17_network_ip.png", "network", false, "800 480 0 0"),
+        ("18_trust.png", "trust", false, "800 480 0 0"),
+        ("19_forget.png", "forget", false, "800 480 0 0"),
+        ("20_impreza_trust.png", "trust", false, "1920 1080 926 0"),
         ("attente-800x480.png", "home", true, "800 480 0 0"),
         ("attente-1280x720.png", "home", true, "1280 720 0 0"),
         ("attente-1920x1080.png", "home", true, "1920 1080 0 0"),
@@ -1202,6 +1292,8 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         ui.set_web_url(host.into());
         if page == "network" {
             refresh_qr_codes(&ui, &ctrl);
+        } else if page == "trust" {
+            show_pairing_code(&ui, &mut ctrl);
         }
         ctrl.display = DisplayGeometry::parse(geometry).expect("screenshot geometry");
         if matches!(page, "corsa" | "voyage" | "sante") {

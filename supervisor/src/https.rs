@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! AP-only TLS termination. One bounded HTTP/1 request per connection. The
 //! settings process never receives owner credentials or an update capability.
+mod trust;
 use crate::{
     controller::{Action, Controller, Network, nonce},
     store::{Result, atomic, limited},
@@ -24,6 +25,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use trust::{RECOVERY_SECONDS, Session, TRUST_SECONDS};
 
 const IP: &str = "172.31.0.2";
 const HOSTNAME: &str = "tarmac.local";
@@ -200,7 +202,7 @@ struct Reply {
     status: u16,
     mime: String,
     body: Vec<u8>,
-    session: Option<String>,
+    session: Option<(String, u32)>,
 }
 impl Reply {
     fn new(status: u16, mime: &str, body: impl Into<Vec<u8>>) -> Self {
@@ -225,11 +227,10 @@ impl Reply {
             self.body.len(),
             self.mime
         )?;
-        if let Some(token) = self.session {
+        if let Some((token, age)) = self.session {
             write!(
                 stream,
-                "Set-Cookie: __Host-tarmac={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={}\r\n",
-                if token.is_empty() { 0 } else { 1800 }
+                "Set-Cookie: __Host-tarmac={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={age}\r\n"
             )?;
         }
         stream.write_all(b"\r\n")?;
@@ -282,10 +283,18 @@ fn settings(req: &Request) -> Option<Reply> {
     ))
 }
 
-#[derive(Default)]
-struct Session {
-    cookie: Option<(String, Instant)>,
-    attempt: Option<Instant>,
+// Everything else, including new settings routes, requires a trusted browser.
+// Never forward a query string to a different handler than the one checked here.
+fn everyday(method: &str, target: &str) -> bool {
+    let path = target.split_once('?').map_or(target, |(path, _)| path);
+    matches!(
+        (method, path),
+        (
+            "GET",
+            "/" | "/api/display" | "/api/media" | "/api/calibration"
+        ) | ("GET" | "PUT", "/name" | "/options" | "/logo.png")
+            | ("POST", "/api/projection" | "/reset")
+    )
 }
 
 struct Owner {
@@ -313,6 +322,8 @@ impl Owner {
             ));
         }
         let mut session = self.session.lock().unwrap();
+        let token = r.session.as_deref();
+        let access = self.access(&session, token);
         if route == ("POST", "/session") {
             if session
                 .attempt
@@ -324,28 +335,45 @@ impl Owner {
             if r.body.len() != self.code.len() || !openssl::memcmp::eq(&r.body, &self.code) {
                 return Ok(Reply::text(401, "Incorrect owner code."));
             }
+            if access == "trusted" {
+                return Ok(Reply::text(200, "Already trusted."));
+            }
             let token = nonce()?;
-            session.cookie = Some((token.clone(), Instant::now()));
+            session.recovery = Some((token.clone(), Instant::now()));
             let mut ok = Reply::text(200, "Signed in.");
-            ok.session = Some(token);
+            ok.session = Some((token, RECOVERY_SECONDS));
             return Ok(ok);
         }
-        if !session.cookie.as_ref().is_some_and(|(cookie, time)| {
-            time.elapsed() < Duration::from_secs(1800) && r.session.as_ref() == Some(cookie)
-        }) {
-            return Ok(match route {
-                ("GET", "/" | "/maintenance") => Reply::html(LOGIN),
-                _ => Reply::text(401, "Sign in again."),
-            });
-        }
-        if route == ("DELETE", "/session") {
-            session.cookie = None;
-            let mut ok = Reply::text(200, "Signed out.");
-            ok.session = Some(String::new());
-            return Ok(ok);
+        let authorized = matches!(access, "trusted" | "temporary");
+        match route {
+            ("GET", "/session") => return Ok(Reply::text(200, access)),
+            ("GET", "/pair") => return Ok(Reply::html(LOGIN)),
+            ("POST", "/pair") => {
+                let Some(cookie) = self.redeem(&mut session, &r.body, token)? else {
+                    return Ok(Reply::text(
+                        401,
+                        "This code has expired or was used. Tap Trust a phone again.",
+                    ));
+                };
+                let mut ok = Reply::text(200, "Browser trusted.");
+                ok.session = Some((cookie, TRUST_SECONDS));
+                return Ok(ok);
+            }
+            ("DELETE", "/session") if authorized => {
+                self.sign_out(&mut session, token.unwrap())?;
+                let mut ok = Reply::text(200, "Signed out.");
+                ok.session = Some((String::new(), 0));
+                return Ok(ok);
+            }
+            ("GET", "/maintenance" | "/sim") if !authorized => return Ok(Reply::html(LOGIN)),
+            _ if !authorized && !everyday(route.0, route.1) => {
+                return Ok(Reply::text(401, "Trust this browser to continue."));
+            }
+            _ => {}
         }
         drop(session);
         let ctl = &self.controller;
+        let fallback = if authorized { MAINTENANCE } else { LOGIN };
         match route {
             ("GET", "/maintenance") => return Ok(Reply::html(MAINTENANCE)),
             ("GET", "/api/update/status") => {
@@ -383,14 +411,14 @@ impl Owner {
             _ => {
                 if ctl.status.lock().unwrap().busy {
                     return Ok(if route == ("GET", "/") {
-                        Reply::html(MAINTENANCE)
+                        Reply::html(fallback)
                     } else {
                         Reply::text(409, "Maintenance in progress.")
                     });
                 }
                 return Ok(settings(&r).unwrap_or_else(|| {
                     if route == ("GET", "/") {
-                        Reply::html(MAINTENANCE)
+                        Reply::html(fallback)
                     } else {
                         Reply::text(503, "Settings unavailable.")
                     }
@@ -411,12 +439,17 @@ pub fn serve(controller: Arc<Controller>) -> Result<()> {
     let tls = certificate(&controller.store.data.join("https.pem")).map_err(|e| e.to_string())?;
     let owner = Owner {
         code,
-        session: Mutex::default(),
+        session: Mutex::new(Session::load(&controller.store.data)),
         controller,
     };
     let hotspot = IP.parse::<Ipv4Addr>().expect("invalid hotspot IP");
     let listener = TcpListener::bind((hotspot, 443)).map_err(|e| e.to_string())?;
     thread::scope(|scope| {
+        scope.spawn(|| {
+            if let Err(e) = owner.serve_dashboard() {
+                eprintln!("Dashboard pairing unavailable: {e}");
+            }
+        });
         for _ in 0..5 {
             scope.spawn(|| {
                 loop {
@@ -559,6 +592,105 @@ mod tests {
     }
 
     #[test]
+    fn only_everyday_settings_are_available_on_the_hotspot_without_trust() {
+        for (method, path) in [
+            ("GET", "/"),
+            ("GET", "/api/display"),
+            ("GET", "/api/media"),
+            ("GET", "/api/calibration"),
+            ("POST", "/api/projection"),
+            ("GET", "/logo.png?t=1"),
+            ("PUT", "/logo.png"),
+            ("GET", "/name"),
+            ("PUT", "/name"),
+            ("GET", "/options"),
+            ("PUT", "/options"),
+            ("POST", "/reset"),
+        ] {
+            assert!(everyday(method, path), "{method} {path}");
+        }
+        for path in [
+            "/logs?which=current",
+            "/diag",
+            "/api/trips",
+            "/api/trips/123.gpx",
+            "/api/obd/dtc/clear",
+            "/api/obd/live",
+            "/api/alert/test",
+            "/api/time",
+            "/api/update/status",
+            "/api/update/network",
+            "/api/update/os",
+            "/api/update/install",
+            "/api/update/rejoin",
+            "/api/update/cancel",
+            "/api/display/../trips",
+            "/options/other",
+            "/sim",
+            "/maintenance",
+            "/trust.sock",
+            "/new-route",
+        ] {
+            for method in ["GET", "POST", "PUT", "DELETE"] {
+                assert!(!everyday(method, path), "{method} {path}");
+            }
+        }
+        for (method, path) in [
+            ("POST", "/pair"),
+            ("PUT", "/options"),
+            ("POST", "/api/projection"),
+        ] {
+            assert!(parse(method, path, "data", "Origin: https://tarmac.local\r\n").is_err());
+            assert!(parse(method, path, "data", "").is_err());
+        }
+    }
+
+    #[test]
+    fn switching_sign_in_methods_does_not_leave_a_second_credential() {
+        let fixture = Fixture::new();
+        let code = "owner-test-credential-only";
+        let owner = Owner {
+            code: code.as_bytes().to_vec(),
+            session: Mutex::default(),
+            controller: Arc::new(Controller::new(fixture.store)),
+        };
+        let send = |method, path, body, token: &str| {
+            let headers =
+                format!("Origin: https://172.31.0.2\r\nCookie: __Host-tarmac={token}\r\n");
+            owner
+                .handle(parse(method, path, body, &headers).unwrap())
+                .unwrap()
+        };
+        let access = |cookie: &str| send("GET", "/session", "", cookie).body;
+
+        // Upgrading this browser must retire its temporary session.
+        let temporary = send("POST", "/session", code, "").session.unwrap().0;
+        let (ticket, _screen) = owner.test_pairing();
+        let trusted = send("POST", "/pair", &ticket, &temporary)
+            .session
+            .unwrap()
+            .0;
+        assert_eq!(access(&trusted), b"trusted");
+        assert_eq!(access(&temporary), b"guest");
+        send("DELETE", "/session", "", &trusted);
+        assert_eq!(access(&temporary), b"guest");
+        assert_eq!(access(&trusted), b"guest");
+
+        // A recovery submission in an already trusted browser must not
+        // overwrite its cookie and leave an unreachable persistent grant.
+        owner.session.lock().unwrap().attempt = None;
+        let (ticket, _screen) = owner.test_pairing();
+        let trusted = send("POST", "/pair", &ticket, "").session.unwrap().0;
+        let recovery = send("POST", "/session", code, &trusted);
+        assert_eq!(recovery.status, 200);
+        assert!(recovery.session.is_none());
+        assert_eq!(access(&trusted), b"trusted");
+        send("DELETE", "/session", "", &trusted);
+        assert_eq!(access(&trusted), b"guest");
+        assert_eq!(send("GET", "/api/update/status", "", &trusted).status, 401);
+    }
+
+    #[test]
     fn owner_session_network_and_sign_out() {
         let fixture = Fixture::new();
         let ctl = Arc::new(Controller::new(fixture.store));
@@ -584,12 +716,12 @@ mod tests {
         let login = send("POST", "/session", code, origin).unwrap();
         let cookie = format!(
             "{origin}Cookie: __Host-tarmac={}\r\n",
-            login.session.as_ref().unwrap()
+            login.session.as_ref().unwrap().0
         );
         let mut bytes = Vec::new();
         login.send(&mut bytes).unwrap();
         let headers = String::from_utf8(bytes).unwrap();
-        assert!(headers.contains("HttpOnly; Secure; SameSite=Strict"));
+        assert!(headers.contains("HttpOnly; Secure; SameSite=Strict; Max-Age=1800"));
         assert!(headers.contains("Referrer-Policy: same-origin\r\n"));
         assert!(send("POST", "/api/update/cancel", "", &cookie).is_err());
         {
