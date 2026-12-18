@@ -127,7 +127,14 @@ Call and media samples use separate queues. At a switch the bridge drops
 only the outgoing queue, so a blocked radio cannot carry music into a
 call or cause the first queued speech to be discarded. When the call
 player closes, a single 0x34 byte stops capture and restores media mode
-even if no new stream opens.
+even if no new stream opens. A screen-only disconnect leaves an active
+call running while the receiver's session input socket is still live.
+The bridge ignores acknowledgments that identify an older audio session.
+
+Radios with a separate guidance channel can still play navigation prompts
+during calls. On radios that share the media channel, the receiver skips
+these prompts during a call to prevent delayed directions after hangup.
+
 The optional `pcm_music` setting removes MainHighAudio Media from the
 CarPlay formats and latency lists while keeping MainAudio Media at 48 kHz
 stereo PCM. The radio link carries decoded PCM16 either way.

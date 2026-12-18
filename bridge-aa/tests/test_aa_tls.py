@@ -264,6 +264,17 @@ class AndroidAutoTLS(unittest.TestCase):
             self.assertEqual(read(3), bytes.fromhex("8001 0801 1000"))
             self.assertEqual(read(3)[10:], speech)
             self.wait_for_event("call=1 preroll_ms=40")
+            # A screen-only TEARDOWN leaves the call and its recorder running.
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as touch:
+                touch.bind(str(self.root / "video.sock.touch"))
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as screen:
+                    screen.connect(str(self.root / "video.sock"))
+                self.wait_for_event("CALL_SCREEN_CLOSED")
+                call.send(speech)
+                self.assertEqual(read(3)[10:], speech)
+                send(4, "0000 0000000000000002 " + samples.hex())
+                self.assertEqual(read(4), bytes.fromhex("8004 0807 1001"))
+                self.assertEqual(mic.recv(8196), struct.pack("<I", 16000) + samples)
             # The player can close before the recorder. Teardown stops
             # capture and restores music even without a new format message.
             control.send(b"\x34")

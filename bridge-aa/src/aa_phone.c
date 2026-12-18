@@ -644,9 +644,12 @@ static void audio_on_focus_at(unsigned state,uint64_t now){
 }
 static void audio_on_focus(unsigned state){audio_on_focus_at(state,audio_last?audio_last:now_us());}
 static void audio_on_ack(const unsigned char *body,size_t len){
- int ack=(int)value(body,len,2,1);
+ uint64_t session=value(body,len,1,0);
+ if(!audio_streaming||(session&&session!=audio_session))return;
+ uint64_t count=value(body,len,2,1);
+ int ack=count>(unsigned)audio_unacked?audio_unacked:(int)count;
  if(!audio_acks)session_trace("RX audio ack first %s unacked=%d",hex16(body,len),audio_unacked);
- audio_acks+=(unsigned)(ack>0?ack:0);audio_unacked=ack>audio_unacked?0:audio_unacked-ack;
+ audio_acks+=(unsigned)ack;audio_unacked-=ack;
 }
 static void audio_pump(uint64_t now,uint64_t start){
  int pcm_fd=playback_fd();
@@ -663,6 +666,8 @@ static void audio_pump(uint64_t now,uint64_t start){
   if(recv(pcm_fd,&first_byte,1,MSG_PEEK|MSG_DONTWAIT)>0){
    request_audio_focus(1,now);
    audio_focus=1;
+   /* Hangup may discard this packet before we ever consume it. */
+   audio_last=audio_stats_at=now;
   }
  }
  if(!audio_streaming&&(audio_focus==2||(audio_call&&audio_focus==1))&&playback_preroll()){
@@ -842,14 +847,19 @@ static int find_media_audio(const unsigned char *p,size_t n){
   }
  }fprintf(stderr,"AA_AUDIO_DISABLED: no compatible primary media PCM 48000/16/stereo configuration\n");return -1;
 }
-static int forward_input_report(const unsigned char *report,size_t len){
+static int receiver_input_socket(void){
  const char *path=getenv("AA_VIDEO_SOCKET");
- if(!path)return 0;
+ if(!path)return -1;
  struct sockaddr_un target={.sun_family=AF_UNIX};
- if(snprintf(target.sun_path,sizeof target.sun_path,"%s.touch",path)>=(int)sizeof target.sun_path)return 0;
+ if(snprintf(target.sun_path,sizeof target.sun_path,"%s.touch",path)>=(int)sizeof target.sun_path)return -1;
  int sock=socket(AF_UNIX,SOCK_DGRAM,0);
+ if(sock>=0&&connect(sock,(struct sockaddr*)&target,sizeof target)){close(sock);return -1;}
+ return sock;
+}
+static int forward_input_report(const unsigned char *report,size_t len){
+ int sock=receiver_input_socket();
  if(sock<0)return 0;
- ssize_t sent=sendto(sock,report,len,MSG_DONTWAIT,(struct sockaddr*)&target,sizeof target);
+ ssize_t sent=send(sock,report,len,MSG_DONTWAIT);
  close(sock);
  return sent==(ssize_t)len;
 }
@@ -1404,6 +1414,16 @@ static void stop_live_audio(void){
  audio_call=0;audio_prime_until=0;
  guidance_stop("carplay_disconnected");
  mic_wanted=0;microphone_request();
+}
+static void screen_closed(void){
+ /* RTSP can tear down just the screen. The input socket lives for the
+  * entire CarPlay session. Connect also detects a crashed receiver that
+  * left a stale pathname and cannot send the call-end notification. */
+ if(audio_call){
+  int input=receiver_input_socket();
+  if(input>=0){close(input);session_trace("CALL_SCREEN_CLOSED");return;}
+ }
+ stop_live_audio();
 }
 static void poll_live_disconnect(void){
   if(live_peer>=0){unsigned char peek;ssize_t n=recv(live_peer,&peek,1,MSG_PEEK|MSG_DONTWAIT);
@@ -2037,7 +2057,7 @@ int main(int argc,char **argv){
   poll_live_disconnect();
   if(live_disconnected){
    live_disconnected=0;alert_flash_return=0;
-   stop_live_audio();set_streaming(0);
+   screen_closed();set_streaming(0);
    /* EOF belongs to this video peer. Leave an unrelated dashboard's ACK
     * window and decoder alone if the peer never took over projection. */
    if(screen==PROJECTION_CARPLAY){
@@ -2055,11 +2075,13 @@ int main(int argc,char **argv){
     media_metadata_on_control(ctrl,(size_t)cn);
    }else if(cn==7&&(ctrl[0]==0x31||ctrl[0]==0x33)){
     source_format(ctrl);
-   }else if(cn==1&&ctrl[0]==0x34&&audio_call){
+   }else if(cn==1&&ctrl[0]==0x34){
     /* The player can close before its recorder. Cancel any pending
      * fallback now so it cannot start a voice session after hangup. */
-    mic_wanted=0;microphone_request();
-    playback_role(0);
+    if(audio_call){
+     mic_wanted=0;microphone_request();
+     playback_role(0);
+    }else discard_pcm(call_fd);
    }else if(cn==1&&ctrl[0]==16){
     if(!calibration.step){
      if(!dashboard_enabled||input_channel<0||!running||!focused||play.stopped||alert_flash_return)
