@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Only run via scripts/dev-update-rehearsal.sh in a disposable Docker root."""
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import http.client
@@ -145,34 +146,82 @@ def request(path, method="GET", body=None, expected=200, host="tarmac.local", or
     conn.close()
     assert res.status == expected, (path, res.status, data[:160])
     if res.getheader("Set-Cookie"):
+        if path == "/pair":
+            assert "HttpOnly; Secure; SameSite=Strict; Max-Age=31536000" in res.getheader("Set-Cookie")
         COOKIE["Cookie"] = res.getheader("Set-Cookie").split(";")[0]
     return data
 
 
+@contextmanager
+def dashboard_request(command):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(2)
+        client.connect(str(RUN / "trust.sock"))
+        client.sendall(command)
+        with client.makefile("rb") as reply:
+            yield reply.read(32 if command == b"P" else -1).decode()
+
+
+def dashboard(command):
+    with dashboard_request(command) as reply:
+        return reply
+
+
 def launch():
     proc = subprocess.Popen([APP, "serve"], env={"LD_PRELOAD": "/tmp/clock.so"})
+    previous = COOKIE.copy()
     COOKIE.clear()
     for _ in range(50):
         try:
-            assert b"Owner sign-in" in request("/")
+            assert b"Settings and diagnostics" in request("/")
             break
         except ConnectionRefusedError:
             time.sleep(0.1)
-    request("/api/update/status", expected=401)
-    request("/logs?which=connection", expected=401)
-    request("/api/projection", "POST", "restart-video", expected=401)
-    request("/api/media", expected=401)
-    request("/api/calibration", expected=401)
-    request("/api/projection", "POST", "calibrate-start", expected=401)
-    assert b"Owner sign-in" in request("/", host=IP)
-    request("/session", "POST", (DATA / "owner-code").read_text().strip())
-    # A request from the IP origin may not sign out the hostname's session.
-    request("/session", "DELETE", expected=400, origin="https://" + IP)
-    assert request("/health") == b"Tarmac settings ready"
+    assert request("/session") == b"guest"
+    assert b"Settings and diagnostics" in request("/", host=IP)
+    assert b"Trust this phone" in request("/maintenance")
+    assert b"Trust this phone" in request("/pair")
+    for path in ("/api/update/status", "/logs?which=connection", "/diag", "/api/trips",
+                 "/api/obd/live", "/api/trips/1.gpx"):
+        request(path, expected=401)
+    request("/api/obd/dtc/clear", "POST", expected=401)
+    request("/api/update/network", "DELETE", expected=401)
+    request("/options", "PUT", expected=400, origin="https://" + IP)
+    request("/options", "PUT", "theme=night")
+    assert json.loads(request("/options"))["theme"] == "night"
+    assert not {"gps", "gps_carplay", "bt_mac"}.intersection(json.loads(request("/api/display")))
     request("/api/projection", "POST", "restart-video", expected=503)
     assert json.loads(request("/api/media")) is None
     assert json.loads(request("/api/calibration"))["state"] == "offline"
     request("/api/projection", "POST", "calibrate-start", expected=503)
+    if previous:
+        COOKIE.update(previous)
+        assert request("/session") == b"trusted"
+    else:
+        request("/session", "POST", (DATA / "owner-code").read_text().strip())
+        assert request("/session") == b"temporary"
+        request("/api/update/status")
+        request("/session", "DELETE")
+        # A disconnected dashboard cannot send a separate cancel command.
+        cancelled = dashboard(b"P")
+        request("/pair", "POST", cancelled, expected=401)
+        with dashboard_request(b"P") as ticket:
+            assert len(ticket) == 32 and dashboard(b"S") == "pending"
+            request("/pair", "POST", expected=400, origin="https://" + IP)
+            request("/pair", "POST", ticket)
+        assert dashboard(b"S") == "paired"
+        assert request("/session") == b"trusted"
+        request("/pair", "POST", ticket, expected=401)
+        first = COOKIE.copy()
+        assert dashboard(b"F") == "ok"
+        request("/api/update/status", expected=401)
+        with dashboard_request(b"P") as ticket:
+            request("/pair", "POST", ticket)
+        assert COOKIE != first
+    assert "gps" in json.loads(request("/diag"))
+    # A request from the IP origin may not sign out the hostname's session.
+    request("/session", "DELETE", expected=400, origin="https://" + IP)
+    assert request("/health") == b"Tarmac settings ready"
     assert b"/maintenance" in request("/")
     report = request("/logs?which=connection")
     assert report.startswith(b"Tarmac connection report") and b"Current boot" in report
@@ -223,7 +272,9 @@ def main():
     setup()
     publish(1)
     subprocess.run([APP, "boot"], check=True)
-    settings = subprocess.Popen(["/input/tarmac-settings"], env={**os.environ, "AA_DIAG_DIR": "/data"})
+    settings = subprocess.Popen(["/input/tarmac-settings"], env={
+        **os.environ, "AA_DIAG_DIR": "/data", "AA_SETTINGS_DIR": "/data/settings"
+    })
     proc = launch()
     # Non-hotspot sources are rejected before the TLS handshake.
     with socket.create_connection((IP, 443), timeout=2, source_address=("127.0.0.1", 0)) as other:
@@ -290,12 +341,13 @@ def main():
     assert b"Software updates" in request("/")
     request("/session", "DELETE")
     request("/api/update/status", expected=401)
+    assert b"Trust this phone" in request("/")
     proc.terminate()
     proc.wait()
     (RUN / "current").unlink()
     subprocess.run([APP, "boot"], check=True)
     assert (RUN / "current").resolve() == previous
-    print("PASS owner HTTPS, settings proxy, check, install, rollback, process death, offline boot")
+    print("PASS hotspot settings, QR trust, recovery, HTTPS proxy, check, install, rollback, process death, offline boot")
 
 
 if __name__ == "__main__":

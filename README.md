@@ -29,8 +29,31 @@ targets the US 2024 Subaru Impreza RS with the 11.6-inch portrait display.
 The Pi starts its own **Tarmac** Wi-Fi hotspot on every boot. Join it and
 open [https://tarmac.local](https://tarmac.local) or use
 [https://172.31.0.2](https://172.31.0.2) if your phone cannot resolve
-local names. Verify the [device certificate](os/README.md#prepare-a-card)
-before entering your owner code.
+local names. Verify the [device certificate](os/README.md#prepare-a-card).
+Anyone on the hotspot can change CarPlay settings, customize the app,
+view live display and audio statistics, and calibrate touch. These work
+without a code, even when CarPlay is disconnected. If your Pi still asks
+for a code on the settings page, the new access controls require a Tarmac
+OS update. An app-only update keeps the old sign-in flow.
+
+### Trust a phone for private features
+
+To see location data, trips or logs, use vehicle diagnostics or install
+updates, park and open **Network → Trust a phone** on the car screen.
+While connected to the hotspot, scan the QR code with your phone's camera.
+It works once and expires in two minutes. The regular **Settings** QR code
+just opens settings.
+
+Return using the same browser and address. The browser remembers access
+across reboots for up to a year. To remove access, choose **Forget this
+browser** on the phone or **Network → Forget trusted phones** in the car.
+This leaves Wi-Fi and CarPlay pairing intact.
+
+If the car screen is unavailable, choose **Trust this phone → Use the
+owner code instead** on the phone. Enter the code from card preparation.
+This temporary session lasts 30 minutes or until reboot.
+
+### Using the dashboard
 
 The Pi uses a saved Wi-Fi network only during a parked update check or
 installation. It returns to hotspot mode afterward. The settings page is
@@ -74,7 +97,7 @@ WPA2 network with internet access. Rejoin Tarmac when the hotspot returns.
   supervisor stays up and restores the previous set if the trial fails.
 - **Update OS and reboot** installs a signed RAUC bundle in the other slot.
   The kernel, device tree, USB driver, supervisor and apps move together.
-  Leave power connected through the boot checks. Sign in again to see
+  Leave power connected through the boot checks. Rejoin the hotspot to see
   which OS and slot are running. U-Boot allows two attempts before fallback.
 
 **Release status** — [Tarmac 0.1.0](https://github.com/alextac98/tarmac/releases/tag/tarmac-v0.1.0)

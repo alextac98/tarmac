@@ -23,7 +23,7 @@
 </section>
 <section id="system">
 <div class="line"><h2>Tarmac OS</h2><span id="os-version" class="badge"></span></div>
-<p id="os-help">The full system update includes drivers, apps and recovery software. The hotspot can pause for five minutes. Rejoin it to continue. After reboot, sign in again to see the result.</p>
+<p id="os-help">The full system update includes drivers, apps and recovery software. The hotspot can pause for five minutes. Rejoin it to continue and again after reboot to see the result.</p>
 <small id="os-result" aria-live="polite"></small>
 <div id="os-controls" hidden>
 <label class="confirm"><input id="os-ready" type="checkbox">I’m parked, USB data is disconnected and I can leave power on through the reboot.</label>
@@ -66,7 +66,7 @@ async function render(){
     osAllowed=s.os_trusted&&(s.configured||s.os_preloaded);
     if(s.os_preloaded){
       el('os').textContent='Install bench update and reboot';
-      el('os-help').textContent='A signed test update is included on this card. Stay on the Tarmac hotspot. No internet is needed. After reboot, sign in again to check the result.';
+      el('os-help').textContent='A signed test update is included on this card. Stay on the Tarmac hotspot. No internet is needed. Rejoin the hotspot after reboot to check the result.';
     }
     el('version').textContent=s.running?'Apps · '+s.running:'Version unavailable';
     el('os-version').textContent=s.os_version?s.os_version+' · Slot '+s.os_slot:'Unavailable';
@@ -104,7 +104,11 @@ for(const op of ['check','install','os']) el(op).onclick=()=>act(async()=>{
   await api(op,'POST',JSON.stringify({parked:true,stable_power:true,unix:Math.floor(Date.now()/1000)}));
 });
 el('cancel').onclick=()=>act(()=>api('cancel','POST'));
-el('logout').onclick=()=>act(async()=>{await request('/session','DELETE');location.reload();});
+el('logout').onclick=()=>act(async()=>{
+  if(!confirm('Sign out? This also removes any saved trust for this browser.'))return;
+  await request('/session','DELETE');
+  location.replace('/');
+});
 el('forget').onclick=()=>act(()=>api('network','DELETE'));
 document.querySelector('form').onsubmit=e=>{
   e.preventDefault();

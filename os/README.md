@@ -79,8 +79,8 @@ channel.
 4. Join `Tarmac` with the provisioned hotspot password. Go to
    [https://tarmac.local](https://tarmac.local). If your client cannot
    resolve the name, open [https://172.31.0.2](https://172.31.0.2). Verify its
-   certificate against `local/provision/https.crt` before entering the owner
-   code or any network password. To display the expected SHA-256 fingerprint,
+   certificate against `local/provision/https.crt` before changing settings
+   or entering credentials. To display the expected SHA-256 fingerprint,
    use `openssl x509 -in local/provision/https.crt -noout -fingerprint -sha256`.
 
 The hotspot uses `172.31.0.2/24`. DHCP assigns `172.31.0.10` through
@@ -91,7 +91,9 @@ random eight-character Wi-Fi password using lowercase letters and digits.
 For easier typing, add `--readable` to generate one four-letter word followed
 by four digits, such as `road4827`. This is easier to guess and affects only
 the hotspot password. You can also scan the **Join Wi-Fi** QR code on the
-dashboard while parked.
+dashboard while parked. Settings open directly. To access logs and updates,
+[trust a browser](../README.md#trust-a-phone-for-private-features) from
+the dashboard or use the saved owner code for temporary access.
 
 ### Wi-Fi modes and local access
 
@@ -132,7 +134,7 @@ does not securely erase the old bytes. Protect the card and all backups.
 
 | FAT input | Purpose |
 | --- | --- |
-| `owner-code.txt` | Required for browser access. Use 20–128 printable ASCII characters without spaces. |
+| `owner-code.txt` | Required to start HTTPS and provide recovery access. Use 20–128 printable ASCII characters without spaces. |
 | `wifi-pass.txt` | Hotspot password of 8–63 printable ASCII characters. A missing or inherited shared password triggers generation of a random password. |
 | `https.pem` | Device certificate for `tarmac.local` and `172.31.0.2` with its matching private key. Without this file the supervisor generates a self-signed pair on first use. |
 | `test-cert.pem`, `test-key.pem` | Required for the car display. The bridge uses an RSA certificate and matching unencrypted key for Android Auto TLS. Keep these separate from the HTTPS identity. |
@@ -177,9 +179,10 @@ older image or backup can bring back the previous password.
 
 ## Update from a phone
 
-On stable external power, disconnect USB data and end projection. Sign in,
-save one trusted 2.4 GHz WPA2-Personal network with internet access and open
-[Software updates](https://tarmac.local/maintenance). **Check only** and
+On stable external power, disconnect USB data and end projection. Open
+[Software updates](https://tarmac.local/maintenance) with a trusted browser
+or use the owner code. Save one trusted 2.4 GHz WPA2-Personal network with
+internet access. **Check only** and
 **Update apps** use the application channel. **Update OS and reboot** uses
 the [board-specific RAUC channel](../docs/OS_UPDATES.md). The device has
 one radio. It pauses the hotspot, installs a station firewall before association, obtains a temporary IPv4 lease and
@@ -190,7 +193,7 @@ page open through the trial. The supervisor checks the owner connection,
 hotspot, app processes, bridge sockets, dashboard frames, settings response
 and provisioned receiver. A failed or interrupted trial restores the
 committed app. After an OS installation, allow the automatic boot trial
-to finish and sign in again to read the result. [Maintenance safeguards](../docs/MAINTENANCE.md) and the
+to finish and reopen the page to read the result. [Maintenance safeguards](../docs/MAINTENANCE.md) and the
 [update design](../docs/REMOTE_UPDATES.md) cover the recovery tests.
 
 ## Backups

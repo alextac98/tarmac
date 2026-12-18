@@ -144,8 +144,8 @@ Flash and provision the resulting card. With USB data disconnected, start
 on external power, join Tarmac, verify the HTTPS fingerprint and sign in
 at [Software updates](https://tarmac.local/maintenance). Confirm the
 starting version and slot A, then choose **Install bench update and reboot**.
-Stay on the hotspot until reboot. Rejoin, sign in again and wait for OS
-confirmation in slot B.
+Stay on the hotspot until reboot. Rejoin, reopen maintenance and wait for
+OS confirmation in slot B. Sign in again if you used the owner code.
 
 The initial read-only image supplies the signed bundle in place of the
 network download. Owner authorization, the connection challenge, signature

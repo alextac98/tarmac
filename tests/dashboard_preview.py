@@ -67,6 +67,23 @@ class BrowserPreviewTest(unittest.TestCase):
         self.assertFalse(saved.exists())
         self.assertFalse((self.server.directory / "wifi-name.txt").exists())
 
+    def test_trust_and_forget_in_preview(self):
+        self.controls.update(display=[800, 480, 0, 0])
+        def frame(page, tap=None):
+            return self.frame(page, tap, start=tap is None, size=(800, 480))
+
+        frame("home")
+        frame("network", [42, 216])
+        frame("trust", [244, 382])
+        frame("trust", [599, 390])  # Replace the code.
+        frame("network", [253, 390])
+        frame("forget", [607, 385])
+        frame("network", [231, 435])  # Cancel before confirming.
+        prompt = frame("forget", [607, 385])
+        self.assertNotEqual(prompt, frame("forget", [598, 435]))
+        frame("network", [239, 435])
+        self.assertFalse((self.server.directory / "trust.sock").exists())
+
     def test_loopback_forwarding(self):
         def post(host, origin):
             headers = {"Host": host, "Origin": origin, "Content-Type": "application/json"}

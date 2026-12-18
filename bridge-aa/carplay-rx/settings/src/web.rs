@@ -1,5 +1,5 @@
 //! Loopback settings and diagnostics. External clients connect to the
-//! authenticated supervisor, which alone owns software updates.
+//! hotspot supervisor, which alone owns software updates.
 mod connection;
 use std::{
     io::{Read, Seek, SeekFrom, Write},
@@ -76,21 +76,6 @@ fn reset() -> std::io::Result<()> {
         std::fs::File::open(d)?.sync_all()?;
     }
     Ok(())
-}
-fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 4);
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out
 }
 fn read_trimmed(path: impl AsRef<Path>) -> Option<String> {
     std::fs::read_to_string(path)
@@ -169,7 +154,7 @@ fn media_sample() -> Option<MediaSample> {
         && sample.channels <= 2 && matches!(sample.fps, 0 | 30 | 60)).then_some(sample)
 }
 
-fn diag_json() -> String {
+fn diag_json(private: bool) -> String {
     let temp_c = read_trimmed("/sys/class/thermal/thermal_zone0/temp")
         .and_then(|s| s.parse::<f64>().ok())
         .map(|m| format!("{:.1}", m / 1000.0))
@@ -207,10 +192,6 @@ fn diag_json() -> String {
     let radio = tarmac_config::radio_night(bridge.join("video.sock.night"));
     let theme = tarmac_config::options().theme;
     let requested = tarmac_config::effective_night_mode(&theme, radio);
-    let bt_mac = read_trimmed(bridge.join("video.sock.btmac")).unwrap_or_else(|| "—".into());
-    let gps = read_trimmed(bridge.join("video.sock.gps")).unwrap_or_else(|| "No fix".into());
-    let gps_carplay =
-        read_trimmed(bridge.join("video.sock.gps_cp")).unwrap_or_else(|| "Not requested".into());
     let guidance = read_trimmed(bridge.join("video.sock.guidance.fmt"))
         .map(|s| {
             let p: Vec<&str> = s.split_whitespace().collect();
@@ -237,35 +218,30 @@ fn diag_json() -> String {
         read_trimmed("/sys/module/aa_bulk/parameters/rx_bytes").unwrap_or_else(|| "0".into());
     let tx_bytes =
         read_trimmed("/sys/module/aa_bulk/parameters/tx_bytes").unwrap_or_else(|| "0".into());
-    format!(
-        r#"{{"version":"{}","build":"{}","slot":"{}","temp_c":"{}","throttled":"{}","uptime_s":{},"display":"{}","night_mode":"{}","theme":"{}","requested_mode":"{}","bt_mac":"{}","gps":"{}","gps_carplay":"{}","guidance":"{}","carplay_active":{},"airplay_active":{},"carplay_connecting":{},"airplay_connecting":{},"usb_online":"{}","accessory_active":"{}","rx_bytes":"{}","tx_bytes":"{}","services":{{"aa":"{}","radio":"{}","dashboard":"{}","diag":"{}"}}}}"#,
-        json_escape(APP_VERSION),
-        json_escape(APP_BUILD),
-        json_escape(os_slot()),
-        json_escape(&temp_c),
-        json_escape(&throttled),
-        uptime_s,
-        json_escape(&display),
-        tarmac_config::mode_label(radio),
-        theme,
-        tarmac_config::mode_label(requested),
-        json_escape(&bt_mac),
-        json_escape(&gps),
-        json_escape(&gps_carplay),
-        json_escape(&guidance),
-        carplay && streaming,
-        airplay && streaming,
-        carplay && !streaming,
-        airplay && !streaming,
-        json_escape(&usb_online),
-        json_escape(&accessory),
-        json_escape(&rx_bytes),
-        json_escape(&tx_bytes),
-        json_escape(&service_state("carfluxoid-aa")),
-        json_escape(&service_state("carfluxoid-radio")),
-        json_escape(&service_state("carfluxoid-dashboard")),
-        json_escape(&service_state("carfluxoid-car-diag")),
-    )
+    let mut status = serde_json::json!({
+        "version": APP_VERSION, "build": APP_BUILD, "slot": os_slot(),
+        "temp_c": temp_c, "throttled": throttled, "uptime_s": uptime_s,
+        "display": display, "night_mode": tarmac_config::mode_label(radio),
+        "theme": theme, "requested_mode": tarmac_config::mode_label(requested),
+        "guidance": guidance, "carplay_active": carplay && streaming,
+        "airplay_active": airplay && streaming, "carplay_connecting": carplay && !streaming,
+        "airplay_connecting": airplay && !streaming, "usb_online": usb_online,
+        "accessory_active": accessory, "rx_bytes": rx_bytes, "tx_bytes": tx_bytes,
+        "services": {
+            "aa": service_state("carfluxoid-aa"), "radio": service_state("carfluxoid-radio"),
+            "dashboard": service_state("carfluxoid-dashboard"), "diag": service_state("carfluxoid-car-diag")
+        }
+    });
+    if private {
+        for (key, file, fallback) in [
+            ("bt_mac", "video.sock.btmac", "—"),
+            ("gps", "video.sock.gps", "No fix"),
+            ("gps_carplay", "video.sock.gps_cp", "Not requested"),
+        ] {
+            status[key] = read_trimmed(bridge.join(file)).unwrap_or_else(|| fallback.into()).into();
+        }
+    }
+    status.to_string()
 }
 fn read_logs(query: &str) -> String {
     let which = query
@@ -497,11 +473,11 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
             "application/json",
             &serde_json::to_vec(&media_sample()).unwrap(),
         ),
-        ("GET", "/diag") => reply(
+        ("GET", "/diag" | "/api/display") => reply(
             &mut s,
             "200 OK",
             "application/json; charset=utf-8",
-            diag_json().as_bytes(),
+            diag_json(path == "/diag").as_bytes(),
         ),
         ("GET", "/logs") => reply(
             &mut s,

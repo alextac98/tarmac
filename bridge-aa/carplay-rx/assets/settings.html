@@ -133,18 +133,20 @@
     <header>
       <span class="wordmark">TARMAC</span>
       <nav>
-        <a href="/sim">OBD simulator</a>
-        <button class="link" id="logout">Sign out</button>
+        <a href="/pair" id="pair">Trust this phone</a>
+        <a href="/sim" id="sim" hidden>OBD simulator</a>
+        <button class="link" id="logout" hidden>Sign out</button>
       </nav>
     </header>
     <main>
       <h1>Settings and diagnostics</h1>
       <small id="ver_badge">Reading version…</small>
+      <p id="trusted" role="status" hidden>This browser is now trusted. You can open logs and updates.</p>
       <output id="owner_error" role="alert"></output>
       <a class="maintenance" href="/maintenance">
         <span>
           <strong>Parked maintenance</strong>
-          <small id="update_status" role="status">Check for signed software updates</small>
+          <small id="update_status" role="status">Trust this phone to manage software updates</small>
         </span>
         <span aria-hidden="true">→</span>
       </a>
@@ -308,7 +310,11 @@
           </div>
           <small role="status" id="cal_status"></small>
         </section>
-        <section>
+        <section id="private_hint">
+          <h2>Vehicle logs and GPS</h2>
+          <small><a href="/pair">Trust this phone</a> to see private diagnostics and download logs.</small>
+        </section>
+        <section id="logs" hidden>
           <h2>Vehicle logs</h2>
           <label for="log_which">Log source</label>
           <select id="log_which">
@@ -364,6 +370,33 @@
       const el = (id) => document.getElementById(id),
         status = el("status");
       let preparedLogo = null;
+      const local = location.protocol === "http:";
+      let authorized = local, remembered = false, legacy = false;
+      function showAccess(access) {
+        const previous = authorized;
+        remembered = access === "trusted";
+        authorized = remembered || access === "temporary" || local;
+        if (remembered && location.hash === "#trusted") {
+          el("trusted").hidden = false;
+          history.replaceState(null, "", "/");
+        } else if (!remembered) {
+          el("trusted").hidden = true;
+        }
+        el("logout").hidden = local || !authorized;
+        el("logout").textContent = remembered ? "Forget this browser" : "Sign out";
+        el("pair").hidden = authorized;
+        el("logs").hidden = el("sim").hidden = !authorized;
+        el("private_hint").hidden = authorized;
+        document.querySelector(".maintenance").hidden = local;
+        if (!authorized) {
+          el("log_out").textContent = "";
+          el("update_status").textContent = "Trust this phone to manage software updates";
+        }
+        if (previous !== authorized) {
+          el("diag_grid").textContent = "";
+          if (el("tab_diag").classList.contains("active")) loadDiag();
+        }
+      }
       function showTab(name) {
         const isDiag = name === "diag";
         el("tab_settings").classList.toggle("active", !isDiag);
@@ -389,8 +422,12 @@
         try {
           const r = await fetch(path, { ...options, signal: controller.signal });
           if (r.status === 401) {
-            location.replace("/");
-            throw Error("Sign in again.");
+            if (legacy) {
+              location.replace("/");
+              throw Error("Sign in again.");
+            }
+            showAccess("guest");
+            throw Error("Trust this phone to continue.");
           }
           if (!r.ok) throw Error((await r.text()) || "Request rejected");
           return r;
@@ -404,6 +441,7 @@
       }
       el("logout").onclick = async () => {
         try {
+          if (remembered && !confirm("Remove trusted access for this browser?")) return;
           await request("/session", { method: "DELETE" });
           location.replace("/");
         } catch (e) {
@@ -519,6 +557,7 @@
         }
       };
       el("reset").onclick = async () => {
+        if (!confirm("Reset the app name, logo and CarPlay settings?")) return;
         try {
           await request("/reset", { method: "POST" });
           await load();
@@ -592,7 +631,7 @@
       async function loadDiag() {
         const grid = el("diag_grid");
         try {
-          const d = await (await request("/diag")).json();
+          const d = await (await request(authorized ? "/diag" : "/api/display")).json();
           setVersionBadge(d);
           const fmtUp = (s) => Math.floor(s / 60) + " min " + (s % 60) + " s";
           const items = [
@@ -618,10 +657,12 @@
             ["Radio display", d.display],
             ["Radio day/night", d.night_mode],
             ["Requested theme", d.requested_mode + " (" + d.theme + ")"],
-            ["Vehicle GPS", d.gps.replace(/([\d.]+) km\/h/, (_, k) => Math.round(k / 1.609344) + " mph")],
-            ["GPS → CarPlay", d.gps_carplay || "Not requested"],
+            ...(d.gps !== undefined ? [
+              ["Vehicle GPS", d.gps.replace(/([\d.]+) km\/h/, (_, k) => Math.round(k / 1.609344) + " mph")],
+              ["GPS → CarPlay", d.gps_carplay || "Not requested"],
+              ["Radio Bluetooth", d.bt_mac],
+            ] : []),
             ["Guidance audio", d.guidance],
-            ["Radio Bluetooth", d.bt_mac],
             ["USB AOA", d.accessory_active + " / " + d.usb_online],
             ["Pi uptime", fmtUp(d.uptime_s)],
             ["Services", `AA:${d.services.aa} · Radio:${d.services.radio}`],
@@ -778,13 +819,24 @@
       el("log_copy").onclick = () => loadLogs("copy");
       el("log_dl").onclick = () => loadLogs("download");
       async function loadUpdateStatus() {
-        if (location.protocol === "http:") {
-          document.querySelector(".maintenance").hidden = true;
-          el("logout").hidden = true;
-          return;
-        }
+        if (local) return;
         const line = el("update_status");
         try {
+          // Older supervisors answered 404 here after the owner signed in.
+          const session = await fetch("/session");
+          if (session.status === 401) {
+            location.replace("/");
+            return;
+          }
+          // Legacy supervisors proxy this request to settings, which can
+          // be busy or offline while a suspended tab resumes.
+          if (session.status === 409 || session.status === 503) {
+            location.replace("/maintenance");
+            return;
+          }
+          legacy = session.status === 404;
+          showAccess(legacy ? "temporary" : await session.text());
+          if (!authorized) return;
           const update = await (await request("/api/update/status", {}, 5000)).json();
           if (update.busy) {
             location.replace("/maintenance");
@@ -806,9 +858,16 @@
           line.textContent = "Update status unavailable. Open maintenance to retry.";
         }
       }
-      window.addEventListener("pageshow", loadUpdateStatus);
+      showAccess(local ? "temporary" : "guest");
+      loadUpdateStatus();
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted) loadUpdateStatus();
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) loadUpdateStatus();
+      });
       load().catch((e) => (status.textContent = e.message));
-      request("/diag")
+      request(local ? "/diag" : "/api/display")
         .then((r) => r.json())
         .then(setVersionBadge)
         .catch(() => {});

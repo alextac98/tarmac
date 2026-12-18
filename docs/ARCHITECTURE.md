@@ -80,8 +80,13 @@ legacy fallback.
 [The settings service](../bridge-aa/carplay-rx/settings/src/web.rs) listens on
 `127.0.0.1:80` and serves options, logos, diagnostics, logs and OBD controls.
 [Shared configuration](../bridge-aa/carplay-rx/config/src/lib.rs) keeps
-validation and projection settings consistent. The supervisor proxies owner
-requests over the hotspot. Local dashboard calls stay on loopback.
+validation and projection settings consistent. The [HTTPS supervisor](../supervisor/src/https.rs)
+allows hotspot clients to open settings, read or write the app name, logo
+and options, reset those preferences, use display controls and read
+`/api/display`, `/api/media` and `/api/calibration`. The display summary omits
+GPS and Bluetooth identifiers. Full `/diag`, logs, trips, OBD and maintenance
+require a [trusted browser or recovery session](MAINTENANCE.md#radio-and-access-controls).
+Local dashboard calls stay on loopback.
 
 A [settings worker](../bridge-aa/carplay-rx/settings/src/web/connection.rs)
 reads USB counters, service starts and selected fields from recent traces.
@@ -95,7 +100,7 @@ upload occurs.
 
 During phone video the AA sender publishes a two-second sample atomically
 at `/run/carfluxoid/video.sock.rate`. Leaving projection clears the sample.
-The authenticated `GET /api/media` endpoint also expires samples older
+The `GET /api/media` endpoint also expires samples older
 than five seconds. The Diagnostics tab polls only while visible. Measuring
 the encoded stream avoids adding an overlay or re-encoding the phone video.
 
@@ -107,7 +112,7 @@ setting removes MainHighAudio Media from the CarPlay formats and latency
 lists while keeping MainAudio Media at 48 kHz stereo PCM. The radio link
 carries decoded PCM16 either way.
 
-The authenticated settings endpoint `POST /api/projection` forwards
+The settings endpoint `POST /api/projection` forwards
 session controls as a single byte to the bridge control
 socket for `restart-video` (11), `touch-auto` (12), `touch-grid` (13) or
 `touch-video` (14). For `touch-visible:<pixels>`, it sends byte 15 followed
