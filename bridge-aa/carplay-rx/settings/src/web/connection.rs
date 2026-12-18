@@ -327,19 +327,20 @@ fn capture() -> Snapshot {
         let _ = write!(details, "{name}_starts={} ", shown(n));
     }
     details.push('\n');
-    let radio = tarmac_config::radio_night(bridge.join("video.sock.night"));
     let options = tarmac_config::options();
     let theme = options.theme;
     let _ = writeln!(
         details,
         "Saved preferences max_fps={} pcm_music={}", options.fps, options.pcm_music
     );
-    let requested = tarmac_config::effective_night_mode(&theme, radio);
+    let lighting = tarmac_config::lighting::Lighting::read(&bridge, &tarmac_config::dir(), &theme);
     let _ = writeln!(
         details,
-        "Appearance radio={} theme={theme} requested={}",
-        tarmac_config::mode_label(radio),
-        tarmac_config::mode_label(requested)
+        "Appearance radio={} theme={theme} requested={} dashboard={} solar={}",
+        tarmac_config::mode_label(lighting.radio),
+        tarmac_config::mode_label(lighting.requested),
+        tarmac_config::mode_label(lighting.dashboard),
+        lighting.solar,
     );
     if let Some(g) = super::current_display() {
         let (w, h) = g.visible_size();

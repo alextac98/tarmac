@@ -199,7 +199,12 @@
             <option value="day">Day</option>
             <option value="night">Night</option>
           </select>
-          <small>Automatic follows the radio’s day or night signal. Save to apply the theme while connected.</small>
+          <small>Choose the appearance Tarmac requests from CarPlay. Automatic follows the radio’s day or night signal.</small>
+          <label class="check">
+            <input type="checkbox" id="dashboard_solar" />
+            Sunset to sunrise on the Tarmac dashboard
+          </label>
+          <small>Use dark colors after sunset on the dashboard and pairing screen only. Tarmac uses the theme above while waiting for vehicle GPS and time.</small>
           <label for="scale_percent">CarPlay scale</label>
           <select id="scale_percent">
             <option value="75">75 % — smallest</option>
@@ -289,7 +294,8 @@
         </div>
         <p id="status" role="status"></p>
         <small>
-          Reconnect CarPlay after saving. Stay connected to the adapter hotspot during logo uploads.
+          Theme changes apply as soon as you save. Reconnect CarPlay for other changes.
+          Stay connected to the adapter hotspot during logo uploads.
         </small>
       </div>
       <div id="tab_diag" class="tab">
@@ -463,6 +469,7 @@
           el(key).value = String(o[key]);
         for (const key of ["return_button", "assist_buttons", "h264_poc2", "auto_start", "pcm_music"])
           el(key).checked = o[key];
+        el("dashboard_solar").defaultChecked = el("dashboard_solar").checked = o.dashboard_solar;
         el("save").disabled = false;
       }
       async function png(file) {
@@ -546,6 +553,12 @@
             "pcm_music=" + el("pcm_music").checked,
           ].join("\n");
           await request("/options", { method: "PUT", body: options });
+          const solar = el("dashboard_solar");
+          if (solar.checked !== solar.defaultChecked) {
+            const enabled = solar.checked;
+            await request("/dashboard-solar", { method: "PUT", body: String(enabled) });
+            solar.defaultChecked = enabled;
+          }
           preparedLogo = null;
           el("logo").value = "";
           el("preview").src = "/logo.png?t=" + Date.now();
@@ -557,7 +570,7 @@
         }
       };
       el("reset").onclick = async () => {
-        if (!confirm("Reset the app name, logo and CarPlay settings?")) return;
+        if (!confirm("Reset the app name, logo, dashboard theme and CarPlay settings?")) return;
         try {
           await request("/reset", { method: "POST" });
           await load();
@@ -656,7 +669,9 @@
             ],
             ["Radio display", d.display],
             ["Radio day/night", d.night_mode],
-            ["Requested theme", d.requested_mode + " (" + d.theme + ")"],
+            ["CarPlay theme request", d.requested_mode + " (" + d.theme + ")"],
+            ["Dashboard theme", d.dashboard_mode + (d.solar === "active" ? " (sunset to sunrise)" :
+              d.solar === "waiting" ? " (waiting for GPS and time)" : "")],
             ...(d.gps !== undefined ? [
               ["Vehicle GPS", d.gps.replace(/([\d.]+) km\/h/, (_, k) => Math.round(k / 1.609344) + " mph")],
               ["GPS → CarPlay", d.gps_carplay || "Not requested"],

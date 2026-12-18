@@ -216,8 +216,11 @@ class AndroidAutoTLS(unittest.TestCase):
     def test_radio_appearance_before_and_after_phone_connects(self):
         night = self.root / "video.sock.night"
         night.write_text("1\n")
+        gps = self.root / "video.sock.gps.json"
+        gps.write_text('{"lat":1,"lon":2}')
         client, _, outgoing = self.discover(True, True, with_night=True)
         self.assertFalse(night.exists(), "a previous AA session left a stale reading")
+        self.assertFalse(gps.exists(), "a previous AA session left a stale GPS fix")
 
         def report(mode):
             client.write(bytes.fromhex(f"8003 5202 08{mode:02x}"))

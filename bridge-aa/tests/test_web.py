@@ -73,6 +73,21 @@ def test_oem_info(command):
  assert info['nightMode'] is True
  night.write_text('0\n')
  assert read_info()[0]['nightMode'] is False
+ # The dashboard's sunset schedule must never change the receiver's /info.
+ gps=Path(bridge_folder,'video.sock.gps.json')
+ gps.write_text(json.dumps(dict(lat=47.61,lon=-122.33,ts=int(time.time()),gps_utc=1797559200)))
+ assert req('PUT','/dashboard-solar','true')[0]==200
+ diag=json.loads(req('GET','/diag')[1])
+ assert diag['solar']=='active' and diag['dashboard_mode']=='night'
+ assert diag['requested_mode']==diag['night_mode']=='day'
+ public=req('GET','/api/display')[1]
+ assert json.loads(public)['dashboard_mode']=='night'
+ assert not {'gps','gps_carplay','bt_mac'}.intersection(json.loads(public))
+ assert b'47.61' not in public and b'-122.33' not in public
+ assert read_info()[0]['nightMode'] is False
+ report=req('GET','/logs?which=connection')[1]
+ assert b'requested=day dashboard=night solar=active' in report
+ assert b'47.61' not in report and b'-122.33' not in report
  night.unlink()
  assert 'nightMode' not in read_info()[0]
  for theme in ('night','day'):
@@ -80,6 +95,8 @@ def test_oem_info(command):
   assert read_info()[0]['nightMode'] is (theme=='night')
   diag=json.loads(req('GET','/diag')[1])
   assert diag['night_mode']=='unknown' and diag['requested_mode']==theme
+  assert diag['dashboard_mode']=='night'
+ gps.unlink()
  assert req('PUT','/options','sidebar=bottom')[0]==200
  print('CarPlay binary /info follows the radio, omits unknown readings and honors manual themes')
 
@@ -156,14 +173,24 @@ try:
    assert bridge.recv(128)==bytes([15,100+trim])
  control.unlink()
  assert 'Tarmac · Live OBD-II Simulator'.encode() in req('GET','/sim')[1]
- defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False}
+ defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','dashboard_solar':False,'assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False}
  assert json.loads(req('GET','/options')[1])==defaults
  profile=Path(__file__).resolve().parents[2]/'profiles/subaru-impreza-rs/options.txt'
  assert req('PUT','/options',profile.read_bytes())[0]==200
  assert json.loads(req('GET','/options')[1])==dict(defaults,max_resolution=480,touch=True,assist_buttons=False,auto_start=False)
+ # The previous OS rejects the entire options file on any unknown key.
+ for enabled in ('true','false','true'):
+  assert req('PUT','/dashboard-solar',enabled)[0]==200
+  assert Path(folder,'options.txt').read_bytes()==profile.read_bytes()
+  assert Path(folder,'dashboard-solar.txt').read_text()==enabled
+  assert json.loads(req('GET','/options')[1])['dashboard_solar']==(enabled=='true')
  assert req('PUT','/options','sidebar=right\nreturn_button=false\ntouch=false\nfps=15\ntheme=night\nassist_buttons=false\nmax_resolution=480\nscale_percent=125\ninset_top=0\ninset_bottom=40\nh264_poc2=0\nauto_start=false\npcm_music=true')[0]==200
- chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True}
+ chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','dashboard_solar':True,'assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True}
  assert json.loads(req('GET','/options')[1])==chosen
+ assert b'id="dashboard_solar"' in page and b'Sunset to sunrise' in page
+ assert req('PUT','/dashboard-solar','yes')[0]==400
+ assert req('PUT','/options','dashboard_solar=true')[0]==400
+ assert req('PUT','/options','theme=solar')[0]==400
  assert req('PUT','/options','fps=99')==(400,b'Invalid options')
  assert req('PUT','/options','inset_bottom=900')[0]==400
  assert json.loads(req('GET','/options')[1])==chosen
@@ -173,13 +200,14 @@ try:
  assert diag['version'] and diag['build'] and diag['slot']
  assert diag['display']=='800x480 (margins 0x32)'
  assert diag['night_mode']=='night'
+ assert diag['solar']=='waiting' and diag['dashboard_mode']=='night'
  assert diag['theme']=='night' and diag['requested_mode']=='night'
  assert diag['bt_mac']=='02:11:22:33:44:55'
  assert diag['gps']=='48.85660,2.35220 36 km/h'
  assert diag['guidance']=='16000 Hz mono'
  public=json.loads(req('GET','/api/display')[1])
  assert public.keys()==diag.keys()-{'gps','gps_carplay','bt_mac'}
- for key in ('display','night_mode','theme','requested_mode','guidance'):
+ for key in ('display','night_mode','theme','requested_mode','dashboard_mode','solar','guidance'):
   assert public[key]==diag[key]
  assert b'CarPlay setup' in page and b'Streaming CarPlay video' in page
  def projection():
@@ -252,6 +280,7 @@ try:
  else:raise AssertionError('restarted server not ready')
  assert b'VIDEO_FOCUS_ACK delay_ms=18' in connection()
  assert req('GET','/logo.png')==(200,logo)
+ assert req('PUT','/dashboard-solar','false')[0]==200
  assert req('PUT','/options','sidebar=bottom')[0]==200
  if os.environ.get('AA_OEM_INFO_TEST_COMMAND'):
   test_oem_info(os.environ['AA_OEM_INFO_TEST_COMMAND'])
@@ -265,6 +294,7 @@ try:
   assert all(st==200 for st,_ in pool.map(lambda name: req('PUT','/name',name),names))
  assert req('GET','/name')[1].decode() in names
  assert req('POST','/reset')[0]==200
+ assert not Path(folder,'dashboard-solar.txt').exists()
  assert req('GET','/name')==(200,b'Tarmac')
  if os.environ.get('AA_OEM_INFO_TEST_COMMAND'):
   result=subprocess.run(shlex.split(os.environ['AA_OEM_INFO_TEST_COMMAND']),env=web_env,capture_output=True,check=True)

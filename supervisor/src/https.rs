@@ -293,6 +293,7 @@ fn everyday(method: &str, target: &str) -> bool {
             "GET",
             "/" | "/api/display" | "/api/media" | "/api/calibration"
         ) | ("GET" | "PUT", "/name" | "/options" | "/logo.png")
+            | ("PUT", "/dashboard-solar")
             | ("POST", "/api/projection" | "/reset")
     )
 }
@@ -605,6 +606,7 @@ mod tests {
             ("PUT", "/name"),
             ("GET", "/options"),
             ("PUT", "/options"),
+            ("PUT", "/dashboard-solar"),
             ("POST", "/reset"),
         ] {
             assert!(everyday(method, path), "{method} {path}");
@@ -638,6 +640,7 @@ mod tests {
         for (method, path) in [
             ("POST", "/pair"),
             ("PUT", "/options"),
+            ("PUT", "/dashboard-solar"),
             ("POST", "/api/projection"),
         ] {
             assert!(parse(method, path, "data", "Origin: https://tarmac.local\r\n").is_err());

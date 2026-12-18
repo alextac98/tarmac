@@ -384,6 +384,7 @@ export component DashboardWindow inherits Window {
     in property <bool> auto-start: true;
     in property <string> sidebar: "left";     // left | right | bottom
     in property <string> theme: "auto";       // auto | day | night
+    in property <string> solar-status: "off"; // off | waiting | active
     in property <string> fps: "30";           // 10 | 15 | 20 | 30
     in property <string> scale-percent: "85"; // 75 | 85 | 100 | 115 | 125
     in property <string> wifi-name: "Tarmac";
@@ -493,6 +494,7 @@ export component DashboardWindow inherits Window {
     callback toggle-auto-start();
     callback set-sidebar(string);
     callback set-theme(string);
+    callback set-dashboard-solar(bool);
     callback set-fps(string);
     callback set-scale(string);
     callback open-editor(string);
@@ -1387,7 +1389,7 @@ export component DashboardWindow inherits Window {
                     }
                 }
 
-                // Row 3: Theme
+                // The solar schedule only changes Tarmac's own screens.
                 Rectangle {
                     height: 60px;
                     border-radius: 14px;
@@ -1400,7 +1402,35 @@ export component DashboardWindow inherits Window {
                         padding-right: 12px;
                         alignment: space-between;
 
-                        Text { text: "Theme"; font-size: 15px; font-weight: 700; color: Palette.ink; vertical-alignment: center; }
+                        HorizontalLayout {
+                            spacing: 16px;
+                            alignment: start;
+                            VerticalLayout {
+                                width: 166px;
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: "Sunset to sunrise"; font-size: 15px; font-weight: 700; color: Palette.ink; }
+                                Text {
+                                    text: root.solar-status == "waiting" ? "Waiting for GPS and time" : "Tarmac dashboard only";
+                                    font-size: 12px;
+                                    color: Palette.muted;
+                                }
+                            }
+                            ToggleSwitch {
+                                y: 13px;
+                                checked: root.solar-status != "off";
+                                toggled => { root.set-dashboard-solar(!self.checked); }
+                            }
+                        }
+
+                        Rectangle { width: 1px; height: 36px; y: 12px; background: Palette.border; }
+                        Text {
+                            text: root.solar-status == "active" ? "CarPlay theme" : "Theme";
+                            font-size: 15px;
+                            font-weight: 700;
+                            color: Palette.ink;
+                            vertical-alignment: center;
+                        }
 
                         Rectangle {
                             height: 44px;
@@ -1499,7 +1529,7 @@ export component DashboardWindow inherits Window {
 
                     Text {
                         horizontal-stretch: 1;
-                        text: root.notice != "" ? root.notice : "Reconnect CarPlay to apply changes.";
+                        text: root.notice != "" ? root.notice : "Themes apply now. Restart CarPlay for other changes.";
                         font-size: 13px;
                         font-weight: 600;
                         color: root.notice != "" ? Palette.accent : Palette.muted;
@@ -2899,7 +2929,9 @@ export component DashboardWindow inherits Window {
                         horizontal-stretch: 1;
                         label: "DISPLAY THEME";
                         value: root.night-status;
-                        hint: root.theme != "auto" ? "Manual override"
+                        hint: root.solar-status == "active" ? "Sunset to sunrise"
+                            : root.solar-status == "waiting" ? "Waiting for GPS and time"
+                            : root.theme != "auto" ? "Manual override"
                             : root.night-status == "Auto" ? "Waiting for radio"
                             : "Following radio";
                         accent-color: Palette.blue;

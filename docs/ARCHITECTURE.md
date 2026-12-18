@@ -62,8 +62,22 @@ framebuffer and uses FFmpeg to produce aligned menu and waiting H.264
 frames. It receives touch reports at `/run/carfluxoid-ui/input.sock` and
 handles the projection timer. Maintenance suppresses manual and automatic
 starts and supplies a status line. See [display regression tests](IMPREZA.md).
-The menu and pairing screen share the selected theme. Both follow the
-radio in Automatic and use dark colors while waiting for a reading.
+The menu and pairing screen share the selected theme. By default both
+follow the radio in Automatic and use dark colors while waiting for a reading.
+The **Sunset to sunrise** switch lives in `dashboard-solar.txt` so older
+releases can still read `options.txt` after rollback. When enabled, the
+[dashboard and diagnostics](../bridge-aa/carplay-rx/config/src/lighting.rs)
+calculate solar altitude offline using the vehicle's coordinates and UTC.
+The bridge clears `video.sock.gps.json` at session start. Its `ts` records
+the Pi's write time and optional `gps_utc` carries the radio's Unix time in
+seconds. GPS time advances by the age of the fix, including time spent
+receiving the same timestamp (`gps_age_s`). Without a radio timestamp,
+the calculation relies on the Pi clock. The date range check cannot
+detect a plausible but unsynchronized clock, which can give the wrong colors.
+A missing or invalid fix, an unusable clock or a fix older than five
+minutes restores the regular theme until
+the next valid sample. The receiver continues to use `theme` and the radio
+reading for CarPlay.
 The rail opens CarPlay from any dashboard page. The CarPlay app opens the
 dashboard through RequestUI. Existing custom labels and artwork are kept.
 The default app is Tarmac. For Android Auto the bridge sets both the label

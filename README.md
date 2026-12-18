@@ -65,10 +65,17 @@ phone choose **Diagnostics → Calibrate touch**. Tap the center of each
 ring on the car screen. Tarmac saves the result for that display setup
 and uses it for the dashboard, pairing screen and CarPlay.
 
-**Theme → Automatic** follows the day/night signal from Android Auto.
-Check **Diagnostics → Live status → Radio day/night** to see the signal.
-If the radio reports the wrong mode, choose **Day** or **Night** and save.
-Tarmac updates its screens and requests the new appearance from CarPlay.
+**Theme → Automatic** follows the radio's day/night signal. **Day** and
+**Night** override it. Tarmac uses this choice for its screens and for
+the appearance it requests from CarPlay.
+
+To keep the gauges and screen bright while Tarmac switches colors, turn on
+**Settings → Sunset to sunrise** on the dashboard. You can also enable it
+under **Display and controls** on your phone and save. This optional
+schedule uses vehicle GPS and time offline. It changes only the dashboard
+and pairing screen. They fall back to **Theme** while waiting for a fix.
+Check **System → Display theme** or **Diagnostics → Live status** on
+your phone to see which mode is in use.
 
 Tap **Tarmac** in CarPlay to open the dashboard. The pinned **CarPlay**
 button takes you back. Performance, trips and vehicle diagnostics appear

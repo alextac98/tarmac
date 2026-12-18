@@ -227,9 +227,9 @@ device addresses and packet data. Review them before sharing.
    comparisons. Scene complexity changes bitrate too.
    Static screens may send very few frames. These measurements cannot
    establish the refresh rate of the physical display.
-7. With **Theme → Automatic** selected, compare **Diagnostics → Live
+7. With **Sunset to sunrise** off and **Theme → Automatic** selected, compare **Diagnostics → Live
    status → Radio day/night** with the radio's appearance while parked.
-   Check **Requested theme** and the screen after a change. The radio
+   Check **CarPlay theme request** and the screen after a change. The radio
    decides when to change its signal. You can also save **Day** and
    **Night** in turn to test the display independently, then restore
    **Automatic**. The report shows `AA_NIGHT_MODE` and the receiver's
@@ -258,6 +258,22 @@ records local queue overflow. These events are sampled at powers of two.
 `AUDIO_STATS discarded` includes blocks received while waiting for the
 radio to grant focus. An `AUDIO_ACK_STALL` indicates that the radio stopped
 acknowledging audio while its window was full.
+
+### Keeping the gauges bright with dark dashboard colors
+
+While parked after dark, turn the brightness wheel all the way up. Open
+Tarmac's **Settings** and turn on **Sunset to sunrise**. Leave **Theme**
+on **Auto** to keep CarPlay following the radio. On the phone, **Diagnostics
+→ Live status** can now show **Dashboard theme** as **night (sunset to
+sunrise)** while **Radio day/night** and **CarPlay theme request** stay
+on day. Check the pairing screen and return to the dashboard. Both should
+use the same colors. The switch leaves the Subaru's backlight controls alone.
+
+If **System → Display theme** says **Waiting for GPS and time**, the
+dashboard uses the regular theme until a usable vehicle fix arrives.
+Check **Vehicle GPS** in a [trusted browser](../README.md#trust-a-phone-for-private-features).
+To follow the radio again, turn
+**Sunset to sunrise** off.
 
 ### If the display stays bright after dark
 

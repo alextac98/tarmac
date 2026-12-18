@@ -1,6 +1,7 @@
 //! Settings, artwork and diagnostic codes shared by the standalone applications.
 //! This crate has no network listeners, protocol runtime or UI dependencies.
 pub mod display;
+pub mod lighting;
 use std::path::PathBuf;
 
 /// AA NightModeData is the radio's choice of appearance. A missing
@@ -214,11 +215,12 @@ pub fn options() -> Options {
 pub fn options_json() -> String {
     let o = options();
     format!(
-        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{}}}"#,
+        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{}}}"#,
         o.sidebar.as_str(),
         o.return_button,
         o.fps,
         o.theme,
+        lighting::solar_enabled(&dir()),
         o.assist_buttons,
         o.max_resolution,
         o.scale_percent,

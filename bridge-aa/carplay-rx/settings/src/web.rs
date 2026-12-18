@@ -9,6 +9,7 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
+use tarmac_config::lighting::{Lighting, SOLAR_FILE};
 use tarmac_config::{decode_logo, dir, logo, oem_name, options_json, valid_name, valid_options};
 const HTML: &str = include_str!("../../assets/settings.html");
 const SIM_HTML: &str = include_str!("../../assets/sim.html");
@@ -67,7 +68,13 @@ fn reset() -> std::io::Result<()> {
     let _guard = SETTINGS_WRITE.lock().unwrap();
     let d = dir();
     if d.try_exists()? {
-        for name in ["logo.png", "name.txt", "app-name.txt", "options.txt"] {
+        for name in [
+            "logo.png",
+            "name.txt",
+            "app-name.txt",
+            "options.txt",
+            SOLAR_FILE,
+        ] {
             match std::fs::remove_file(d.join(name)) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
                 result => result?,
@@ -189,9 +196,8 @@ fn diag_json(private: bool) -> String {
             )
         })
         .unwrap_or_else(|| "Waiting for radio".into());
-    let radio = tarmac_config::radio_night(bridge.join("video.sock.night"));
     let theme = tarmac_config::options().theme;
-    let requested = tarmac_config::effective_night_mode(&theme, radio);
+    let lighting = Lighting::read(&bridge, &dir(), &theme);
     let guidance = read_trimmed(bridge.join("video.sock.guidance.fmt"))
         .map(|s| {
             let p: Vec<&str> = s.split_whitespace().collect();
@@ -221,8 +227,9 @@ fn diag_json(private: bool) -> String {
     let mut status = serde_json::json!({
         "version": APP_VERSION, "build": APP_BUILD, "slot": os_slot(),
         "temp_c": temp_c, "throttled": throttled, "uptime_s": uptime_s,
-        "display": display, "night_mode": tarmac_config::mode_label(radio),
-        "theme": theme, "requested_mode": tarmac_config::mode_label(requested),
+        "display": display, "night_mode": tarmac_config::mode_label(lighting.radio),
+        "theme": theme, "requested_mode": tarmac_config::mode_label(lighting.requested),
+        "dashboard_mode": tarmac_config::mode_label(lighting.dashboard), "solar": lighting.solar,
         "guidance": guidance, "carplay_active": carplay && streaming,
         "airplay_active": airplay && streaming, "carplay_connecting": carplay && !streaming,
         "airplay_connecting": airplay && !streaming, "usb_online": usb_online,
@@ -516,14 +523,22 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
                 );
             }
         }
-        ("PUT", "/options") => {
-            if body.len() > 1024 || !std::str::from_utf8(body).is_ok_and(valid_options) {
+        ("PUT", "/options" | "/dashboard-solar") => {
+            let (file, valid) = if path == "/dashboard-solar" {
+                (SOLAR_FILE, matches!(body, b"true" | b"false"))
+            } else {
+                (
+                    "options.txt",
+                    body.len() <= 1024 && std::str::from_utf8(body).is_ok_and(valid_options),
+                )
+            };
+            if !valid {
                 reply(&mut s, "400 Bad Request", "text/plain", b"Invalid options");
             } else {
-                match save("options.txt", body) {
+                match save(file, body) {
                     Ok(()) => reply(&mut s, "200 OK", "text/plain", b"OK"),
                     Err(e) => {
-                        eprintln!("WEB_SETTINGS_SAVE options: {e}");
+                        eprintln!("WEB_SETTINGS_SAVE {path}: {e}");
                         reply(
                             &mut s,
                             "507 Insufficient Storage",

@@ -188,8 +188,14 @@ def launch():
     request("/api/update/network", "DELETE", expected=401)
     request("/options", "PUT", expected=400, origin="https://" + IP)
     request("/options", "PUT", "theme=night")
-    assert json.loads(request("/options"))["theme"] == "night"
-    assert not {"gps", "gps_carplay", "bt_mac"}.intersection(json.loads(request("/api/display")))
+    assert request("/dashboard-solar", "PUT", expected=400, origin="https://" + IP) == b"Invalid request."
+    request("/dashboard-solar", "PUT", "true")
+    settings = json.loads(request("/options"))
+    assert settings["theme"] == "night" and settings["dashboard_solar"] is True
+    display = json.loads(request("/api/display"))
+    assert display["solar"] == "waiting" and display["dashboard_mode"] == "night"
+    assert not {"gps", "gps_carplay", "bt_mac"}.intersection(display)
+    request("/dashboard-solar", "PUT", "false")
     request("/api/projection", "POST", "restart-video", expected=503)
     assert json.loads(request("/api/media")) is None
     assert json.loads(request("/api/calibration"))["state"] == "offline"
