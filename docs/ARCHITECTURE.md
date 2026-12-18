@@ -96,14 +96,18 @@ This lets the radio play through short USB stalls without adding another
 startup delay. The radio's acknowledgement window limits delivery.
 
 The clock tracks the earliest arrival error in five-second windows and
-limits drift corrections to 250 ppm. If the first packets were delayed,
-two consecutive arrivals over 40 ms early trigger a faster correction.
+limits drift corrections to 250 ppm. A burst before Start can be intentional
+prefill or a delayed first delivery. The receiver has no sender wall clock
+to distinguish them. It preserves the opening within the queue budget.
+This can retain an offset if the very first delivery was late. Two arrivals
+more than 40 ms ahead of the estimated lead can move the timeline earlier.
 Playback skips blocks that would overlap time already sent to the radio.
+
 Blocks at least 80 ms overdue expire. The clock stays in place while
-late packets catch up. A rewind, a two-second break or 100 ms of expired
-input without progress starts a fresh buffer. Long gaps advance the
-timeline in one read so playback can restart on actual audio. These are
-local estimates. Neither process can measure when the Subaru emits sound.
+late packets catch up. A rewind, a two-second break or 100 ms of persistent
+lateness of at least 40 ms without progress starts a fresh buffer. Long
+gaps advance the timeline in one read so playback can restart on actual
+audio. Neither process can measure when the Subaru emits sound.
 
 Each `video.sock.media` datagram has a one-byte kind, a big-endian u32
 stream ID and a big-endian u64 CLOCK_MONOTONIC timestamp in microseconds.
@@ -119,6 +123,8 @@ The raw `video.sock.audio` path keeps `AA_AUDIO_PREROLL` (450 ms on the Pi)
 for older builds, Siri and AirPlay. Telephony uses `video.sock.call` with
 a 40 ms cap. Guidance can share the raw path on radios without a dedicated
 sink. A shared prompt takes precedence over overlapping media samples.
+The bridge allows up to 40 ms for its next packet while prompt audio
+remains scheduled on the radio.
 The receiver falls back to raw PCM when the bridge lacks the media socket.
 
 For parked calibration, the receiver accepts `AA_MEDIA_OUTPUT_LATENCY_MS`

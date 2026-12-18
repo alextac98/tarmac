@@ -277,7 +277,7 @@ static int media_fd=-1;
 enum { MEDIA_PREPARE=0, MEDIA_DATA=1, MEDIA_STOP=2, MEDIA_HEADER=13, MEDIA_MAX_LEAD_US=275000 };
 static struct media_clock {
  uint32_t stream;
- uint64_t prepared,granted,wait_until,last_due,raw_until;
+ uint64_t prepared,granted,wait_until,last_due,raw_until,raw_hold;
 } media_clock;
 /* audio_focus: 0 none, 1 requested, 2 granted (GAIN, GAIN_TRANSIENT, LOSS_TRANSIENT_CAN_DUCK, GAIN_MEDIA_ONLY). */
 static int audio_focus,audio_paused_by_focus;static uint64_t audio_focus_at,audio_last;
@@ -734,7 +734,11 @@ static void media_pump(uint64_t now,uint64_t start){
   unsigned char packet[MEDIA_HEADER+3840];
   /* Keep the opening block in the socket while focus is pending.
    * A grant wakes select immediately. A denial drains the socket. */
-  int peek=audio_focus!=2;
+  /* On a shared sink, music can be queued far ahead while the next
+   * prompt packet is still in transit. Give it up to one raw block to
+   * arrive, bounded by the prompt audio already scheduled. */
+  uint64_t hold=media_clock.raw_hold;
+  int peek=audio_focus!=2||hold>now;
   ssize_t n=recv(media_fd,packet,sizeof packet,MSG_TRUNC|MSG_DONTWAIT|(peek?MSG_PEEK:0));
   if(n<0)break;
   unsigned kind=n>0?packet[0]:255;
@@ -744,6 +748,10 @@ static void media_pump(uint64_t now,uint64_t start){
   int playable=data&&stream&&stream==media_clock.stream&&due>=start&&due>media_clock.last_due&&due>=media_clock.raw_until
                &&due<=now+MEDIA_MAX_LEAD_US&&due+AUDIO_MAX_LATE_US>now;
   if(peek){
+   if(playable&&audio_focus==2&&hold>now){
+    media_clock.wait_until=hold;
+    return;
+   }
    if(playable&&audio_request_due(now)){
     media_clock.prepared=now;
     request_audio_focus(1,now);audio_focus=1;
@@ -761,14 +769,14 @@ static void media_pump(uint64_t now,uint64_t start){
   uint64_t raw_until=media_clock.raw_until;
   if(kind==MEDIA_STOP&&n==MEDIA_HEADER){
    if(stream==media_clock.stream){
-    if(raw_until)media_clock=(struct media_clock){.raw_until=raw_until};
+    if(raw_until)media_clock=(struct media_clock){.raw_until=raw_until,.raw_hold=hold};
     else audio_stop("media_end");
    }
    continue;
   }
   if(kind==MEDIA_PREPARE&&n==MEDIA_HEADER&&due>=start&&due<=now+2100000){
    if(audio_streaming&&!raw_until)audio_stop("media_restart");
-   media_clock=(struct media_clock){.stream=stream,.prepared=now,.raw_until=raw_until};
+   media_clock=(struct media_clock){.stream=stream,.prepared=now,.raw_until=raw_until,.raw_hold=hold};
    /* A cancelled setup with no samples still needs an idle release. */
    audio_last=audio_stats_at=now;
    if(audio_focus!=2&&audio_request_due(now)){request_audio_focus(1,now);audio_focus=1;}
@@ -783,7 +791,7 @@ static void media_pump(uint64_t now,uint64_t start){
   }
   audio_pump_gap_max=0;
   media_clock.last_due=due;
-  media_clock.raw_until=0;
+  if(now>=media_clock.raw_until)media_clock.raw_until=0;
   size_t count=(size_t)n-MEDIA_HEADER;
   audio_note_pcm(packet+MEDIA_HEADER,count,now);
   if(!audio_streaming)audio_start(now,start,1);
@@ -847,7 +855,10 @@ static void audio_pump(uint64_t now,uint64_t start){
    ts=elapsed;audio_epoch=ts;audio_samples=0;
   }
   audio_samples+=(uint64_t)count/4;
-  if(!audio_call)media_clock.raw_until=start+audio_epoch+audio_samples*1000000ULL/48000;
+  if(!audio_call){
+   media_clock.raw_until=start+audio_epoch+audio_samples*1000000ULL/48000;
+   media_clock.raw_hold=media_clock.raw_until<now+40000?media_clock.raw_until:now+40000;
+  }
   audio_send_block(data,(size_t)count,ts,now);
   TRACE("AUDIO sent bytes=%zd\n",count);
  }

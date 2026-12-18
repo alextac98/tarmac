@@ -259,6 +259,22 @@ int main(void){
  audio_on_ack((unsigned char[]){16,1},2);
  media_packet(MEDIA_DATA,5,boot+7780000);audio_pump(boot+7780000,origin);
  assert(timestamp(out_n-1)==14780000&&!media_clock.raw_until);
+ /* Music has already primed the radio. A gap between two packets of
+  * one prompt must not let future music and STOP interrupt the prompt. */
+ audio_on_ack((unsigned char[]){16,1},2);
+ media_packet(MEDIA_DATA,5,boot+8040000);audio_pump(boot+7800000,origin);
+ audio_on_ack((unsigned char[]){16,1},2);
+ play(1);audio_pump(boot+7820000,origin);
+ assert(timestamp(out_n-1)==15060000);
+ audio_on_ack((unsigned char[]){16,1},2);before=out_n;
+ media_packet(MEDIA_DATA,5,boot+8080000);media_packet(MEDIA_STOP,5,0);
+ audio_pump(boot+7840000,origin);
+ assert(out_n==before&&media_clock.wait_until==boot+7860000);
+ play(1);audio_pump(boot+7842000,origin);
+ assert(out_n==before+1&&timestamp(out_n-1)==15080000);
+ audio_on_ack((unsigned char[]){16,1},2);
+ audio_pump(boot+7860000,origin);
+ assert(audio_streaming&&!media_clock.stream&&!audio_prime_until);
  stop_live_audio();assert(!media_clock.stream&&!media_clock.wait_until);
  close(media_fd);close(media_peer);
  puts("Audio flow: CONFIG window 4096, focus before START, new session per stream, STOP on silence and focus loss, release after 15 s: PASS");

@@ -351,7 +351,8 @@ on the iPhone soon after a cold boot and repeat once the system settles.
 Keep the phone, app and codec fixed. A second device recording the phone
 screen and the speakers together can measure the offset. Check the first
 cue, a cue after any skip, and another several minutes later. Repeat after
-a pause, a seek and a call.
+a pause, a track change, a seek and a call. Listen for a clipped first
+sound and note whether navigation prompts play through to the end.
 
 Use **Diagnostics → Download report** soon after a cutout. Note whether
 the beginning was missing or playback started normally and then went

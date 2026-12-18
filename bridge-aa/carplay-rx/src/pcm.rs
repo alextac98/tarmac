@@ -19,6 +19,7 @@ const STOP: u8 = 2;
 const IDLE_US: u64 = 2_000_000;
 const MAX_LATE_US: u64 = 80_000;
 const MAX_LEAD_US: u64 = 250_000;
+const QUEUE_SLACK_US: u64 = 500_000;
 const BLOCK_FRAMES: usize = 960; // 20 ms at the fixed 48 kHz stereo output
 const MAX_BLOCKS: usize = 512;
 
@@ -71,6 +72,7 @@ struct Clock {
     earliest: i64,
     correction: i64,
     late_since: Option<(u64, u64)>,
+    prefill: u64,
     early: u8,
 }
 
@@ -86,6 +88,7 @@ impl Clock {
             earliest: i64::MAX,
             correction: 0,
             late_since: None,
+            prefill: 0,
             early: 0,
         }
     }
@@ -102,11 +105,10 @@ impl Clock {
             .max(dt.saturating_sub(expected).min(160_000));
         self.last_arrival = now;
         self.last_frame = frame;
-        // A transient outage is followed by a catch-up burst. If *new*
-        // samples keep arriving already expired at the normal rate, the
-        // source actually stopped advancing. Avoid muting until teardown.
+        // Look for sustained lateness before the expiry threshold. A
+        // stopped source can resume with jitter straddling that threshold.
         let due = self.at(frame);
-        if now > due + MAX_LATE_US {
+        if now >= due + MAX_LATE_US / 2 {
             self.early = 0;
             let late = now - due;
             let (since, initial) = *self.late_since.get_or_insert((now, late));
@@ -120,10 +122,18 @@ impl Clock {
             return false;
         }
         self.late_since = None;
-        // The first packet can itself be delayed. Two arrivals more than
-        // 40 ms early show a bad initial anchor, not ordinary clock drift.
-        // Follow the leading edge of the burst until it stops advancing.
-        let ahead = due.saturating_sub(now + latency);
+        // RTP supplies relative sample positions, not the sender's wall
+        // clock. A burst before Start may be intentional prefill. Keep
+        // the first cue and measure subsequent drift from that lead.
+        let lead = due.saturating_sub(now + latency);
+        if lead + duration_us(BLOCK_FRAMES as u64) > QUEUE_SLACK_US {
+            // Beyond the storage budget the head would be evicted forever.
+            self.prefill = 0;
+        } else if now <= self.due && lead > 40_000 && self.early == 0 {
+            self.prefill = self.prefill.max(lead);
+            return false;
+        }
+        let ahead = lead.saturating_sub(self.prefill);
         if ahead > 40_000 || (self.early == 2 && ahead > 0) {
             self.early = (self.early + 1).min(2);
             if self.early == 2 {
@@ -137,10 +147,17 @@ impl Clock {
         self.early = 0;
         // Use the earliest arrival in each five-second window so a delayed
         // packet cannot reset the clock. Limit corrections to 250 ppm.
-        let error = (now + latency) as i64 - self.at(frame) as i64;
+        let error = (now + latency + self.prefill) as i64 - due as i64;
         self.earliest = self.earliest.min(error);
         if now - self.window >= 5_000_000 {
-            self.correction = self.earliest;
+            // If a burst was followed by silence, retire the prefill
+            // estimate instead of adding that interval to playback.
+            if self.earliest > 40_000 && self.prefill > 0 {
+                self.prefill = self.prefill.saturating_sub(self.earliest as u64);
+                self.correction = 0;
+            } else {
+                self.correction = self.earliest;
+            }
             self.window = now;
             self.earliest = i64::MAX;
         }
@@ -231,7 +248,7 @@ impl Queue {
             self.blocks.clear();
             self.frames = 0;
             self.clock = Some(Clock::new(frame, self.paused.unwrap_or(now), self.latency));
-            self.committed_until = self.clock.as_ref().unwrap().due;
+            self.committed_until = 0;
             self.prepare = true;
             self.playing = false;
         }
@@ -244,7 +261,7 @@ impl Queue {
             frame += count;
             self.frames += count;
             // Limit both sample storage and metadata for tiny packets.
-            while duration_us(self.frames) > self.latency + 500_000
+            while duration_us(self.frames) > self.latency + QUEUE_SLACK_US
                 || self.blocks.len() > MAX_BLOCKS
             {
                 self.pop(true);
@@ -400,7 +417,7 @@ async fn pump(state: Arc<Shared>, socket: UnixDatagram) {
                 let mut q = state.queue.lock().unwrap();
                 let result = match q.action(now_us()) {
                     Action::Prepare => {
-                        let due = q.clock.as_ref().unwrap().due.max(q.committed_until);
+                        let due = q.clock.as_ref().unwrap().due.max(now_us());
                         socket
                             .try_send(&header(PREPARE, state.stream, due))
                             .map(|_| q.prepare = false)
@@ -541,9 +558,87 @@ mod tests {
     }
 
     #[test]
-    fn delayed_first_packet_and_gradual_catch_up_do_not_lock_in_lag() {
+    fn initial_prefill_keeps_the_opening_and_the_negotiated_start() {
+        for (latency, burst, spacing) in [
+            (250, 4, 0), // First 60 ms arrive together.
+            (250, 11, 0),
+            (250, 13, 1),
+            (450, 13, 1),
+            (250, 25, 1),
+        ] {
+            let mut q = Queue::new(Duration::from_millis(latency));
+            let mut input = 0;
+            let mut played = 0;
+            for ms in 0..=7000 {
+                let now = ms * 1000;
+                while input < 300 {
+                    let fast = input.min(burst - 1);
+                    if fast * spacing + (input - fast) * 20 > ms {
+                        break;
+                    }
+                    q.push(input * FRAME, &PCM, now);
+                    input += 1;
+                }
+                if ms == latency {
+                    q.event(AudioPlayerEvent::Start, now);
+                }
+                loop {
+                    match q.action(now) {
+                        Action::Prepare => q.prepare = false,
+                        Action::Play(due) => {
+                            assert_eq!(q.blocks[0].frame, played * FRAME);
+                            assert!(due.abs_diff(latency * 1000 + played * 20_000) < 1_000);
+                            if played == 0 {
+                                assert_eq!(ms, latency);
+                            }
+                            played += 1;
+                            q.playing = true;
+                            q.pop(false);
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            assert_eq!(played, 300);
+            assert_eq!(q.dropped, 0);
+        }
+    }
+
+    #[test]
+    fn source_pause_with_jitter_across_expiry_recovers_once() {
+        for pause in [325_000, 330_000] {
+            let mut q = Queue::new(Duration::from_millis(250));
+            let mut setups = 0;
+            let mut played = 0;
+            for i in 0..2500 {
+                let now = i * 20_000 + if i < 35 { 0 } else { pause + (i % 2) * 10_000 };
+                q.push(i * FRAME, &PCM, now);
+                if i == 13 {
+                    q.event(AudioPlayerEvent::Start, now);
+                }
+                loop {
+                    match q.action(now) {
+                        Action::Prepare => {
+                            q.prepare = false;
+                            setups += 1;
+                        }
+                        Action::Play(_) => {
+                            q.playing = true;
+                            q.pop(false);
+                            played += 1;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            assert_eq!(setups, 2);
+            assert!(played >= 2490);
+        }
+    }
+
+    #[test]
+    fn oversized_burst_and_gradual_catch_up_do_not_lock_in_lag() {
         for (stall_at, stall, pace) in [
-            (0, 200, 0),
             (0, 600, 0),
             (700, 600, 6),
             (700, 900, 6),
