@@ -265,7 +265,8 @@ static unsigned parse_audio_preroll(const char *s){
  return (unsigned)(v*1000);
 }
 static unsigned audio_sent,audio_acks,audio_underflows,audio_stalls,audio_peak,audio_discarded,audio_session,ping_seen;
-static int audio_streaming,audio_call;
+static int audio_streaming,audio_call,call_fd=-1;
+static int playback_fd(void){return audio_call?call_fd:audio_fd;}
 static unsigned source_codec,source_hz,source_channels;
 static uint64_t audio_full_at,audio_stats_at,audio_pump_at,audio_pump_gap_max;
 /* audio_focus: 0 none, 1 requested, 2 granted (GAIN, GAIN_TRANSIENT, LOSS_TRANSIENT_CAN_DUCK, GAIN_MEDIA_ONLY). */
@@ -583,25 +584,26 @@ static void audio_stop(const char *why){
  if(!audio_call)media_status_update(3);
  session_trace("AUDIO_STOP session=%u %s sent=%u acks=%u",audio_session,why,audio_sent,audio_acks);
 }
-/* MainAudio carries both music and calls. A change of role must also
- * cancel a pending music pre-roll and any focus-induced media resume. */
+static void discard_pcm(int sock){
+ unsigned char byte;
+ while(sock>=0&&recv(sock,&byte,1,MSG_DONTWAIT)>0)audio_discarded++;
+}
+/* The control and PCM sockets are independent. New audio may already
+ * be queued when we switch, so discard only the outgoing role's queue. */
+static void playback_role(int call){
+ if(call==audio_call)return;
+ audio_stop("source_change");
+ discard_pcm(playback_fd());
+ audio_prime_until=0;
+ audio_paused_by_focus=0;
+ if(call&&!audio_focus)audio_focus_at=0; /* Don't inherit the music Pause cooldown. */
+ audio_call=call;
+ source_codec=source_channels=source_hz=0;
+}
 static void source_format(const unsigned char *p){
  uint32_t hz;memcpy(&hz,p+3,sizeof hz);hz=ntohl(hz);
  if(p[1]>3||p[2]<1||p[2]>2||hz<8000||hz>192000)return;
- int call=p[0]==0x33;
- if(call!=audio_call){
-  audio_stop("source_change");
-  if(audio_prime_until){
-   /* A waiting queue belongs to the previous stream. Never start a call
-    * by playing a burst of the track that just paused. */
-   unsigned char stale[8192];
-   while(audio_fd>=0&&recv(audio_fd,stale,sizeof stale,MSG_DONTWAIT)>0)audio_discarded++;
-  }
-  audio_prime_until=0;
-  audio_paused_by_focus=0;
-  if(call&&!audio_focus)audio_focus_at=0; /* Don't inherit the music Pause cooldown. */
-  audio_call=call;
- }
+ playback_role(p[0]==0x33);
  source_codec=p[1];source_channels=p[2];source_hz=hz;
 }
 static int forward_input_report(const unsigned char *report,size_t len);
@@ -647,7 +649,8 @@ static void audio_on_ack(const unsigned char *body,size_t len){
  audio_acks+=(unsigned)(ack>0?ack:0);audio_unacked=ack>audio_unacked?0:audio_unacked-ack;
 }
 static void audio_pump(uint64_t now,uint64_t start){
- if(!audio_ready||audio_fd<0)return;
+ int pcm_fd=playback_fd();
+ if(!audio_ready||pcm_fd<0)return;
  if(audio_streaming&&audio_pump_at&&now>=audio_pump_at){
   uint64_t gap=now-audio_pump_at;
   if(gap>audio_pump_gap_max)audio_pump_gap_max=gap;
@@ -657,14 +660,14 @@ static void audio_pump(uint64_t now,uint64_t start){
   * startup budget. Never send PCM until the radio grants focus. */
  if(audio_call&&!audio_streaming&&!audio_focus&&(!audio_focus_at||now-audio_focus_at>AUDIO_FOCUS_RETRY_US)){
   unsigned char first_byte;
-  if(recv(audio_fd,&first_byte,1,MSG_PEEK|MSG_DONTWAIT)>0){
+  if(recv(pcm_fd,&first_byte,1,MSG_PEEK|MSG_DONTWAIT)>0){
    request_audio_focus(1,now);
    audio_focus=1;
   }
  }
  if(!audio_streaming&&(audio_focus==2||(audio_call&&audio_focus==1))&&playback_preroll()){
   unsigned char first_byte;
-  if(!audio_prime_until&&recv(audio_fd,&first_byte,1,MSG_PEEK|MSG_DONTWAIT)>0)
+  if(!audio_prime_until&&recv(pcm_fd,&first_byte,1,MSG_PEEK|MSG_DONTWAIT)>0)
    audio_prime_until=now+playback_preroll();
   if(audio_prime_until>now)return;
  }else audio_prime_until=0;
@@ -673,7 +676,7 @@ static void audio_pump(uint64_t now,uint64_t start){
  /* Yield to USB control, microphone and video even when PCM is backlogged. */
  for(unsigned batch=0;batch<8&&!(audio_streaming&&audio_unacked>=audio_max_unacked);batch++){
   unsigned char data[8200];unsigned char *pcm=data+8;
-  ssize_t count=recv(audio_fd,pcm,sizeof data-8,MSG_DONTWAIT);
+  ssize_t count=recv(pcm_fd,pcm,sizeof data-8,MSG_DONTWAIT);
   if(count<=0)break;
   if(audio_streaming&&audio_last&&now>=audio_last&&now-audio_last>=550000){
    session_trace("AUDIO_PCM_GAP gap_us=%llu max_loop_gap_us=%llu bytes=%zd",
@@ -709,7 +712,7 @@ static void audio_pump(uint64_t now,uint64_t start){
 static int mic_channel=-1,mic_ready,mic_wanted,mic_open,mic_session=1;
 static unsigned mic_rate;
 static struct {
- int active,voice;
+ int active,voice,voice_open_sent;
  uint64_t fallback_at,last,max_gap;
  unsigned frames,dropped,peak,clipped;
 } mic_capture;
@@ -739,6 +742,7 @@ static void microphone_configure(int open){
  unsigned char request[]={8,(unsigned char)open,16,1,24,1,32,4};
  send_msg(mic_channel,11,0x8005,request,sizeof request);
  mic_open=open;
+ if(open&&mic_capture.voice)mic_capture.voice_open_sent=1;
  session_trace("AA_MIC_REQUEST ch=%d open=%d voice=%d",mic_channel,open,mic_capture.voice);
 }
 static void voice_session(int start){
@@ -771,14 +775,20 @@ static void microphone_poll(uint64_t now){
   * Try the original voice sequence once if direct capture fails. */
  if(!mic_capture.fallback_at||now<mic_capture.fallback_at)return;
  mic_capture.fallback_at=0;
- voice_session(1);
+ if(!mic_capture.voice)voice_session(1);
  if(!mic_open)microphone_configure(1);
+}
+static void microphone_closed(void){
+ mic_open=0;
+ /* Rejection or STOP can arrive after the timeout has already sent
+  * voice START. Allow one open in that mode while capture is wanted. */
+ if(mic_capture.active&&mic_wanted&&!mic_capture.voice_open_sent)
+  mic_capture.fallback_at=now_us();
 }
 static int microphone_on_open_response(const unsigned char *body,size_t len){
  int32_t f1=(int32_t)(uint32_t)value(body,len,1,0),f2=(int32_t)(uint32_t)value(body,len,2,0);
  if(f1<0||f2<0){
-  if(mic_capture.fallback_at)mic_capture.fallback_at=now_us();
-  mic_open=0;fprintf(stderr,"AA_MIC open rejected f1=%d f2=%d\n",f1,f2);
+  microphone_closed();fprintf(stderr,"AA_MIC open rejected f1=%d f2=%d\n",f1,f2);
   session_trace("AA_MIC_OPEN_REJECTED f1=%d f2=%d %s",f1,f2,hex16(body,len));
   return -1;
  }
@@ -789,6 +799,7 @@ static int microphone_on_open_response(const unsigned char *body,size_t len){
 }
 static void microphone_pcm(const unsigned char *body,size_t len,int timestamp){
  size_t skip=timestamp?8:0;if(!mic_open||len<=skip||(len-skip)%2)return;
+ /* A muted or quiet microphone still supplies valid capture frames. */
  mic_capture.fallback_at=0;
  uint64_t now=now_us();
  if(mic_capture.last&&now-mic_capture.last>mic_capture.max_gap)mic_capture.max_gap=now-mic_capture.last;
@@ -1332,7 +1343,7 @@ static void publish_display(void){
 }
 static void reclaim_live_sockets(const char *path){
  char name[sizeof(((struct sockaddr_un *)0)->sun_path)];
- const char *suffixes[]={"",".audio",".control",".guidance"};
+ const char *suffixes[]={"",".audio",".call",".control",".guidance"};
  if(snprintf(name,sizeof name,"%s.lock",path)>=(int)sizeof name){errno=ENAMETOOLONG;die("Live lock path");}
  live_lock=open(name,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);
  if(live_lock<0||flock(live_lock,LOCK_EX|LOCK_NB))die("Live sender already running or lock unavailable");
@@ -1345,7 +1356,7 @@ static void reclaim_live_sockets(const char *path){
  if(snprintf(rate_path,sizeof rate_path,"%s.rate",path)>=(int)sizeof rate_path)die("Rate path");
  unlink(rate_path);
  if(atexit(clear_display))die("Display cleanup");
- for(unsigned i=0;i<4;i++){
+ for(size_t i=0;i<sizeof suffixes/sizeof suffixes[0];i++){
   struct stat st;
   if(snprintf(name,sizeof name,"%s%s",path,suffixes[i])>=(int)sizeof name){errno=ENAMETOOLONG;die("Live socket path");}
   if(lstat(name,&st)==0){
@@ -1353,6 +1364,14 @@ static void reclaim_live_sockets(const char *path){
    if(unlink(name))die("Reclaim stale live socket");
   }else if(errno!=ENOENT)die("Inspect live socket");
  }
+}
+static int open_pcm_socket(const char *path,const char *suffix){
+ struct sockaddr_un addr={.sun_family=AF_UNIX};
+ if(snprintf(addr.sun_path,sizeof addr.sun_path,"%s%s",path,suffix)>=(int)sizeof addr.sun_path)exit(1);
+ int sock=socket(AF_UNIX,SOCK_DGRAM|SOCK_NONBLOCK,0);
+ if(sock<0||bind(sock,(struct sockaddr*)&addr,sizeof addr))die("Audio socket");
+ int abuf=262144;setsockopt(sock,SOL_SOCKET,SO_RCVBUF,&abuf,sizeof abuf);
+ return sock;
 }
 static void open_live_input(const char *path){
  reclaim_live_sockets(path);
@@ -1362,11 +1381,8 @@ static void open_live_input(const char *path){
  int vbuf=524288;setsockopt(live_listener,SOL_SOCKET,SO_RCVBUF,&vbuf,sizeof vbuf);
  if(bind(live_listener,(struct sockaddr*)&a,sizeof a)||listen(live_listener,1))die("Video bind/listen");
  fcntl(live_listener,F_SETFL,O_NONBLOCK);
- struct sockaddr_un audio={0};audio.sun_family=AF_UNIX;
- if(snprintf(audio.sun_path,sizeof audio.sun_path,"%s.audio",path)>=(int)sizeof audio.sun_path)exit(1);
- audio_fd=socket(AF_UNIX,SOCK_DGRAM,0);if(audio_fd<0||bind(audio_fd,(struct sockaddr*)&audio,sizeof audio))die("Audio socket");
- int abuf=262144;setsockopt(audio_fd,SOL_SOCKET,SO_RCVBUF,&abuf,sizeof abuf);
- fcntl(audio_fd,F_SETFL,O_NONBLOCK);
+ audio_fd=open_pcm_socket(path,".audio");
+ call_fd=open_pcm_socket(path,".call");
  struct sockaddr_un control={0};control.sun_family=AF_UNIX;
  if(snprintf(control.sun_path,sizeof control.sun_path,"%s.control",path)>=(int)sizeof control.sun_path)exit(1);
  control_fd=socket(AF_UNIX,SOCK_DGRAM,0);if(control_fd<0||bind(control_fd,(struct sockaddr*)&control,sizeof control))die("Control socket");
@@ -1381,8 +1397,8 @@ static void open_live_input(const char *path){
  fprintf(stderr,"LIVE_VIDEO_READY %s\n",path);
 }
 static void stop_live_audio(void){
- unsigned char stale[8192];while(audio_fd>=0&&recv(audio_fd,stale,sizeof stale,MSG_DONTWAIT)>0){}
- while(guidance_fd>=0&&recv(guidance_fd,stale,sizeof stale,MSG_DONTWAIT)>0){}
+ discard_pcm(audio_fd);discard_pcm(call_fd);
+ unsigned char stale[8192];while(guidance_fd>=0&&recv(guidance_fd,stale,sizeof stale,MSG_DONTWAIT)>0){}
  audio_stop("carplay_disconnected");
  source_codec=source_channels=source_hz=0;
  audio_call=0;audio_prime_until=0;
@@ -2039,6 +2055,11 @@ int main(int argc,char **argv){
     media_metadata_on_control(ctrl,(size_t)cn);
    }else if(cn==7&&(ctrl[0]==0x31||ctrl[0]==0x33)){
     source_format(ctrl);
+   }else if(cn==1&&ctrl[0]==0x34&&audio_call){
+    /* The player can close before its recorder. Cancel any pending
+     * fallback now so it cannot start a voice session after hangup. */
+    mic_wanted=0;microphone_request();
+    playback_role(0);
    }else if(cn==1&&ctrl[0]==16){
     if(!calibration.step){
      if(!dashboard_enabled||input_channel<0||!running||!focused||play.stopped||alert_flash_return)
@@ -2234,7 +2255,8 @@ int main(int argc,char **argv){
     int max_fd=fd;if(control_fd>=0){FD_SET(control_fd,&set);if(control_fd>max_fd)max_fd=control_fd;}int video_fd=live_peer>=0?live_peer:live_listener;
     uint64_t select_now=now_us();
     if(audio_prime_until>select_now)wait.tv_usec=(long)(audio_prime_until-select_now);
-    if(audio_prime_until<=select_now&&audio_ready&&audio_unacked<audio_max_unacked&&audio_fd>=0){FD_SET(audio_fd,&set);if(audio_fd>max_fd)max_fd=audio_fd;}
+    int pcm_fd=playback_fd();
+    if(audio_prime_until<=select_now&&audio_ready&&audio_unacked<audio_max_unacked&&pcm_fd>=0){FD_SET(pcm_fd,&set);if(pcm_fd>max_fd)max_fd=pcm_fd;}
     if(guidance_ready&&guidance_unacked<guidance_max_unacked&&guidance_fd>=0){FD_SET(guidance_fd,&set);if(guidance_fd>max_fd)max_fd=guidance_fd;}
     /* A readable video socket cannot make progress while the AA window is full.
      * Stop waking on it until an ACK arrives on the USB input. */
@@ -2304,7 +2326,7 @@ int main(int argc,char **argv){
   else if(rx_ch==mic_channel&&id==0x8006){microphone_on_open_response(body,len);}
   else if(rx_ch==mic_channel&&id==0x8001){mic_session=(int)value(body,len,1,1);fprintf(stderr,"AA_MIC_STARTED session=%d\n",mic_session);session_trace("AA_MIC_STARTED session=%d",mic_session);}
   else if(rx_ch==mic_channel&&(id==0||id==1)){microphone_pcm(body,len,id==0);unsigned char ack[8]={8};size_t an=1;unsigned session=(unsigned)mic_session;do{ack[an++]=(session&127)|(session>=128?128:0);session>>=7;}while(session);ack[an++]=16;ack[an++]=1;send_msg(mic_channel,11,0x8004,ack,an);}
-  else if(rx_ch==mic_channel&&id==0x8002){mic_open=0;fprintf(stderr,"AA_MIC_STOPPED\n");session_trace("AA_MIC_STOPPED");}
+  else if(rx_ch==mic_channel&&id==0x8002){microphone_closed();fprintf(stderr,"AA_MIC_STOPPED\n");session_trace("AA_MIC_STOPPED");}
   else if(rx_ch==media_status_channel&&id==8){
    if(value(body,len,1,999)==0){
     media_status_ready=1;

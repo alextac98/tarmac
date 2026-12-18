@@ -238,9 +238,11 @@ class AndroidAutoTLS(unittest.TestCase):
         send(4, "0008 0800", 15)
         self.wait_for_event("AA_MIC_CHANNEL_READY")
         with (socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as audio,
+              socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as call,
               socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as mic,
               socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as control):
             audio.connect(str(self.root / "video.sock.audio"))
+            call.connect(str(self.root / "video.sock.call"))
             control.connect(str(self.root / "video.sock.control"))
             mic.bind(str(self.root / "video.sock.mic"))
             mic.settimeout(2)
@@ -258,14 +260,16 @@ class AndroidAutoTLS(unittest.TestCase):
             # C test covers grants during the wait with a simulated clock.
             send(0, "0013 0801 1000")
             self.wait_for_event("AUDIO_FOCUS state=1 granted")
-            audio.send(speech)
+            call.send(speech)
             self.assertEqual(read(3), bytes.fromhex("8001 0801 1000"))
             self.assertEqual(read(3)[10:], speech)
             self.wait_for_event("call=1 preroll_ms=40")
-            control.send(b"\x03")
+            # The player can close before the recorder. Teardown stops
+            # capture and restores music even without a new format message.
+            control.send(b"\x34")
             self.assertEqual(read(4), bytes.fromhex("8005 0800 1001 1801 2004"))
-            control.send(bytes.fromhex("31 02 02 0000bb80"))
             self.assertEqual(read(3), bytes.fromhex("8002"))
+            control.send(b"\x03")
             audio.send(bytes(3840))
             self.assertEqual(read(3), bytes.fromhex("8001 0802 1000"))
             self.assertEqual(read(3)[10:], bytes(3840))

@@ -123,6 +123,11 @@ stream setup, before opening a recorder. Byte 0 is 0x33 for CarPlay
 MainAudio Telephony and 0x31 for other primary streams. Byte 1 identifies
 other (0), PCM (1), AAC-LC (2) or Opus (3). Byte 2 holds the channel
 count and bytes 3–6 hold the sample rate as a big-endian unsigned integer.
+Call and media samples use separate queues. At a switch the bridge drops
+only the outgoing queue, so a blocked radio cannot carry music into a
+call or cause the first queued speech to be discarded. When the call
+player closes, a single 0x34 byte stops capture and restores media mode
+even if no new stream opens.
 The optional `pcm_music` setting removes MainHighAudio Media from the
 CarPlay formats and latency lists while keeping MainAudio Media at 48 kHz
 stereo PCM. The radio link carries decoded PCM16 either way.
@@ -145,7 +150,9 @@ cancellation requested. Skipping the assistant notification may help the
 radio keep its volume control on the active media stream. If the radio
 rejects the request or sends no valid PCM within 400 ms, the bridge tries
 the voice session required by Uconnect VP2. That sequence stops playback
-before sending voice START.
+before sending voice START. If the direct request is rejected or the
+radio stops capture, the bridge retries the open once in voice mode.
+Silent PCM counts as valid input so muting cannot switch volume modes.
 Siri uses the voice session immediately. Only sessions that sent START
 send voice END. The radio decides how to apply cancellation and volume.
 
@@ -201,11 +208,12 @@ See [remote updates](REMOTE_UPDATES.md) for the transaction and trust model.
 | Path | Type | Producer → Consumer | Payload |
 | :--- | :---: | :--- | :--- |
 | `video.sock` | `SOCK_STREAM` | `catplay-aa-rx` → `aa-phone` | `[u32 len][u64 pts_us][Annex-B H.264]` |
-| `video.sock.audio` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 48 kHz stereo PCM16 blocks |
+| `video.sock.audio` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 48 kHz stereo PCM16 media blocks |
+| `video.sock.call` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 48 kHz stereo PCM16 call blocks |
 | `video.sock.guidance` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 16 kHz mono PCM16 guidance blocks |
 | `video.sock.mic` | `SOCK_DGRAM` | `aa-phone` → `catplay-aa-rx` | `[u32 rate][mono PCM16]` |
 | `video.sock.touch` | `SOCK_DGRAM` | `aa-phone` → `catplay-aa-rx` | Touch (`0/1`), keyframe (`0x10`), HID (`0x20..0x25`), Night (`0x26`), GPS (`0x27`), Speed (`0x28`) |
-| `video.sock.control` | `SOCK_DGRAM` | `catplay-aa-rx` / `tarmac-dashboard` / `tarmac-settings` → `aa-phone` | Shell, mic and alert events (`1..10`), display recovery (`11..15`), calibration (`16..18`), NowPlaying metadata (`0x30`), primary audio format (`0x31`, `0x33`) |
+| `video.sock.control` | `SOCK_DGRAM` | `catplay-aa-rx` / `tarmac-dashboard` / `tarmac-settings` → `aa-phone` | Shell, mic and alert events (`1..10`), display recovery (`11..15`), calibration (`16..18`), NowPlaying metadata (`0x30`), primary audio format (`0x31`, `0x33`), call teardown (`0x34`) |
 | `video.sock.display` | File | `aa-phone` → receiver, dashboard, settings | `width height margin_w margin_h touch_w touch_h`, with `0 0` for an unknown grid |
 | `video.sock.calibration` | File | `aa-phone` → `tarmac-settings` | `state saved` with a 0 or 1 flag |
 | `/run/carfluxoid-ui/input.sock` | `SOCK_DGRAM` | `aa-phone` → `tarmac-dashboard` | Five-byte touch or `0xc0`, step (1–3), then canvas width, height and target X, Y as little-endian u16 values |

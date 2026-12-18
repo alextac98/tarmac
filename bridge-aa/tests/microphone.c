@@ -61,6 +61,37 @@ int main(void){
  microphone_poll(now_us());assert(cap_n==3&&cap_id[1]==0x11&&cap_id[2]==0x8005&&mic_open);
  mic_wanted=0;microphone_request();
  assert(cap_n==5&&cap_id[4]==0x11&&cap_b1[4]==2);
+ /* A slow radio can reject the direct request after the timeout sent
+  * voice START. Retry the open in voice mode without a second START. */
+ cap_n=0;mic_wanted=1;microphone_request();
+ microphone_poll(mic_capture.fallback_at);
+ assert(cap_n==2&&cap_id[1]==0x11);
+ assert(microphone_on_open_response(rsp_err,sizeof rsp_err)<0);
+ microphone_poll(now_us());
+ assert(cap_n==3&&cap_id[2]==0x8005&&cap_b1[2]&&mic_open);
+ assert(!microphone_on_open_response(rsp_google,sizeof rsp_google));
+ microphone_pcm(body,sizeof body,1);
+ assert(recv(sock,packet,sizeof packet,0)==8&&!memcmp(packet+4,body+8,4));
+ mic_wanted=0;microphone_request();
+ assert(cap_n==5&&cap_id[4]==0x11&&cap_b1[4]==2);
+ /* Two consecutive rejections must not start a retry loop. */
+ cap_n=0;mic_wanted=1;microphone_request();
+ assert(microphone_on_open_response(rsp_err,sizeof rsp_err)<0);
+ microphone_poll(now_us());
+ assert(microphone_on_open_response(rsp_err,sizeof rsp_err)<0);
+ microphone_poll(UINT64_MAX);assert(cap_n==3&&!mic_open);
+ mic_wanted=0;microphone_request();
+ assert(cap_n==4&&cap_id[3]==0x11&&cap_b1[3]==2);
+ /* Silence is valid PCM. Only a radio STOP warrants retrying here. */
+ cap_n=0;mic_wanted=1;microphone_request();
+ unsigned char silence[4]={0};
+ microphone_pcm(silence,sizeof silence,0);
+ assert(recv(sock,packet,sizeof packet,0)==8&&!memcmp(packet+4,silence,4));
+ microphone_poll(UINT64_MAX);assert(cap_n==1&&mic_open&&!mic_capture.voice);
+ microphone_closed();microphone_poll(now_us());
+ assert(cap_n==3&&cap_id[1]==0x11&&cap_id[2]==0x8005&&mic_open);
+ mic_wanted=0;microphone_request();microphone_closed();microphone_poll(UINT64_MAX);
+ assert(cap_n==5&&!mic_open&&!mic_capture.voice);
  /* A short call must never start the assistant after hangup. */
  cap_n=0;mic_wanted=1;microphone_request();mic_wanted=0;microphone_request();microphone_poll(UINT64_MAX);
  assert(cap_n==2&&!mic_open&&!mic_capture.voice);
