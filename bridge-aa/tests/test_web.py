@@ -40,7 +40,26 @@ def test_oem_info(command):
  assert any(f['type']==100 and f['audioType']=='media' and f['audioOutputFormats']==1<<15 for f in pcm['audioFormats'])
  for key in ('audioFormats','audioLatencies'):
   assert [f for f in previous[key] if f['type']!=102]==pcm[key]
- assert req('PUT','/options','sidebar=bottom')[0]==200
+ # Both switches are independent. Only the two telephony masks may change.
+ calls_path='/options?field=pcm_calls'
+ pcm_mask=(1<<4)|(1<<6)|(1<<8)
+ automatic=pcm_mask|(1<<28)|(1<<29)
+ assert req('PUT',calls_path,'true')[0]==200
+ for base in (pcm,previous):
+  if base is previous:
+   assert req('PUT','/options','sidebar=bottom')[0]==200
+  calls,_=read_info()
+  assert calls['firmwareRevision']!=base['firmwareRevision']
+  fmt,=[f for f in base['audioFormats'] if f['type']==100 and f['audioType']=='telephony']
+  assert fmt['audioInputFormats']==fmt['audioOutputFormats']==automatic
+  expected=dict(fmt,audioInputFormats=pcm_mask,audioOutputFormats=pcm_mask)
+  assert calls['audioFormats']==[expected if f==fmt else f for f in base['audioFormats']]
+  assert calls['audioLatencies']==base['audioLatencies']
+ assert req('PUT',calls_path,'false')[0]==200
+ restored,_=read_info()
+ assert restored['audioFormats']==previous['audioFormats']
+ assert restored['firmwareRevision']==previous['firmwareRevision']
+ print('CarPlay binary /info limits PCM to both call directions independently of music')
  assert req('PUT','/logo.png',uploaded)[0]==200
  assert req('GET','/logo.png')==(200,uploaded)
  current, journal=read_info()
@@ -173,19 +192,28 @@ try:
    assert bridge.recv(128)==bytes([15,100+trim])
  control.unlink()
  assert 'Tarmac · Live OBD-II Simulator'.encode() in req('GET','/sim')[1]
- defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','dashboard_solar':False,'assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False}
+ defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','dashboard_solar':False,'assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False,'pcm_calls':False}
  assert json.loads(req('GET','/options')[1])==defaults
  profile=Path(__file__).resolve().parents[2]/'profiles/subaru-impreza-rs/options.txt'
  assert req('PUT','/options',profile.read_bytes())[0]==200
  assert json.loads(req('GET','/options')[1])==dict(defaults,max_resolution=480,touch=True,assist_buttons=False,auto_start=False)
  # The previous OS rejects the entire options file on any unknown key.
+ calls_path='/options?field=pcm_calls'
+ assert b'id="pcm_calls"' in page and calls_path.encode() in page
+ assert req('PUT',calls_path,'true',{'Origin':'http://other.invalid'})[0]==403
+ assert req('PUT',calls_path,'yes')[0]==400
+ assert req('PUT','/options','pcm_calls=true')[0]==400
+ assert not Path(folder,'pcm-calls.txt').exists()
  for enabled in ('true','false','true'):
   assert req('PUT','/dashboard-solar',enabled)[0]==200
+  assert req('PUT',calls_path,enabled)[0]==200
   assert Path(folder,'options.txt').read_bytes()==profile.read_bytes()
   assert Path(folder,'dashboard-solar.txt').read_text()==enabled
+  assert Path(folder,'pcm-calls.txt').read_text()==enabled
+  assert json.loads(req('GET','/options')[1])['pcm_calls']==(enabled=='true')
   assert json.loads(req('GET','/options')[1])['dashboard_solar']==(enabled=='true')
  assert req('PUT','/options','sidebar=right\nreturn_button=false\ntouch=false\nfps=15\ntheme=night\nassist_buttons=false\nmax_resolution=480\nscale_percent=125\ninset_top=0\ninset_bottom=40\nh264_poc2=0\nauto_start=false\npcm_music=true')[0]==200
- chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','dashboard_solar':True,'assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True}
+ chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','dashboard_solar':True,'assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True,'pcm_calls':True}
  assert json.loads(req('GET','/options')[1])==chosen
  assert b'id="dashboard_solar"' in page and b'Sunset to sunrise' in page
  assert req('PUT','/dashboard-solar','yes')[0]==400
@@ -223,6 +251,9 @@ try:
  assert media() is None
  stream.touch()
  assert media()==sample
+ voice=dict(sample,codec=3,hz=24000,channels=1)
+ rate.write_text(json.dumps(voice))
+ assert media()==voice and b'"Opus"' in page
  os.utime(rate,(1,1))
  assert media() is None
  for bad in [dict(sample,ms=0),dict(sample,codec=9),dict(sample,private="PRIVATE")]:
@@ -247,6 +278,7 @@ try:
   assert all(secret not in data for secret in (b'48.85660',b'02:11:',b'PRIVATE',b'TEST_PREV_LOG_OK'))
   return data
  report=connection()
+ assert b'pcm_music=true pcm_calls=true' in report
  assert b'Appearance radio=night theme=night requested=night' in report
  assert b'No Android Auto bulk traffic' in report and b'aoa_completed=6' in report
  assert b'MTP_READY -> MTP_CLOSED -> MTP_READY -> MTP_SWITCHED_TO_ACCESSORY' in report
@@ -281,6 +313,7 @@ try:
  assert b'VIDEO_FOCUS_ACK delay_ms=18' in connection()
  assert req('GET','/logo.png')==(200,logo)
  assert req('PUT','/dashboard-solar','false')[0]==200
+ assert req('PUT',calls_path,'false')[0]==200
  assert req('PUT','/options','sidebar=bottom')[0]==200
  if os.environ.get('AA_OEM_INFO_TEST_COMMAND'):
   test_oem_info(os.environ['AA_OEM_INFO_TEST_COMMAND'])
@@ -293,8 +326,10 @@ try:
   names=[f'Tarmac {i}' for i in range(12)]
   assert all(st==200 for st,_ in pool.map(lambda name: req('PUT','/name',name),names))
  assert req('GET','/name')[1].decode() in names
+ assert req('PUT',calls_path,'true')[0]==200
  assert req('POST','/reset')[0]==200
  assert not Path(folder,'dashboard-solar.txt').exists()
+ assert not Path(folder,'pcm-calls.txt').exists()
  assert req('GET','/name')==(200,b'Tarmac')
  if os.environ.get('AA_OEM_INFO_TEST_COMMAND'):
   result=subprocess.run(shlex.split(os.environ['AA_OEM_INFO_TEST_COMMAND']),env=web_env,capture_output=True,check=True)

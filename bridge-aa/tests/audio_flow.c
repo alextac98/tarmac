@@ -13,6 +13,7 @@ static void play(int blocks){for(int i=0;i<blocks;i++)assert(send(pcm_peer,pcm,s
 int main(void){
  send_hook=capture;audio_channel=4;
  int pair[2];assert(!socketpair(AF_UNIX,SOCK_DGRAM,0,pair));audio_fd=pair[0];pcm_peer=pair[1];
+ int calls[2];assert(!socketpair(AF_UNIX,SOCK_DGRAM,0,calls));call_fd=calls[0];
  for(size_t i=0;i<sizeof pcm;i+=2){pcm[i]=0x10;pcm[i+1]=0x27;} /* level 10000 */
  pcm[0]=0xf0;pcm[1]=0xd8; /* opposite polarity in first left sample */
  const uint64_t start=0,t=10000000;
@@ -73,12 +74,80 @@ int main(void){
  /* Silence for 15 s: focus released. */
  audio_on_focus(1);
  assert(recv(touch_rx,hid,sizeof hid,MSG_DONTWAIT)==-1&&errno==EAGAIN); /* requested gain must not send Play */
- close(touch_rx);unlink(touch_addr.sun_path);
  audio_pump(t+30000000,start);
  assert(out_id[out_n-1]==0x12&&out_body[out_n-1][1]==4&&!audio_focus&&!audio_last);
  assert(audio_window(0)==1&&audio_window(100000)==AUDIO_WINDOW_MAX);
  assert(parse_audio_preroll(NULL)==0&&parse_audio_preroll("")==0&&parse_audio_preroll("0")==0);
  assert(parse_audio_preroll("1")==60000&&parse_audio_preroll("60")==60000&&parse_audio_preroll("80")==80000);
  assert(parse_audio_preroll("5")==10000&&parse_audio_preroll("999")==600000&&parse_audio_preroll("bad")==0);
+ /* A call takes over even during the Pi's music startup wait. */
+ audio_preroll_us=450000;
+ uint64_t now=t+32000000;
+ audio_on_focus_at(1,now);play(1);audio_pump(now,start);
+ assert(audio_prime_until==now+450000);
+ audio_on_focus_at(3,now);
+ const unsigned char call[]={0x33,3,1,0,0,0x5d,0xc0},music[]={0x31,2,2,0,0,0xbb,0x80};
+ source_format(call);assert(audio_call&&source_codec==3&&source_hz==24000);
+ audio_pump(now,start);assert(!audio_prime_until); /* no stale music */
+ before=out_n;dropped=audio_discarded;
+ assert(send(calls[1],pcm,sizeof pcm,0)==sizeof pcm);
+ audio_pump(now,start);
+ assert(audio_prime_until==now+40000&&audio_focus==1&&audio_discarded==dropped);
+ assert(out_n==before+1&&out_id[before]==0x12&&out_body[before][1]==1);
+ audio_on_focus_at(1,now+20000);
+ audio_pump(now+39999,start);assert(!audio_streaming);
+ audio_pump(now+40000,start);assert(audio_streaming&&audio_discarded==dropped);
+ audio_on_focus_at(3,now+50000);assert(!audio_streaming&&!audio_paused_by_focus);
+ source_format(music);assert(!audio_call&&playback_preroll()==450000);
+ /* With the radio's ACK window full, the next media block remains
+  * queued. It must not be sent as the first block of a call. */
+ audio_preroll_us=0;audio_max_unacked=1;
+ audio_on_focus_at(1,now+60000);play(2);audio_pump(now+60000,start);
+ assert(audio_streaming&&audio_unacked==1);
+ source_format(call);assert(!playback_preroll());
+ audio_pump(now+61000,start);assert(!audio_streaming);
+ /* Media can already be queued when we process call TEARDOWN. Keep
+  * that media, and discard any remaining speech under backpressure. */
+ assert(send(calls[1],pcm,sizeof pcm,0)==sizeof pcm);
+ audio_pump(now+62000,start);assert(audio_streaming&&audio_unacked==1);
+ unsigned char stale_ack[]={8,(unsigned char)(audio_session-1),16,1};
+ audio_on_ack(stale_ack,sizeof stale_ack);assert(audio_unacked==1);
+ unsigned char current_ack[]={8,(unsigned char)audio_session,16,1};
+ audio_on_ack(current_ack,sizeof current_ack);assert(!audio_unacked);
+ assert(send(calls[1],pcm,sizeof pcm,0)==sizeof pcm);
+ audio_pump(now+62500,start);assert(audio_unacked==1);
+ assert(send(calls[1],pcm,sizeof pcm,0)==sizeof pcm);
+ play(1);playback_role(0);
+ assert(!audio_call&&!audio_streaming&&!source_codec);
+ before=out_n;audio_pump(now+63000,start);
+ assert(out_n==before+2&&audio_streaming&&out_id[before]==0x8001);
+ /* Pre-roll transition with the first speech already queued. */
+ audio_stop("test");audio_preroll_us=450000;play(1);audio_pump(now+64000,start);
+ assert(audio_prime_until==now+514000);
+ assert(send(calls[1],pcm,sizeof pcm,0)==sizeof pcm);
+ source_format(call);audio_pump(now+65000,start);
+ assert(audio_prime_until==now+105000);
+ audio_pump(now+105000,start);assert(audio_streaming);
+ assert(recv(call_fd,hid,sizeof hid,MSG_DONTWAIT)==-1&&errno==EAGAIN);
+ /* The receiver can die after a screen-only disconnect. */
+ live_disconnected=1;check_live_audio(now+106000);live_disconnected=0;
+ assert(audio_call&&audio_streaming);
+ close(touch_rx); /* A crashed receiver leaves a stale pathname. */
+ check_live_audio(now+107000);assert(audio_call);
+ check_live_audio(now+1106000);assert(!audio_call&&!audio_streaming&&!audio_prime_until);
+ unlink(touch_addr.sun_path);
+ /* If we hang up during the first pre-roll there is no consumed PCM to
+  * start the idle timer. A grant must still be released. */
+ for(int granted=0;granted<=1;granted++){
+  now+=20000000;audio_pump(now,start);assert(!audio_last&&!audio_focus);
+  source_format(call);
+  if(granted)audio_on_focus_at(1,now);
+  assert(send(calls[1],pcm,sizeof pcm,0)==sizeof pcm);
+  audio_pump(now,start);assert(audio_focus==1+granted&&audio_prime_until>now);
+  if(!granted)audio_on_focus_at(1,now+10000);
+  playback_role(0);
+  audio_pump(now+AUDIO_RELEASE_IDLE_US+1,start);
+  assert(!audio_focus&&out_id[out_n-1]==0x12&&out_body[out_n-1][1]==4);
+ }
  puts("Audio flow: CONFIG window 4096, focus before START, new session per stream, STOP on silence and focus loss, release after 15 s: PASS");
 }

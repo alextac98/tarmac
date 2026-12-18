@@ -15,19 +15,18 @@ impl Microphone {
  }
  fn request(&self,open:bool){if let Ok(s)=UnixDatagram::unbound(){let _=s.set_nonblocking(true);if let Err(e)=s.send_to(&[if open{2}else{3}],&self.control_path){log::warn!("CP_MIC_CONTROL {e}");}}}
 }
-/// Continuous mono rate conversion; preserves phase across incoming AA packets.
 #[derive(Default)]
-struct Resampler{phase:u32,previous:i16,rate:u32}
-impl Resampler{
+struct Resampler(Option<crate::voice::Resampler>);
+impl Resampler {
  fn convert(&mut self,pcm:&[u8],rate:u32,out_rate:u32,channels:usize)->Vec<i16>{
-  if self.rate!=rate{self.phase=0;self.previous=0;self.rate=rate;}
-  let mut output=Vec::new();
-  for b in pcm.chunks_exact(2){let sample=i16::from_le_bytes([b[0],b[1]]);self.phase+=out_rate;
-   while self.phase>=rate{self.phase-=rate;let f=1.0-self.phase as f64/out_rate as f64;
-    let value=(self.previous as f64+(sample as f64-self.previous as f64)*f) as i16;
-    for _ in 0..channels{output.push(value);}
-   }self.previous=sample;
-  }output
+  // The recorder's output format is fixed for its lifetime.
+  if self.0.as_ref().is_none_or(|r|r.input_rate!=rate){
+   self.0=Some(crate::voice::Resampler::new(rate,out_rate));
+  }
+  let samples=pcm.chunks_exact(2).map(|b|i16::from_le_bytes([b[0],b[1]]));
+  let mut output=Vec::with_capacity((samples.len()*out_rate as usize).div_ceil(rate as usize)*channels);
+  self.0.as_mut().unwrap().process(samples,|value|output.extend(std::iter::repeat_n(value,channels)));
+  output
  }
 }
 impl AudioRecorder for Microphone {

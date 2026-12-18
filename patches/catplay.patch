@@ -273,6 +273,26 @@ index c9d840a..75c07a1 100644
          pub uuid: String,
          /// Absent in v210.81
          pub primary_input_device: Option<PrimaryInputDevice>,
+diff --git a/carplay/catplay_carplay/src/rtp/play/rtp_player.rs b/carplay/catplay_carplay/src/rtp/play/rtp_player.rs
+--- a/carplay/catplay_carplay/src/rtp/play/rtp_player.rs
++++ b/carplay/catplay_carplay/src/rtp/play/rtp_player.rs
+@@ -217,6 +217,14 @@
+         while gap_frames > 0 {
+-            // Try concealment (optional)
+-            match self.decoder.conceal_lost_packet(self.ring.writable_slice()) {
++            // Opus takes the requested loss duration from the output slice.
++            // A whole power-of-two ring isn't a valid Opus frame duration.
++            // Leave long outages to the sink's bounded gap handling.
++            let missing = gap_frames * frame_size_in_samples.get();
++            let output = self.ring.writable_slice();
++            if gap_frames > self.decoder.output_type().sample_rate as usize / 20 || missing > output.len() {
++                self.ring.advance_timeline(missing);
++                break;
++            }
++            match self.decoder.conceal_lost_packet(&mut output[..missing]) {
+                 Err(err) => {
+                     debug!("Conceal returned error: {err:?}");
+                 }
 diff --git a/carplay/catplay_carplay/src/rtp/play/rtp_session.rs b/carplay/catplay_carplay/src/rtp/play/rtp_session.rs
 index bd489fd..c8e8390 100644
 --- a/carplay/catplay_carplay/src/rtp/play/rtp_session.rs

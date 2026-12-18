@@ -181,6 +181,14 @@
           <small>Experimental. Reconnect CarPlay to compare with automatic audio. PCM uses more Wi-Fi bandwidth. Turn this off and reconnect if music stops or video stutters.</small>
         </section>
         <section>
+          <h2>Phone calls</h2>
+          <label class="check">
+            <input id="pcm_calls" type="checkbox" />
+            Offer only uncompressed call audio (PCM)
+          </label>
+          <small>Leave this off to let your iPhone choose the format. Turn it on to compare uncompressed audio in both directions. Save and reconnect CarPlay after each change. Turn it off if either side loses audio.</small>
+        </section>
+        <section>
           <h2>Display and controls</h2>
           <label class="check">
             <input id="auto_start" type="checkbox" />
@@ -469,7 +477,8 @@
           el(key).value = String(o[key]);
         for (const key of ["return_button", "assist_buttons", "h264_poc2", "auto_start", "pcm_music"])
           el(key).checked = o[key];
-        el("dashboard_solar").defaultChecked = el("dashboard_solar").checked = o.dashboard_solar;
+        for (const key of ["dashboard_solar", "pcm_calls"])
+          el(key).defaultChecked = el(key).checked = o[key];
         el("save").disabled = false;
       }
       async function png(file) {
@@ -553,11 +562,12 @@
             "pcm_music=" + el("pcm_music").checked,
           ].join("\n");
           await request("/options", { method: "PUT", body: options });
-          const solar = el("dashboard_solar");
-          if (solar.checked !== solar.defaultChecked) {
-            const enabled = solar.checked;
-            await request("/dashboard-solar", { method: "PUT", body: String(enabled) });
-            solar.defaultChecked = enabled;
+          for (const [key, path] of [["dashboard_solar", "/dashboard-solar"], ["pcm_calls", "/options?field=pcm_calls"]]) {
+            const box = el(key);
+            if (box.checked === box.defaultChecked) continue;
+            const enabled = box.checked;
+            await request(path, { method: "PUT", body: String(enabled) });
+            box.defaultChecked = enabled;
           }
           preparedLogo = null;
           el("logo").value = "";
@@ -606,7 +616,7 @@
       }
       function mediaCards(s) {
         const fps = count => (count * 1000 / s.ms).toFixed(1) + " fps";
-        const codec = ["Other", "PCM", "AAC"][s.codec];
+        const codec = ["Other", "PCM", "AAC", "Opus"][s.codec];
         const input = s.hz ? codec + " · " + s.hz / 1000 + " kHz · " + (s.channels === 2 ? "stereo" : "mono") : "Unknown";
         return [
           ["From phone", fps(s.phone)],

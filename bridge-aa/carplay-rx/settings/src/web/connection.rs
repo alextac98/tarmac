@@ -82,6 +82,13 @@ fn event(line: &str, phone: bool) -> Option<String> {
         (true, "CP_AUDIO") => &["route", "codec", "hz", "channels", "out_hz", "out_channels"],
         (true, "CP_AUDIO_GAP") => &["gaps", "missing_samples", "hz", "channels"],
         (true, "CP_AUDIO_DROP") => &["blocks", "hz", "channels"],
+        (true, "CP_MIC_READY") => &["rate", "channels"],
+        (false, "AA_VOLUME_KEYS") => &["up", "down"],
+        (false, "AA_VOLUME_PRESS") => &["up", "forwarded", "call"],
+        (false, "AA_MIC_REQUEST") => &["open", "voice"],
+        (false, "AA_MIC_OPEN_REJECTED" | "AA_MIC_UNAVAILABLE") => &[],
+        (false, "AA_MIC_STATS") => &["rate", "voice", "frames", "dropped", "peak", "clipped", "max_gap_ms"],
+        (false, "AUDIO_START") => &["session", "discarded", "call", "preroll_ms"],
         (false, "AUDIO_STATS") => &["sent", "acks", "unacked", "streaming", "discarded", "underflows", "peak"],
         (false, "AUDIO_ACK_STALL") => &["unacked", "window"],
         (false, "AUDIO_PCM_GAP") => &["gap_us", "max_loop_gap_us"],
@@ -108,7 +115,7 @@ fn event(line: &str, phone: bool) -> Option<String> {
     };
     out.push_str(name);
     // At most one value per field. Never forward a free-form error or label.
-    let args: Vec<_> = words.take(8).filter_map(|w| w.split_once('=')).collect();
+    let args: Vec<_> = words.take(10).filter_map(|w| w.split_once('=')).collect();
     for key in fields {
         let Some((_, value)) = args.iter().find(|(k, _)| k == key) else {
             continue;
@@ -128,15 +135,15 @@ fn event(line: &str, phone: bool) -> Option<String> {
                     | "Flush"
                     | "Pause"
             ),
-            "route" => matches!(*value, "music" | "alternate" | "main"),
-            "codec" => matches!(*value, "aac" | "pcm" | "other"),
+            "route" => matches!(*value, "music" | "alternate" | "main" | "call"),
+            "codec" => matches!(*value, "aac" | "pcm" | "opus" | "other"),
             "state" => super::is_calibration_state(value),
             "reason" => matches!(
                 *value,
                 "closed" | "timeout" | "keepalive" | "teardown" | "io" | "idle" | "other"
             ),
             "source" | "target" | "screen" => matches!(*value, "menu" | "waiting" | "phone"),
-            "night" | "forwarded" => matches!(*value, "0" | "1"),
+            "night" | "forwarded" | "up" | "down" | "call" | "open" | "voice" => matches!(*value, "0" | "1"),
             "theme" => matches!(*value, "auto" | "day" | "night"),
             "phase" => matches!(*value, "info" | "live"),
             "mode" if name == "CP_NIGHT_MODE" => matches!(*value, "day" | "night" | "unknown"),
@@ -182,6 +189,8 @@ fn summarize(log: &str, phone: bool) -> String {
     let mut busiest = None;
     let mut first_rate = None;
     let mut audio = std::collections::VecDeque::new();
+    let mut microphone = std::collections::VecDeque::new();
+    let mut volume = std::collections::VecDeque::new();
     let mut slow = std::collections::VecDeque::new();
     let mut inputs = 0;
     let mut rejected = 0;
@@ -205,7 +214,11 @@ fn summarize(log: &str, phone: bool) -> String {
         } else if row.starts_with("CP_SESSION_END recorded=true video=false") {
             before_video += 1;
         }
-        let (queue, limit) = if row.contains("ms AUDIO_") || row.starts_with("CP_AUDIO_") {
+        let (queue, limit) = if row.contains("ms AA_MIC_STATS ") {
+            (&mut microphone, 3)
+        } else if row.contains("ms AA_VOLUME_PRESS ") {
+            (&mut volume, 4)
+        } else if (row.contains("ms AUDIO_") && !row.contains("ms AUDIO_START ")) || row.starts_with("CP_AUDIO_") {
             (&mut audio, 6)
         } else if row.contains("_SLOW ") {
             (&mut slow, 4)
@@ -254,7 +267,7 @@ fn summarize(log: &str, phone: bool) -> String {
             let _ = writeln!(out, "{row}");
         }
     }
-    for row in audio.into_iter().chain(slow) {
+    for row in audio.into_iter().chain(microphone).chain(volume).chain(slow) {
         let _ = writeln!(out, "{row}");
     }
     if !rates.is_empty() {
@@ -331,7 +344,8 @@ fn capture() -> Snapshot {
     let theme = options.theme;
     let _ = writeln!(
         details,
-        "Saved preferences max_fps={} pcm_music={}", options.fps, options.pcm_music
+        "Saved preferences max_fps={} pcm_music={} pcm_calls={}",
+        options.fps, options.pcm_music, options.pcm_calls
     );
     let lighting = tarmac_config::lighting::Lighting::read(&bridge, &tarmac_config::dir(), &theme);
     let _ = writeln!(
@@ -591,6 +605,22 @@ mod tests {
         assert!(cp.contains("route=music codec=aac hz=48000 channels=2"));
         assert!(cp.contains("gaps=8 missing_samples=3840"));
         assert!(!cp.contains("PRIVATE"));
+    }
+
+    #[test]
+    fn voice_report_keeps_only_bounded_levels_and_control_events() {
+        let mut log = "1 AA_VOLUME_KEYS up=0 down=1 name=PRIVATE\n2 AUDIO_START session=4 discarded=0 call=1 preroll_ms=40\n".to_string();
+        log.push_str(&"3 AA_MIC_STATS rate=16000 voice=0 frames=188 dropped=1 peak=2345 clipped=0 max_gap_ms=48 pcm=PRIVATE\n4 AA_VOLUME_PRESS up=1 forwarded=1 call=1 text=PRIVATE\n".repeat(20));
+        log.push_str("5 AUDIO_STATS sent=1 acks=1 unacked=0 window=4 session=4 streaming=1 discarded=0 underflows=0 peak=8000 focus=2");
+        let aa = summarize(&log, false);
+        assert!(aa.contains("up=0 down=1") && aa.contains("call=1 preroll_ms=40"));
+        assert_eq!(aa.matches("AA_MIC_STATS").count(), 3);
+        assert_eq!(aa.matches("AA_VOLUME_PRESS").count(), 4);
+        assert!(aa.contains("dropped=1 peak=2345 clipped=0 max_gap_ms=48"));
+        assert!(aa.contains("peak=8000"));
+        let cp = summarize("CP_MIC_READY rate=24000 channels=1 name=PRIVATE\nCP_AUDIO route=call codec=opus hz=24000 channels=1", true);
+        assert!(cp.contains("rate=24000 channels=1") && cp.contains("route=call codec=opus"));
+        assert!(!aa.contains("PRIVATE") && !cp.contains("PRIVATE"));
     }
 
     #[test]

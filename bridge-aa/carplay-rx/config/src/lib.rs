@@ -116,6 +116,7 @@ pub struct Options {
     pub touch: bool,
     pub fps: u8,
     pub pcm_music: bool,
+    pub pcm_calls: bool,
     pub theme: String,
     /// Pixels hidden by the head unit at the top/bottom of the AA video; None follows the AA margin.
     pub inset_top: Option<u16>,
@@ -136,6 +137,7 @@ impl Default for Options {
             touch: true,
             fps: 30,
             pcm_music: false,
+            pcm_calls: false,
             theme: "auto".into(),
             inset_top: None,
             inset_bottom: None,
@@ -206,16 +208,23 @@ fn parse_options(text: &str) -> Result<Options, ()> {
     }
     Ok(o)
 }
+// Keep options.txt readable after rolling back to a release that rejects
+// unknown keys. Include the separate preference in the CarPlay revision.
+pub const PCM_CALLS_FILE: &str = "pcm-calls.txt";
 pub fn options() -> Options {
-    std::fs::read_to_string(dir().join("options.txt"))
+    let d = dir();
+    let mut options = std::fs::read_to_string(d.join("options.txt"))
         .ok()
         .and_then(|s| parse_options(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    options.pcm_calls = std::fs::read_to_string(d.join(PCM_CALLS_FILE))
+        .is_ok_and(|s| s.trim() == "true");
+    options
 }
 pub fn options_json() -> String {
     let o = options();
     format!(
-        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{}}}"#,
+        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{},"pcm_calls":{}}}"#,
         o.sidebar.as_str(),
         o.return_button,
         o.fps,
@@ -228,7 +237,8 @@ pub fn options_json() -> String {
         inset_json(o.inset_bottom),
         o.h264_poc2,
         o.auto_start,
-        o.pcm_music
+        o.pcm_music,
+        o.pcm_calls
     )
 }
 fn dimensions(b: &[u8]) -> Option<(u32, u32)> {
