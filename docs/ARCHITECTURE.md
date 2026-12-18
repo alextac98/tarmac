@@ -36,7 +36,7 @@ device tree, supervisor, recovery page and factory application set.
 - Built on the pinned `catplay/` stack with `patches/catplay.patch` (4-worker Tokio runtime, RTP reorder recovery, non-blocking iAP2 flush, isolated iAP2 error handling).
 - **`main.rs`**: AirPlay/CarPlay RTSP session, video passthrough to `video.sock`, main & guidance (`AltAudio`, 3:1 48 kHz stereo → 16 kHz mono decimation) audio sinks, HID touch/media/telephony/rotary/Siri forwarding, OEM icon + safe-area viewport negotiation.
 - **`gps_iap2.rs`**: iAP2-over-AirPlay session (`GpsIap2Session` + `GpsHub`) converting car GPS & speed into NMEA 0183 (`$GPGGA`, `$GPRMC`, `$PASCD`), syncing UTC clock from `DeviceTimeUpdate`, and subscribing to `NowPlayingUpdate`.
-- **`microphone.rs`**: 16 kHz → 24/48 kHz linear resampler feeding CarPlay’s `AudioRecorderControl` only when CarPlay opens recording.
+- [Microphone capture](../bridge-aa/carplay-rx/src/microphone.rs) feeds CarPlay’s `AudioRecorderControl` only when CarPlay opens recording. The microphone and mono call playback share a [windowed sinc resampler](../bridge-aa/carplay-rx/src/voice.rs). Matching rates pass through unchanged.
 - [Session admission](../bridge-aa/carplay-rx/src/maintenance.rs) withdraws
   the idle marker before accepting a session. The supervisor can check the
   current radio PID and block new sessions while parked.
@@ -119,12 +119,40 @@ than five seconds. The Diagnostics tab polls only while visible. Measuring
 the encoded stream avoids adding an overlay or re-encoding the phone video.
 
 The receiver sends the primary input format to `video.sock.control` at
-stream setup. Byte 0 is 0x31, byte 1 identifies other (0), stereo PCM (1)
-or stereo AAC-LC (2), byte 2 holds the channel count, and bytes 3–6 hold
-the sample rate as a big-endian unsigned integer. The optional `pcm_music`
-setting removes MainHighAudio Media from the CarPlay formats and latency
-lists while keeping MainAudio Media at 48 kHz stereo PCM. The radio link
-carries decoded PCM16 either way.
+stream setup, before opening a recorder. Byte 0 is 0x33 for CarPlay
+MainAudio Telephony and 0x31 for other primary streams. Byte 1 identifies
+other (0), PCM (1), AAC-LC (2) or Opus (3). Byte 2 holds the channel
+count and bytes 3–6 hold the sample rate as a big-endian unsigned integer.
+The optional `pcm_music` setting removes MainHighAudio Media from the
+CarPlay formats and latency lists while keeping MainAudio Media at 48 kHz
+stereo PCM. The radio link carries decoded PCM16 either way.
+
+By default CarPlay can use mono Opus at 16 or 24 kHz or mono PCM16 at
+16, 24 or 32 kHz for calls. The `pcm_calls` setting restricts both
+MainAudio Telephony format masks to PCM on the next connection. It leaves
+Siri, guidance, music and standalone AirPlay formats unchanged. Settings
+stores it in `pcm-calls.txt` so older releases can still read the strict
+`options.txt` after a rollback.
+
+Calls use the 48 kHz stereo Android Auto media sink. The bridge caps the
+Pi's 450 ms startup buffer at 40 ms for telephony and requests focus
+during the wait. A delayed grant can still cut off early audio. The
+receiver asks Opus to conceal gaps of up to 50 ms using the missing
+sample count. Longer gaps go through the normal bounded silence path.
+
+For calls, the bridge first opens the microphone with noise and echo
+cancellation requested. Skipping the assistant notification may help the
+radio keep its volume control on the active media stream. If the radio
+rejects the request or sends no valid PCM within 400 ms, the bridge tries
+the voice session required by Uconnect VP2. That sequence stops playback
+before sending voice START.
+Siri uses the voice session immediately. Only sessions that sent START
+send voice END. The radio decides how to apply cancellation and volume.
+
+Some radios forward only volume key presses. The receiver sends a release
+before repeating the same volume key, even if the next press arrives
+within the 50 ms automatic release interval. Radios that handle the knob
+locally send no key events for the bridge to forward.
 
 The settings endpoint `POST /api/projection` forwards
 session controls as a single byte to the bridge control
@@ -177,7 +205,7 @@ See [remote updates](REMOTE_UPDATES.md) for the transaction and trust model.
 | `video.sock.guidance` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 16 kHz mono PCM16 guidance blocks |
 | `video.sock.mic` | `SOCK_DGRAM` | `aa-phone` → `catplay-aa-rx` | `[u32 rate][mono PCM16]` |
 | `video.sock.touch` | `SOCK_DGRAM` | `aa-phone` → `catplay-aa-rx` | Touch (`0/1`), keyframe (`0x10`), HID (`0x20..0x25`), Night (`0x26`), GPS (`0x27`), Speed (`0x28`) |
-| `video.sock.control` | `SOCK_DGRAM` | `catplay-aa-rx` / `tarmac-dashboard` / `tarmac-settings` → `aa-phone` | Shell, mic and alert events (`1..10`), display recovery (`11..15`), calibration (`16..18`), NowPlaying metadata (`0x30`) |
+| `video.sock.control` | `SOCK_DGRAM` | `catplay-aa-rx` / `tarmac-dashboard` / `tarmac-settings` → `aa-phone` | Shell, mic and alert events (`1..10`), display recovery (`11..15`), calibration (`16..18`), NowPlaying metadata (`0x30`), primary audio format (`0x31`, `0x33`) |
 | `video.sock.display` | File | `aa-phone` → receiver, dashboard, settings | `width height margin_w margin_h touch_w touch_h`, with `0 0` for an unknown grid |
 | `video.sock.calibration` | File | `aa-phone` → `tarmac-settings` | `state saved` with a 0 or 1 flag |
 | `/run/carfluxoid-ui/input.sock` | `SOCK_DGRAM` | `aa-phone` → `tarmac-dashboard` | Five-byte touch or `0xc0`, step (1–3), then canvas width, height and target X, Y as little-endian u16 values |

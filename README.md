@@ -93,6 +93,11 @@ Music → Offer only uncompressed music (PCM)**, save and reconnect CarPlay.
 Check **Phone audio** to see what the phone actually sent. Turn the option
 off and reconnect if audio stops or video becomes less smooth.
 
+If call quality is poor, [check the call format and volume controls](docs/IMPREZA.md#checking-call-audio-and-volume)
+while parked. **Settings → Phone calls** lets you try uncompressed audio
+in both directions between Tarmac and the iPhone. Save and reconnect
+CarPlay after each change.
+
 ## Signed updates from your phone
 
 After a [one-time A/B image install](os/README.md), park, use stable external

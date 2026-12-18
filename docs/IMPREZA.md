@@ -70,6 +70,11 @@ initially looked soft and motion seemed slow, then improved. The owner
 also reported less detail in music compared with direct CarPlay. These
 observations have no matching codec or motion samples yet.
 
+The owner and the other caller both heard a substantial improvement with
+direct CarPlay compared with Tarmac. The car's volume controls had little
+effect during the Tarmac call. We have no trace of the microphone mode or
+audio format for that call. Which volume indicator appeared is unknown.
+
 ## Earlier upstream test
 
 The following observations come from a parked, RAM-only session on
@@ -236,6 +241,47 @@ device addresses and packet data. Review them before sharing.
    `CP_NIGHT_MODE` choices during setup (`phase=info`) and live changes
    (`phase=live`). These record what Tarmac requested, without confirming
    what the iPhone rendered.
+
+### Checking call audio and volume
+
+While parked, leave **Offer only uncompressed call audio (PCM)** off for
+the first Tarmac call. Use direct CarPlay as a reference if needed. Keep
+the caller, phone, fan speed and seating position the same. Take turns
+speaking, then talk over each other briefly. Check for echo, missing
+syllables, delay or distortion on each end. While the other person
+speaks, start low and turn the radio knob up a few steps and back down.
+Try the steering-wheel buttons separately. Note whether the radio shows
+phone, assistant or media volume. Return the knob to a low level before
+hanging up and check the level when music resumes.
+
+On a trusted phone, use **Diagnostics → Download report** soon after
+hanging up. The connection report includes counters and levels without
+voice samples or caller details.
+
+- Look for `CP_AUDIO route=call` and read `codec` and `hz` on that line.
+  `AUDIO_START` with `call=1 preroll_ms=40` shows the bridge's startup buffer.
+  Other parts of the connection add delay too.
+- In `AA_MIC_STATS`, `rate` is the radio's microphone sample rate.
+  `voice=0` means direct capture. With `voice=1` the bridge also
+  requested a voice session. Check `frames`
+  for incoming microphone blocks and `dropped` for failures forwarding
+  them to the receiver. `max_gap_ms` is the longest interval between
+  blocks. `clipped` counts samples at either limit of 16-bit PCM.
+- `AA_VOLUME_KEYS` reports which keys the radio offered. The recorded
+  [Subaru input offer](../bridge-aa/tests/car_controls.c) has
+  `up=0 down=0`. In this case the radio likely adjusts volume locally.
+  On radios that send key presses, `AA_VOLUME_PRESS` with `forwarded=1`
+  means the event reached the local CarPlay receiver socket. The bridge
+  cannot measure speaker loudness.
+
+If quality is still poor and the report shows `codec=opus`, you can try
+**Settings → Phone calls → Offer only uncompressed call audio (PCM)**.
+Save, reconnect CarPlay and repeat the call. Compare both ends and check
+for `codec=pcm` in the new report. Turn the option off and reconnect if
+either side goes silent or the sound gets worse. If the original call
+already used PCM, skip this test. The option only changes the link between
+the iPhone and Tarmac. It cannot restore detail lost at the microphone
+or over the phone network.
 
 ### Comparing music quality
 

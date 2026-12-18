@@ -59,6 +59,7 @@ static void test_touch(int receiver){
                               18,10,8,0xa0,6,16,0xc2,3,24,1,32,0};
  uint64_t keys;
  assert(find_input(offer,sizeof offer,&keys)==2&&keys==0x118c8000);
+ assert(!(keys&(input_key_mask(0x18)|input_key_mask(0x19))));
  assert(geometry.touch_w==800&&geometry.touch_h==450);
  geometry.width=1920;geometry.height=1080;geometry.margin_w=926;
  touch_override=TOUCH_GRID; /* manual grid remains available */
@@ -158,6 +159,15 @@ int main(void){
  forward_car_controls(calls,sizeof calls);
  expect_report(receiver,0x21,3);
  expect_report(receiver,0x21,0);
+ /* Other radios can advertise both volume controls. Bind only offered keys. */
+ const unsigned char volume_offer[]={10,2,0x18,0x19};
+ const unsigned char volume_bindings[]={8,0x18,8,0x19};
+ size=encode_input_bindings(bindings,offered_input_keys(volume_offer,sizeof volume_offer));
+ assert(size==sizeof volume_bindings&&!memcmp(bindings,volume_bindings,size));
+ const unsigned char volume[]={34,12,10,4,8,0x18,16,1,10,4,8,0x19,16,1};
+ forward_car_controls(volume,sizeof volume);
+ expect_report(receiver,0x20,7);
+ expect_report(receiver,0x20,8);
  const unsigned char next[]={34,6,10,4,8,0x57,16,1};
  forward_car_controls(next,sizeof next);
  expect_report(receiver,0x20,4);

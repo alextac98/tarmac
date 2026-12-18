@@ -64,7 +64,7 @@ class AndroidAutoTLS(unittest.TestCase):
         tty.setraw(slave)
         self.device = os.ttyname(slave)
 
-    def start(self, directory, subaru=False):
+    def start(self, directory, subaru=False, preroll=0):
         (self.root / "usb_online").write_text("Y")
         mire = ROOT / "assets/mire.h264"
         args = shlex.split(os.environ["AA_PHONE_TEST_COMMAND"])
@@ -72,6 +72,7 @@ class AndroidAutoTLS(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("AA_")}
         env.update(AA_TEST_USB_STATE_DIR=str(self.root), AA_USB_FAST_READ="1",
                    AA_VIDEO_SOCKET=str(self.root / "video.sock"), AA_DASHBOARD_DIR=str(self.root),
+                   AA_AUDIO_PREROLL=str(preroll),
                    AA_SESSION_TRACE=str(self.root / "session.log"),
                    AA_SETTINGS_FILE=str(self.root / "options.txt"))
         if subaru:
@@ -111,7 +112,8 @@ class AndroidAutoTLS(unittest.TestCase):
         self.assertNotEqual(self.child.wait(timeout=5), 0)
         self.assertIn(b"Certificate:", self.child.stderr.read())
 
-    def discover(self, subaru=False, with_input=False, with_night=False, with_audio=False):
+    def discover(self, subaru=False, with_input=False, with_night=False, with_audio=False,
+                 with_mic=False, preroll=0):
         if "AA_TEST_TLS_DIR" in os.environ:
             directory = Path(os.environ["AA_TEST_TLS_DIR"]).resolve()
         else:
@@ -121,7 +123,7 @@ class AndroidAutoTLS(unittest.TestCase):
                 "-days", "1", "-subj", "/CN=AA fixture",
                 "-keyout", directory / "test-key.pem", "-out", directory / "test-cert.pem",
             ], check=True, capture_output=True)
-        self.start(directory, subaru)
+        self.start(directory, subaru, preroll)
 
         # The mock display trusts only the test certificate, with no DNS name on USB.
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -155,9 +157,13 @@ class AndroidAutoTLS(unittest.TestCase):
         if with_audio:
             # Stereo PCM16 at 48 kHz, the Subaru's primary media offer.
             discovery += bytes.fromhex("0a12 0803 1a0e 0801 1003 1a08 0880f702 1010 1802")
+        if with_mic:
+            discovery += bytes.fromhex("0a0f 0804 2a0b 0801 1207 08807d 1010 1801")
         client.write(discovery)
         self.send(outgoing.read(), flags=11)
-        for ch in ([1, 2] if with_input else [2]) + ([3] if with_audio else []) + ([6] if with_night else []):
+        channels = [1, 2] if with_input else [2]
+        channels += [ch for ch, enabled in [(3, with_audio), (4, with_mic), (6, with_night)] if enabled]
+        for ch in channels:
             incoming.write(self.receive(ch, 15))
             self.assertEqual(client.read(), bytes.fromhex(f"0007 0800 10{ch:02x}"))
         if with_input:
@@ -212,6 +218,64 @@ class AndroidAutoTLS(unittest.TestCase):
                 self.assertEqual(timestamp - origin, frames * 1_000_000 // 48000)
                 frames += count
                 send(3, "8004 0801 1001")
+
+    def test_call_uses_direct_mic_and_short_buffer_then_restores_music(self):
+        client, incoming, outgoing = self.discover(
+            True, with_input=True, with_audio=True, with_mic=True, preroll=450
+        )
+
+        def send(ch, message, flags=11):
+            client.write(bytes.fromhex(message))
+            self.send(outgoing.read(), flags, channel=ch)
+
+        def read(ch):
+            incoming.write(self.receive(ch, 11))
+            return client.read(16384)
+
+        send(3, "0008 0800", 15)
+        self.assertEqual(read(3), bytes.fromhex("8000 0801"))
+        send(3, "8003 0802 1018 1800")
+        send(4, "0008 0800", 15)
+        self.wait_for_event("AA_MIC_CHANNEL_READY")
+        with (socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as audio,
+              socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as mic,
+              socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as control):
+            audio.connect(str(self.root / "video.sock.audio"))
+            control.connect(str(self.root / "video.sock.control"))
+            mic.bind(str(self.root / "video.sock.mic"))
+            mic.settimeout(2)
+            control.send(bytes.fromhex("33 03 01 00005dc0"))  # 24 kHz mono Opus
+            control.send(b"\x02")
+            self.assertEqual(read(4), bytes.fromhex("8005 0801 1001 1801 2004"))
+            send(4, "8006 0800 1007")
+            samples = struct.pack("<hh", -1234, 2400) * 160
+            send(4, "0000 0000000000000001 " + samples.hex())
+            self.assertEqual(read(4), bytes.fromhex("8004 0807 1001"))
+            self.assertEqual(mic.recv(8196), struct.pack("<I", 16000) + samples)
+
+            speech = struct.pack("<hh", 1234, 1234) * 960
+            # Avoid racing the 40 ms deadline on a busy CI machine. The
+            # C test covers grants during the wait with a simulated clock.
+            send(0, "0013 0801 1000")
+            self.wait_for_event("AUDIO_FOCUS state=1 granted")
+            audio.send(speech)
+            self.assertEqual(read(3), bytes.fromhex("8001 0801 1000"))
+            self.assertEqual(read(3)[10:], speech)
+            self.wait_for_event("call=1 preroll_ms=40")
+            control.send(b"\x03")
+            self.assertEqual(read(4), bytes.fromhex("8005 0800 1001 1801 2004"))
+            control.send(bytes.fromhex("31 02 02 0000bb80"))
+            self.assertEqual(read(3), bytes.fromhex("8002"))
+            audio.send(bytes(3840))
+            self.assertEqual(read(3), bytes.fromhex("8001 0802 1000"))
+            self.assertEqual(read(3)[10:], bytes(3840))
+            self.wait_for_event("call=0 preroll_ms=450")
+            trace = (self.root / "session.log").read_text()
+            # The Subaru's input service advertises media and call controls
+            # but neither volume key. The radio can adjust those locally.
+            self.assertIn("AA_VOLUME_KEYS up=0 down=0", trace)
+            self.assertIn("AA_MIC_STATS rate=16000 voice=0 frames=1 dropped=0 peak=2400", trace)
+            self.assertNotIn("AA_VOICE_SESSION", trace)
 
     def test_radio_appearance_before_and_after_phone_connects(self):
         night = self.root / "video.sock.night"

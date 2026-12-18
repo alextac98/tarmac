@@ -74,6 +74,7 @@ fn reset() -> std::io::Result<()> {
             "app-name.txt",
             "options.txt",
             SOLAR_FILE,
+            tarmac_config::PCM_CALLS_FILE,
         ] {
             match std::fs::remove_file(d.join(name)) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
@@ -157,7 +158,7 @@ fn media_sample() -> Option<MediaSample> {
         return None;
     }
     let sample: MediaSample = serde_json::from_reader(file.take(512)).ok()?;
-    (sample.ms > 0 && sample.full_ms <= sample.ms && sample.codec <= 2
+    (sample.ms > 0 && sample.full_ms <= sample.ms && sample.codec <= 3
         && sample.channels <= 2 && matches!(sample.fps, 0 | 30 | 60)).then_some(sample)
 }
 
@@ -524,7 +525,9 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
             }
         }
         ("PUT", "/options" | "/dashboard-solar") => {
-            let (file, valid) = if path == "/dashboard-solar" {
+            let (file, valid) = if path == "/options" && query == "field=pcm_calls" {
+                (tarmac_config::PCM_CALLS_FILE, matches!(body, b"true" | b"false"))
+            } else if path == "/dashboard-solar" {
                 (SOLAR_FILE, matches!(body, b"true" | b"false"))
             } else {
                 (

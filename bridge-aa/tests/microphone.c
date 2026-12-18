@@ -3,7 +3,7 @@
 #undef main
 #include <assert.h>
 static int cap_n,cap_ch[8],cap_id[8];static unsigned char cap_b1[8];
-static void cap_fn(int ch,int id,const void *d,size_t n){cap_ch[cap_n]=ch;cap_id[cap_n]=id;cap_b1[cap_n]=n>1?((const unsigned char*)d)[1]:0;cap_n++;}
+static void cap_fn(int ch,int id,const void *d,size_t n){assert(cap_n<8);cap_ch[cap_n]=ch;cap_id[cap_n]=id;cap_b1[cap_n]=n>1?((const unsigned char*)d)[1]:0;cap_n++;}
 int main(void){
  unsigned char offer[]={10,17,8,9,42,13,8,1,18,9,8,128,125,16,16,24,1};
  /* Nested sizes: service=15, source=11, configuration=7. */
@@ -36,6 +36,34 @@ int main(void){
  assert(cap_n==2&&cap_ch[0]==0&&cap_id[0]==0x11&&cap_b1[0]==1&&cap_ch[1]==3&&cap_id[1]==0x8005&&cap_b1[1]==1);
  mic_wanted=0;microphone_request();
  assert(cap_n==4&&cap_ch[2]==3&&cap_id[2]==0x8005&&cap_b1[2]==0&&cap_ch[3]==0&&cap_id[3]==0x11&&cap_b1[3]==2);
+ /* Direct call capture must leave the playing sink and assistant alone. */
+ cap_n=0;audio_call=audio_streaming=1;audio_channel=4;
+ mic_wanted=1;microphone_request();
+ assert(cap_n==1&&cap_id[0]==0x8005&&cap_b1[0]==1&&audio_streaming);
+ uint64_t deadline=mic_capture.fallback_at;assert(deadline);
+ microphone_poll(deadline-1);assert(cap_n==1);
+ unsigned char clipped[]={0x00,0x80,0xff,0x7f};
+ microphone_pcm(clipped,sizeof clipped,0);
+ assert(recv(sock,packet,sizeof packet,0)==8&&!memcmp(packet+4,clipped,4));
+ assert(mic_capture.frames==1&&mic_capture.clipped==2&&mic_capture.peak==32768&&!mic_capture.dropped);
+ microphone_poll(deadline);assert(cap_n==1);
+ mic_wanted=0;microphone_request();assert(cap_n==2&&cap_id[1]==0x8005&&!cap_b1[1]);
+ /* No PCM after an apparently successful open. Fall back exactly once. */
+ cap_n=0;mic_wanted=1;microphone_request();
+ assert(!microphone_on_open_response(rsp_google,sizeof rsp_google));
+ microphone_poll(mic_capture.fallback_at);microphone_poll(UINT64_MAX);
+ assert(cap_n==3&&cap_id[1]==0x8002&&cap_id[2]==0x11&&cap_b1[2]==1);
+ mic_wanted=0;microphone_request();
+ assert(cap_n==5&&cap_id[3]==0x8005&&cap_id[4]==0x11&&cap_b1[4]==2);
+ /* A rejected direct open needs a new mic request after voice START. */
+ cap_n=0;mic_wanted=1;microphone_request();
+ assert(microphone_on_open_response(rsp_err,sizeof rsp_err)<0);
+ microphone_poll(now_us());assert(cap_n==3&&cap_id[1]==0x11&&cap_id[2]==0x8005&&mic_open);
+ mic_wanted=0;microphone_request();
+ assert(cap_n==5&&cap_id[4]==0x11&&cap_b1[4]==2);
+ /* A short call must never start the assistant after hangup. */
+ cap_n=0;mic_wanted=1;microphone_request();mic_wanted=0;microphone_request();microphone_poll(UINT64_MAX);
+ assert(cap_n==2&&!mic_open&&!mic_capture.voice);
  send_hook=NULL;
  int peers[2];assert(socketpair(AF_UNIX,SOCK_STREAM,0,peers)==0);live_peer=peers[0];live_disconnected=0;live_used=4;
  poll_live_disconnect();assert(live_peer>=0&&!live_disconnected);

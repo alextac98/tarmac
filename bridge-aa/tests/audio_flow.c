@@ -80,5 +80,25 @@ int main(void){
  assert(parse_audio_preroll(NULL)==0&&parse_audio_preroll("")==0&&parse_audio_preroll("0")==0);
  assert(parse_audio_preroll("1")==60000&&parse_audio_preroll("60")==60000&&parse_audio_preroll("80")==80000);
  assert(parse_audio_preroll("5")==10000&&parse_audio_preroll("999")==600000&&parse_audio_preroll("bad")==0);
+ /* A call takes over even during the Pi's music startup wait. */
+ audio_preroll_us=450000;
+ uint64_t now=t+32000000;
+ audio_on_focus_at(1,now);play(1);audio_pump(now,start);
+ assert(audio_prime_until==now+450000);
+ audio_on_focus_at(3,now);
+ const unsigned char call[]={0x33,3,1,0,0,0x5d,0xc0},music[]={0x31,2,2,0,0,0xbb,0x80};
+ source_format(call);assert(audio_call&&source_codec==3&&source_hz==24000);
+ audio_pump(now,start);assert(!audio_prime_until); /* no stale music */
+ before=out_n;dropped=audio_discarded;play(1);
+ audio_pump(now,start);
+ assert(audio_prime_until==now+40000&&audio_focus==1&&audio_discarded==dropped);
+ assert(out_n==before+1&&out_id[before]==0x12&&out_body[before][1]==1);
+ audio_on_focus_at(1,now+20000);
+ audio_pump(now+39999,start);assert(!audio_streaming);
+ audio_pump(now+40000,start);assert(audio_streaming&&audio_discarded==dropped);
+ audio_on_focus_at(3,now+50000);assert(!audio_streaming&&!audio_paused_by_focus);
+ source_format(music);assert(!audio_call&&playback_preroll()==450000);
+ audio_preroll_us=0;source_format(call);assert(!playback_preroll());
+ stop_live_audio();assert(!audio_call&&!audio_prime_until);
  puts("Audio flow: CONFIG window 4096, focus before START, new session per stream, STOP on silence and focus loss, release after 15 s: PASS");
 }

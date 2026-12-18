@@ -251,6 +251,8 @@ static int input_channel=-1,audio_channel=-1,audio_fd=-1,audio_ready,audio_unack
 #define AUDIO_FOCUS_RETRY_US 2000000ULL
 #define AUDIO_STOP_IDLE_US 2000000ULL
 #define AUDIO_RELEASE_IDLE_US 15000000ULL
+/* Two 20 ms speech packets cover the receiver's 25 ms reorder wait. */
+#define CALL_PREROLL_US 40000U
 static int audio_window(uint64_t announced){return announced<1?1:announced>AUDIO_WINDOW_MAX?AUDIO_WINDOW_MAX:(int)announced;}
 static int video_window(uint64_t announced){return announced<1?1:announced>VIDEO_WINDOW_MAX?VIDEO_WINDOW_MAX:(int)announced;}
 static unsigned parse_audio_preroll(const char *s){
@@ -263,19 +265,16 @@ static unsigned parse_audio_preroll(const char *s){
  return (unsigned)(v*1000);
 }
 static unsigned audio_sent,audio_acks,audio_underflows,audio_stalls,audio_peak,audio_discarded,audio_session,ping_seen;
-static int audio_streaming;
+static int audio_streaming,audio_call;
 static unsigned source_codec,source_hz,source_channels;
-/* The receiver reports the primary stream once per open, separately from PCM. */
-static void source_format(const unsigned char *p){
- uint32_t hz;memcpy(&hz,p+3,sizeof hz);hz=ntohl(hz);
- if(p[1]>2||p[2]<1||p[2]>2||hz<8000||hz>192000)return;
- source_codec=p[1];source_channels=p[2];source_hz=hz;
-}
 static uint64_t audio_full_at,audio_stats_at,audio_pump_at,audio_pump_gap_max;
 /* audio_focus: 0 none, 1 requested, 2 granted (GAIN, GAIN_TRANSIENT, LOSS_TRANSIENT_CAN_DUCK, GAIN_MEDIA_ONLY). */
 static int audio_focus,audio_paused_by_focus;static uint64_t audio_focus_at,audio_last;
 static uint64_t audio_samples,audio_epoch,audio_prime_until;
 static unsigned audio_preroll_us;
+static unsigned playback_preroll(void){
+ return audio_call&&audio_preroll_us>CALL_PREROLL_US?CALL_PREROLL_US:audio_preroll_us;
+}
 static void request_audio_focus(unsigned type,uint64_t now){if(type==1||type==4)audio_paused_by_focus=0;unsigned char req[]={8,(unsigned char)type};send_msg(0,11,0x12,req,sizeof req);audio_focus_at=now;session_trace("TX audio_focus_request type=%u",type);}
 static void audio_on_config(const unsigned char *body,size_t len){
  if(value(body,len,1,0)!=2){session_trace("AUDIO_CONFIG rejected %s",hex16(body,len));return;}
@@ -457,7 +456,7 @@ static void media_metadata_on_control(const unsigned char *pkt,size_t plen){
  if(media_status_channel>0&&media_status_ready){
   if(meta_changed)send_msg(media_status_channel,11,0x8003,media_meta_buf,media_meta_len);
   if(state>=1&&state<=3)media_status_update(state);
-  else if(audio_streaming)media_status_update(2);
+  else if(audio_streaming&&!audio_call)media_status_update(2);
   if(meta_changed){
    memcpy(media_logged_meta,media_meta_buf,media_meta_len);
    media_logged_meta_len=media_meta_len;
@@ -575,14 +574,35 @@ static void audio_start(uint64_t now,uint64_t start){
  unsigned char begin[8]={8};size_t n=1;unsigned id=++audio_session;
  do{begin[n++]=(unsigned char)((id&127)|(id>=128?128:0));id>>=7;}while(id);begin[n++]=16;begin[n++]=0;
  send_msg(audio_channel,11,0x8001,begin,n);audio_streaming=1;audio_unacked=0;audio_epoch=now-start;audio_samples=0;audio_prime_until=0;audio_paused_by_focus=0;
- media_status_update(2);
- session_trace("AUDIO_START session=%u discarded=%u",audio_session,audio_discarded);
+ if(!audio_call)media_status_update(2);
+ session_trace("AUDIO_START session=%u discarded=%u call=%d preroll_ms=%u",audio_session,audio_discarded,audio_call,playback_preroll()/1000);
 }
 static void audio_stop(const char *why){
  if(!audio_streaming)return;
  send_msg(audio_channel,11,0x8002,"",0);audio_streaming=0;audio_unacked=0;
- media_status_update(3);
+ if(!audio_call)media_status_update(3);
  session_trace("AUDIO_STOP session=%u %s sent=%u acks=%u",audio_session,why,audio_sent,audio_acks);
+}
+/* MainAudio carries both music and calls. A change of role must also
+ * cancel a pending music pre-roll and any focus-induced media resume. */
+static void source_format(const unsigned char *p){
+ uint32_t hz;memcpy(&hz,p+3,sizeof hz);hz=ntohl(hz);
+ if(p[1]>3||p[2]<1||p[2]>2||hz<8000||hz>192000)return;
+ int call=p[0]==0x33;
+ if(call!=audio_call){
+  audio_stop("source_change");
+  if(audio_prime_until){
+   /* A waiting queue belongs to the previous stream. Never start a call
+    * by playing a burst of the track that just paused. */
+   unsigned char stale[8192];
+   while(audio_fd>=0&&recv(audio_fd,stale,sizeof stale,MSG_DONTWAIT)>0)audio_discarded++;
+  }
+  audio_prime_until=0;
+  audio_paused_by_focus=0;
+  if(call&&!audio_focus)audio_focus_at=0; /* Don't inherit the music Pause cooldown. */
+  audio_call=call;
+ }
+ source_codec=p[1];source_channels=p[2];source_hz=hz;
 }
 static int forward_input_report(const unsigned char *report,size_t len);
 static void audio_on_focus_at(unsigned state,uint64_t now){
@@ -610,7 +630,7 @@ static void audio_on_focus_at(unsigned state,uint64_t now){
   audio_stop("focus_lost");guidance_focus=0;guidance_stop("focus_lost");
   /* Hold off focus re-request while the iPhone flushes its RTP buffer after Pause. */
   audio_focus_at=now?now:1;
-  if(was_streaming&&(state==3||state==5)){
+  if(was_streaming&&!audio_call&&(state==3||state==5)){
    unsigned char pause_cmd[]={0x20,2};
    pause_sent=forward_input_report(pause_cmd,sizeof pause_cmd);
    audio_paused_by_focus=pause_sent?1:0;
@@ -633,10 +653,19 @@ static void audio_pump(uint64_t now,uint64_t start){
   if(gap>audio_pump_gap_max)audio_pump_gap_max=gap;
  }
  audio_pump_at=now;
- if(!audio_streaming&&audio_focus==2&&audio_preroll_us){
+ /* Let a call's first packets wait for focus within the same short
+  * startup budget. Never send PCM until the radio grants focus. */
+ if(audio_call&&!audio_streaming&&!audio_focus&&(!audio_focus_at||now-audio_focus_at>AUDIO_FOCUS_RETRY_US)){
+  unsigned char first_byte;
+  if(recv(audio_fd,&first_byte,1,MSG_PEEK|MSG_DONTWAIT)>0){
+   request_audio_focus(1,now);
+   audio_focus=1;
+  }
+ }
+ if(!audio_streaming&&(audio_focus==2||(audio_call&&audio_focus==1))&&playback_preroll()){
   unsigned char first_byte;
   if(!audio_prime_until&&recv(audio_fd,&first_byte,1,MSG_PEEK|MSG_DONTWAIT)>0)
-   audio_prime_until=now+audio_preroll_us;
+   audio_prime_until=now+playback_preroll();
   if(audio_prime_until>now)return;
  }else audio_prime_until=0;
  /* A head unit that stops acknowledging must not mute the stream for good. */
@@ -678,7 +707,12 @@ static void audio_pump(uint64_t now,uint64_t start){
 
 /* Head-unit PCM source -> local CarPlay recorder. Only mono PCM16 is accepted. */
 static int mic_channel=-1,mic_ready,mic_wanted,mic_open,mic_session=1;
-static unsigned mic_rate;static unsigned long mic_frames;
+static unsigned mic_rate;
+static struct {
+ int active,voice;
+ uint64_t fallback_at,last,max_gap;
+ unsigned frames,dropped,peak,clipped;
+} mic_capture;
 static int find_microphone(const unsigned char *p,size_t n){
  size_t i=0,l;unsigned t;uint64_t v;const unsigned char *b;
  while(i<n){if(field(p,n,&i,&t,&v,&b,&l))return -1;if(t!=1||!b)continue;
@@ -695,29 +729,55 @@ static int find_microphone(const unsigned char *p,size_t n){
   }
  }fprintf(stderr,"AA_MIC_UNAVAILABLE: no PCM16 mono source\n");session_trace("AA_MIC_UNAVAILABLE");return -1;
 }
+static void microphone_stats(void){
+ session_trace("AA_MIC_STATS rate=%u voice=%d frames=%u dropped=%u peak=%u clipped=%u max_gap_ms=%llu",
+  mic_rate,mic_capture.voice,mic_capture.frames,mic_capture.dropped,mic_capture.peak,mic_capture.clipped,
+  (unsigned long long)(mic_capture.max_gap/1000));
+}
+static void microphone_configure(int open){
+ /* Ask the radio for noise and echo cancellation in both capture modes. */
+ unsigned char request[]={8,(unsigned char)open,16,1,24,1,32,4};
+ send_msg(mic_channel,11,0x8005,request,sizeof request);
+ mic_open=open;
+ session_trace("AA_MIC_REQUEST ch=%d open=%d voice=%d",mic_channel,open,mic_capture.voice);
+}
+static void voice_session(int start){
+ /* Uconnect VP2 needs media STOP then VoiceSessionNotification for its
+  * hardware mic. Other radios can bind their volume knob to the assistant
+  * while this notification is active, even as speech plays over media. */
+ if(start)audio_stop("voice");
+ unsigned char vs[]={8,start?1:2};
+ send_msg(0,11,0x11,vs,sizeof vs);
+ mic_capture.voice=start;
+ session_trace("AA_VOICE_SESSION state=%u",vs[1]);
+}
 static void microphone_request(void){
- if(!mic_ready||mic_channel<0||mic_open==mic_wanted)return;
- /* Uconnect VP2 (CVTOPROJECTIONDEVICE.DLL): 0x8005 ConfigureMicrophoneAA is a stub; hardware mic
-  * capture (PerformAndroidVRInit) starts on ch=0 VoiceSessionNotification (0x11) status=1 (START)
-  * once AA media playback is stopped, and stops on status=2 (END). Send both 0x11 and 0x8005. */
- unsigned char request[]={8,(unsigned char)mic_wanted,16,1,24,1,32,4};
+ if(!mic_ready||mic_channel<0||mic_capture.active==mic_wanted)return;
  if(mic_wanted){
-  if(audio_streaming)audio_stop("voice");
-  unsigned char vs[]={0x08,1};
-  send_msg(0,11,0x11,vs,sizeof vs);
-  session_trace("AA_VOICE_SESSION state=1");
-  send_msg(mic_channel,11,0x8005,request,sizeof request);
+  memset(&mic_capture,0,sizeof mic_capture);
+  mic_capture.active=1;
+  if(audio_call)mic_capture.fallback_at=now_us()+400000;
+  else voice_session(1);
+  microphone_configure(1);
  }else{
-  send_msg(mic_channel,11,0x8005,request,sizeof request);
-  unsigned char vs[]={0x08,2};
-  send_msg(0,11,0x11,vs,sizeof vs);
-  session_trace("AA_VOICE_SESSION state=2");
+  mic_capture.active=0;mic_capture.fallback_at=0;
+  if(mic_open)microphone_configure(0);
+  microphone_stats();
+  if(mic_capture.voice)voice_session(0);
  }
- mic_open=mic_wanted;fprintf(stderr,"AA_MIC_REQUEST open=%d\n",mic_open);session_trace("AA_MIC_REQUEST ch=%d open=%d",mic_channel,mic_open);
+}
+static void microphone_poll(uint64_t now){
+ /* A successful open alone doesn't mean this radio supplies samples.
+  * Try the original voice sequence once if direct capture fails. */
+ if(!mic_capture.fallback_at||now<mic_capture.fallback_at)return;
+ mic_capture.fallback_at=0;
+ voice_session(1);
+ if(!mic_open)microphone_configure(1);
 }
 static int microphone_on_open_response(const unsigned char *body,size_t len){
  int32_t f1=(int32_t)(uint32_t)value(body,len,1,0),f2=(int32_t)(uint32_t)value(body,len,2,0);
  if(f1<0||f2<0){
+  if(mic_capture.fallback_at)mic_capture.fallback_at=now_us();
   mic_open=0;fprintf(stderr,"AA_MIC open rejected f1=%d f2=%d\n",f1,f2);
   session_trace("AA_MIC_OPEN_REJECTED f1=%d f2=%d %s",f1,f2,hex16(body,len));
   return -1;
@@ -729,14 +789,32 @@ static int microphone_on_open_response(const unsigned char *body,size_t len){
 }
 static void microphone_pcm(const unsigned char *body,size_t len,int timestamp){
  size_t skip=timestamp?8:0;if(!mic_open||len<=skip||(len-skip)%2)return;
- const char *path=getenv("AA_VIDEO_SOCKET");if(!path)return;
+ mic_capture.fallback_at=0;
+ uint64_t now=now_us();
+ if(mic_capture.last&&now-mic_capture.last>mic_capture.max_gap)mic_capture.max_gap=now-mic_capture.last;
+ mic_capture.last=now;
+ mic_capture.frames++;
+ for(size_t k=skip;k<len;k+=2){
+  int sample=(int16_t)(body[k]|body[k+1]<<8);
+  unsigned level=(unsigned)abs(sample);
+  if(level>mic_capture.peak)mic_capture.peak=level;
+  if(sample==-32768||sample==32767)mic_capture.clipped++;
+ }
+ if(mic_capture.frames%250==1)microphone_stats();
+ const char *path=getenv("AA_VIDEO_SOCKET");
  struct sockaddr_un target={0};target.sun_family=AF_UNIX;
- if(snprintf(target.sun_path,sizeof target.sun_path,"%s.mic",path)>=(int)sizeof target.sun_path)return;
- int sock=socket(AF_UNIX,SOCK_DGRAM,0);if(sock<0)return;
+ if(!path||snprintf(target.sun_path,sizeof target.sun_path,"%s.mic",path)>=(int)sizeof target.sun_path){mic_capture.dropped++;return;}
+ int sock=socket(AF_UNIX,SOCK_DGRAM,0);if(sock<0){mic_capture.dropped++;return;}
  unsigned char packet[8196];packet[0]=mic_rate;packet[1]=mic_rate>>8;packet[2]=mic_rate>>16;packet[3]=mic_rate>>24;
  for(size_t at=skip;at<len;){size_t count=len-at;if(count>8192)count=8192;memcpy(packet+4,body+at,count);
-  if(sendto(sock,packet,count+4,MSG_DONTWAIT,(struct sockaddr*)&target,sizeof target)<0){if(mic_frames%100==0){perror("AA_MIC_FORWARD");session_trace("AA_MIC_FORWARD_ERR errno=%d",errno);}break;}at+=count;
- }close(sock);mic_frames++;if(mic_frames%100==1){fprintf(stderr,"AA_MIC_PCM frames=%lu rate=%u\n",mic_frames,mic_rate);session_trace("AA_MIC_PCM frames=%lu rate=%u bytes=%zu",mic_frames,mic_rate,len-skip);}
+  if(sendto(sock,packet,count+4,MSG_DONTWAIT,(struct sockaddr*)&target,sizeof target)<0){
+   mic_capture.dropped++;
+   if(!(mic_capture.dropped&(mic_capture.dropped-1)))session_trace("AA_MIC_FORWARD_ERR errno=%d dropped=%u",errno,mic_capture.dropped);
+   break;
+  }
+  at+=count;
+ }
+ close(sock);
 }
 static int find_media_audio(const unsigned char *p,size_t n){
  size_t i=0,l;unsigned t;uint64_t v;const unsigned char *b;
@@ -946,6 +1024,9 @@ static void forward_car_controls(const unsigned char *p,size_t n){
     }
     unsigned char report[]={input_bindings[i].type,val};
     forwarded=forward_input_report(report,sizeof report);
+   }
+   if(state&&(code==0x18||code==0x19)){
+    session_trace("AA_VOLUME_PRESS up=%d forwarded=%d call=%d",code==0x18,forwarded,audio_call);
    }
    if(state||!mapped){
     fprintf(stderr,"AA_BUTTON code=0x%x pressed=%d long=%d mapped=%d forwarded=%d\n",code,state!=0,long_press,mapped,forwarded);
@@ -1304,6 +1385,7 @@ static void stop_live_audio(void){
  while(guidance_fd>=0&&recv(guidance_fd,stale,sizeof stale,MSG_DONTWAIT)>0){}
  audio_stop("carplay_disconnected");
  source_codec=source_channels=source_hz=0;
+ audio_call=0;audio_prime_until=0;
  guidance_stop("carplay_disconnected");
  mic_wanted=0;microphone_request();
 }
@@ -1955,7 +2037,7 @@ int main(int argc,char **argv){
    ssize_t cn=recv(control_fd,ctrl,sizeof ctrl,MSG_DONTWAIT);
    if(cn>=8&&ctrl[0]==0x30){
     media_metadata_on_control(ctrl,(size_t)cn);
-   }else if(cn==7&&ctrl[0]==0x31){
+   }else if(cn==7&&(ctrl[0]==0x31||ctrl[0]==0x33)){
     source_format(ctrl);
    }else if(cn==1&&ctrl[0]==16){
     if(!calibration.step){
@@ -2035,7 +2117,7 @@ int main(int argc,char **argv){
     }
    }
   }
-  {uint64_t pump_now=now_us();audio_pump(pump_now,start);guidance_pump(pump_now,start);}
+  {uint64_t pump_now=now_us();microphone_poll(pump_now);audio_pump(pump_now,start);guidance_pump(pump_now,start);}
   if(play.setup_deadline&&now_us()>=play.setup_deadline){
    /* Some radios never answer SETUP twice. Reuse the known configuration. */
    play.setup_deadline=0;session_trace("VIDEO_SETUP_TIMEOUT");
@@ -2182,6 +2264,7 @@ int main(int argc,char **argv){
   else if(!(rx_ch==mic_channel&&id<2)&&!(rx_ch==audio_channel&&(id==0x8004||id==0x800b))&&!(rx_ch==guidance_channel&&(id==0x8004||id==0x800b))&&!(rx_ch==input_channel&&id==0x8001)&&!(rx_ch==sensor_channel&&id==0x8003)&&!(rx_ch==0&&id==0x0b&&ping_seen++%10))session_trace("RX ch=%d id=%04x len=%zu %s",rx_ch,id,len,hex16(body,len));
   if(rx_ch==0&&id==4)send_service_discovery();
   else if(rx_ch==0&&id==6){char bt_mac[18]={0};input_channel=find_input(body,len,&input_offer);video_ch=find_video(body,len);audio_channel=live_listener>=0?find_media_audio(body,len):-1;guidance_channel=live_listener>=0?find_guidance_audio(body,len):-1;mic_channel=live_listener>=0?find_microphone(body,len):-1;media_status_channel=live_listener>=0?find_media_status(body,len):-1;sensor_channel=live_listener>=0?find_sensor(body,len,&sensor_mask):-1;int has_bt=live_listener>=0&&find_bluetooth_mac(body,len,bt_mac);if(live_listener>=0&&selected_codec!=3){fprintf(stderr,"Live CarPlay requires an H264 receiver\n");return 1;}if(video_ch<0){fprintf(stderr,"No H264 video service\n");return 1;}fprintf(stderr,"Selected video service=%d codec=%d AA_DISPLAY=%ux%u\n",video_ch,selected_codec,geometry.width,geometry.height);
+ if(input_channel>0)session_trace("AA_VOLUME_KEYS up=%d down=%d",!!(input_offer&input_key_mask(0x18)),!!(input_offer&input_key_mask(0x19)));
  if(input_channel>0)session_trace("AA_TOUCH_DISPLAY input=%ux%u canvas=%ux%u",geometry.touch_w,geometry.touch_h,geometry.width,geometry.height);
  load_waiting_video();index_waiting_units();session_trace("SERVICES video=%d input=%d audio=%d guidance=%d mic=%d media_st=%d sensor=%d(0x%x) bt=%s waiting_units=%d margins=%ux%u",video_ch,input_channel,audio_channel,guidance_channel,mic_channel,media_status_channel,sensor_channel,sensor_mask,has_bt?bt_mac:"none",waiting_units,geometry.margin_w,geometry.margin_h);
  for(size_t o=0;o<len;o+=48)session_trace("SDR %zu %s",o,hex64(body+o,len-o<48?len-o:48));
@@ -2228,7 +2311,7 @@ int main(int argc,char **argv){
     fprintf(stderr,"AA_MEDIA_STATUS_READY ch=%d\n",media_status_channel);
     session_trace("AA_MEDIA_STATUS_READY ch=%d",media_status_channel);
     if(media_meta_len)send_msg(media_status_channel,11,0x8003,media_meta_buf,media_meta_len);
-    if(audio_streaming)media_status_update(2);
+    if(audio_streaming&&!audio_call)media_status_update(2);
    }
   }
   else if(rx_ch==media_status_channel&&id==0x8002){
