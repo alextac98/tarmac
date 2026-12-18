@@ -110,16 +110,23 @@ Blocks at least 80 ms overdue expire. To leave time for delivery, the
 receiver tracks arrivals from 40 ms late and compares them 100 to 500 ms
 apart. Refilling the negotiated reserve clears that history, regardless
 of the opening burst. A late Start or a blocked socket can exhaust the
-queue and cost samples without moving the clock.
+queue and cost samples. If the retained audio is already eligible to
+send, its timestamps stay unchanged.
 
 Repeated late arrivals without progress, a rewind or a two-second break
-start a fresh buffer. The receiver checks each timestamp gap against
-the existing lead and the duration of the first packet after the gap.
-If the queue would fill before that packet can be sent, playback
-starts a new timeline.
-In that case the receiver abandons any unsent audio before the jump
-and starts at the first fresh sample. Neither process can measure when
-the Subaru emits sound.
+start a fresh buffer. After a timestamp jump the receiver checks when
+the first fresh sample can be sent. A large decoder callback can span
+several independently scheduled blocks. If the wait exceeds the queue
+capacity, playback restarts at the fresh sample and abandons any unsent
+audio before the jump. A gap that fits before Start keeps the original
+timestamps. If the sender skipped time, that choice can leave audio
+behind the picture for the rest of the stream.
+
+A later burst can fill the queue even when the first sample fit. If an
+eviction leaves the next block too early to send, the receiver advances
+the remaining deadlines just enough to send that block within the radio
+lead. Otherwise each new arrival could evict the next block indefinitely.
+Neither process can measure when the Subaru emits sound.
 
 Each `video.sock.media` datagram has a one-byte kind, a big-endian u32
 stream ID and a big-endian u64 CLOCK_MONOTONIC timestamp in microseconds.
