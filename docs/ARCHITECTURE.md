@@ -103,12 +103,18 @@ This can retain an offset if the very first delivery was late. Two arrivals
 more than 40 ms ahead of the estimated lead can move the timeline earlier.
 Playback skips blocks that would overlap time already sent to the radio.
 
-Blocks at least 80 ms overdue expire. The clock stays in place while
-late packets catch up. The receiver compares misses 100 to 500 ms apart,
-even if some packets in each batch arrive on time. Repeated misses without
-progress, a rewind or a two-second break start a fresh buffer. Long gaps
-advance the timeline in one read so playback can restart on actual audio.
-Neither process can measure when the Subaru emits sound.
+Blocks at least 80 ms overdue expire. To leave time for delivery, the
+receiver tracks arrivals from 40 ms late and compares them 100 to 500 ms
+apart. Refilling the negotiated reserve clears that history, regardless
+of the opening burst. A late Start or a blocked socket can exhaust the
+queue and cost samples without moving the clock.
+
+Repeated late arrivals without progress, a rewind or a two-second break
+start a fresh buffer. A forward timestamp jump that would exhaust the
+queue before the next block could play also starts a new timeline.
+In that case the receiver abandons any unsent audio before the jump
+and starts at the first fresh sample. Neither process can measure when
+the Subaru emits sound.
 
 Each `video.sock.media` datagram has a one-byte kind, a big-endian u32
 stream ID and a big-endian u64 CLOCK_MONOTONIC timestamp in microseconds.

@@ -95,7 +95,7 @@ impl Clock {
     fn at(&self, frame: u64) -> u64 {
         self.due + duration_us(frame - self.frame)
     }
-    fn observe(&mut self, frame: u64, now: u64, latency: u64, over_budget: bool) -> bool {
+    fn observe(&mut self, frame: u64, now: u64, latency: u64, startup_full: bool) -> bool {
         let dt = now - self.last_arrival;
         let expected = duration_us(frame - self.last_frame);
         // A late burst raises the reserve quickly. Let it decay by 10 ms/s.
@@ -108,7 +108,9 @@ impl Clock {
         // Compare missed deadlines across batches. On-time packets later
         // in the same batch say nothing about the next batch's first one.
         let due = self.at(frame);
-        if now >= due + MAX_LATE_US {
+        // Keep a guard band before the bridge's 80 ms expiry. Repeated
+        // packets arriving just inside that cutoff have no transit margin.
+        if now >= due + MAX_LATE_US / 2 {
             self.early = 0;
             let late = now - due;
             let (since, initial) = *self.late_since.get_or_insert((now, late));
@@ -121,17 +123,26 @@ impl Clock {
             }
             return false;
         }
-        // Once the source has refilled its normal reserve, a subsequent
-        // outage is independent even when it follows immediately.
-        if due + 10_000 >= now + latency + self.prefill {
+        // Recovery only needs the negotiated reserve. The opening burst
+        // may never repeat.
+        if due + 10_000 >= now + latency {
             self.late_since = None;
         }
         // RTP supplies relative sample positions, not the sender's wall
         // clock. A burst before Start may be intentional prefill. Keep
         // the first cue and measure subsequent drift from that lead.
         let lead = due.saturating_sub(now + latency);
-        if over_budget {
-            // Beyond the storage budget the head would be evicted forever.
+        // A timestamp hole consumes no storage itself. If the first
+        // following block cannot be sent until more than a full queue
+        // accumulates, start a new timeline on that block immediately.
+        if expected > QUEUE_SLACK_US
+            && lead + duration_us(BLOCK_FRAMES as u64) > QUEUE_SLACK_US + latency.min(MAX_LEAD_US)
+        {
+            return true;
+        }
+        if startup_full && now <= self.due && lead > QUEUE_SLACK_US {
+            // Only an oversized source burst can invalidate the initial
+            // lead. A late Start or a blocked radio cannot move the clock.
             self.prefill = 0;
         } else if now <= self.due && lead > 40_000 && self.early == 0 {
             self.prefill = self.prefill.max(lead);
@@ -238,7 +249,8 @@ impl Queue {
         // Count the actual playable frames. A timestamp span can include
         // holes, and PCM and AAC callbacks have different block sizes.
         let budget = self.latency + QUEUE_SLACK_US;
-        let over_budget = duration_us(self.frames + (pcm.len() / 4) as u64) > budget;
+        let startup_full =
+            !self.playing && duration_us(self.frames + (pcm.len() / 4) as u64) > budget;
         let discontinuity = match &mut self.clock {
             None => true,
             Some(c) if frame < c.last_frame => true,
@@ -246,7 +258,7 @@ impl Queue {
             Some(c) => {
                 now - c.last_arrival >= IDLE_US
                     || duration_us(frame - c.last_frame) >= IDLE_US
-                    || c.observe(frame, now, self.latency, over_budget)
+                    || c.observe(frame, now, self.latency, startup_full)
             }
         };
         if discontinuity {
@@ -618,7 +630,13 @@ mod tests {
 
     #[test]
     fn source_pause_with_jitter_across_expiry_recovers_once() {
-        for (pause, group) in [(325_000, 1), (330_000, 1), (285_000, 4), (200_000, 8)] {
+        for (pause, group) in [
+            (300_000, 1),
+            (325_000, 1),
+            (330_000, 1),
+            (285_000, 4),
+            (200_000, 8),
+        ] {
             let mut q = Queue::new(Duration::from_millis(250));
             let mut setups = 0;
             let mut played = 0;
@@ -658,31 +676,106 @@ mod tests {
 
     #[test]
     fn fully_recovered_stalls_are_independent() {
-        let mut q = Queue::new(Duration::from_millis(250));
-        for i in 0..100 {
-            let mut ms = i * 20;
-            for stall in [700, 1100] {
-                if ms >= stall {
-                    ms = ms.max(stall + 340);
-                }
-            }
-            q.push(i * FRAME, &PCM, ms * 1000);
-            if i == 13 {
-                q.event(AudioPlayerEvent::Start, ms * 1000);
-            }
-            loop {
-                match q.action(ms * 1000) {
-                    Action::Prepare => q.prepare = false,
-                    Action::Play(due) => {
-                        assert_eq!(due, 250_000 + duration_us(q.blocks[0].frame));
-                        q.playing = true;
-                        q.pop(false);
+        for burst in [1, 4] {
+            let mut q = Queue::new(Duration::from_millis(250));
+            for i in 0..100 {
+                let mut ms = if i < burst { 0 } else { i * 20 };
+                for stall in [700, 1100] {
+                    if ms >= stall {
+                        ms = ms.max(stall + 340);
                     }
-                    _ => break,
                 }
+                q.push(i * FRAME, &PCM, ms * 1000);
+                if i == 13 {
+                    q.event(AudioPlayerEvent::Start, ms * 1000);
+                }
+                loop {
+                    match q.action(ms * 1000) {
+                        Action::Prepare => q.prepare = false,
+                        Action::Play(due) => {
+                            assert_eq!(due, 250_000 + duration_us(q.blocks[0].frame));
+                            q.playing = true;
+                            q.pop(false);
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            assert_eq!(q.dropped, 2);
+        }
+    }
+
+    #[test]
+    fn output_pressure_cannot_erase_startup_prefill() {
+        // Packet frames, opening burst, Start delay and mid-song socket stall.
+        for (width, burst, delay, blocked) in [
+            (352, 67, 20, 0),
+            (352, 69, 5, 0),
+            (480, 51, 5, 0),
+            (960, 21, 0, 400),
+            (960, 11, 0, 700),
+        ] {
+            let mut q = Queue::new(Duration::from_millis(250));
+            let mut input = 0;
+            let mut last = None;
+            for ms in 0..=5000 {
+                let now = ms * 1000;
+                loop {
+                    let fast = input.min(burst - 1);
+                    let at = fast * 50 + duration_us((input - fast) * width);
+                    if at > now {
+                        break;
+                    }
+                    q.push(input * width, &PCM[..width as usize * 4], at);
+                    input += 1;
+                }
+                if ms == 250 + delay {
+                    q.event(AudioPlayerEvent::Start, now);
+                }
+                if (3000..3000 + blocked).contains(&ms) {
+                    continue;
+                }
+                loop {
+                    match q.action(now) {
+                        Action::Prepare => q.prepare = false,
+                        Action::Play(due) => {
+                            let frame = q.blocks[0].frame;
+                            assert_eq!(due, 250_000 + duration_us(frame));
+                            last = Some(due);
+                            q.playing = true;
+                            q.pop(false);
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            assert!(last.unwrap() >= 5_000_000);
+            if blocked == 0 {
+                assert!(q.dropped <= 3);
             }
         }
-        assert_eq!(q.dropped, 2);
+    }
+
+    #[test]
+    fn forward_timestamp_break_primes_on_fresh_audio_before_eviction() {
+        for jump in [800_000, 1_000_000, 1_900_000] {
+            let mut q = Queue::new(Duration::from_millis(250));
+            for i in 0..5 {
+                q.push(i * FRAME, &PCM, i * 20_000);
+            }
+            let fresh = 5 * FRAME + jump * 48 / 1000;
+            for i in 0..13 {
+                if i == 8 {
+                    q.event(AudioPlayerEvent::Start, 250_000);
+                }
+                q.push(fresh + i * FRAME, &PCM, 100_000 + i * 20_000);
+            }
+            assert_eq!(q.action(350_000), Action::Prepare);
+            q.prepare = false;
+            assert_eq!(q.action(350_000), Action::Play(350_000));
+            assert_eq!(q.blocks[0].frame, fresh);
+            assert_eq!(q.blocks.len(), 13);
+        }
     }
 
     #[test]
