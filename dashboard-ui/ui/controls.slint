@@ -1,0 +1,202 @@
+export global Symbols {
+    out property <string> phone: "M9 2h6q3 0 3 3v14q0 3-3 3H9q-3 0-3-3V5q0-3 3-3ZM11 18.6h2";
+    out property <string> cast: "M21.75 12a9.75 9.75 0 1 1-19.5 0 9.75 9.75 0 1 1 19.5 0ZM10 7.8l6.4 4.2-6.4 4.2Z";
+    out property <string> route: "M8 18a2.65 2.65 0 1 1-5.3 0 2.65 2.65 0 1 1 5.3 0Zm13.3-12a2.65 2.65 0 1 1-5.3 0 2.65 2.65 0 1 1 5.3 0ZM8 18h9.5a3 3 0 0 0 0-6h-11a3 3 0 0 1 0-6h9.45";
+    out property <string> moon: "M21.1 14.1A9.3 9.3 0 0 1 9.9 2.9a9.3 9.3 0 1 0 11.2 11.2ZM17.4 3v5.4M14.7 5.7h5.4";
+    out property <string> sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2.5M12 20.5V23M1 12h2.5M20.5 12H23M4 4l2 2M18 18l2 2M4 20l2-2M18 6l2-2";
+    out property <string> gear: "M9.6 3.6 10.2 2h3.6l.65 2.1 2.45 1.42 2.15-.53 1.8 3.09-1.55 1.65v3.8l1.55 1.69-1.8 3.12-2.16-.56-2.44 1.42-.65 2.17h-3.6L9.53 19.2l-2.44-1.42-2.16.56-1.8-3.12 1.56-1.69v-3.8L3.13 8.08l1.8-3.09 2.15.53L9.53 4.1Z M15.35 11.68a3.35 3.35 0 1 1-6.7 0 3.35 3.35 0 1 1 6.7 0Z";
+    out property <string> launch: "M5 19 19 5M6 5h13v13";
+    out property <string> next: "m9 5 7 7-7 7";
+    out property <string> back: "M20 12H4m7-7-7 7 7 7";
+    out property <string> reset: "M3 4v6h6M3.2 10a9 9 0 1 1 1.4 7";
+    out property <string> display: "M5 3.5h14q3 0 3 3v9q0 3-3 3H5q-3 0-3-3v-9q0-3 3-3ZM9 21h6";
+    out property <string> check: "m4 12 5 5L20 6";
+    out property <string> help: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM9 9a3 3 0 1 1 5.1 2.1C12.8 12.3 12 12.3 12 14m0 3h.01";
+    out property <string> info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v6m0-10v.3";
+    out property <string> wifi: "M2 8q10-9 20 0M5.5 12q6.5-6 13 0M9 16q3-3 6 0M12 19.4v.3";
+    out property <string> lock: "M7 10V7a5 5 0 0 1 10 0v3M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2ZM12 14v3";
+    out property <string> sound: "M3 9v6h4l6 5V4L7 9ZM16.5 8.5a5 5 0 0 1 0 7m2.75-10a9 9 0 0 1 0 13";
+    out property <string> gauge: "M3 18a10 10 0 1 1 18 0ZM12 14l5-6M6 10l1 1M12 6v1";
+    out property <string> sliders: "M3 6h3m5 0h10M3 18h10m5 0h3M6 6a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0ZM13 18a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0Z";
+    out property <string> cup: "M3 8h14v6q0 5-5 5H8q-5 0-5-5ZM17 9h1.5a3 3 0 0 1 0 6H17M6 2v2m4-2v2m4-2v2";
+}
+
+export component KeyCap inherits Rectangle {
+    in property <string> label;
+    in property <bool> accent: false;
+    in property <bool> muted-btn: false;
+    callback clicked();
+
+    min-height: 43px;
+    border-radius: 10px;
+    background: ta.pressed ? Palette.surface-hover
+        : accent ? Palette.accent
+        : muted-btn ? Palette.surface-alt
+        : Palette.surface;
+    border-width: 1px;
+    border-color: accent ? Palette.accent : Palette.border;
+
+    Text {
+        text: root.label;
+        font-size: 20px;
+        font-weight: 700;
+        color: accent ? Palette.accent-ink : Palette.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+
+export global Palette {
+    in property <bool> day-mode;
+    out property <color> bg: day-mode ? #edf3f4 : #0c1320;
+    out property <color> bg-deep: day-mode ? #dee8eb : #08101b;
+    out property <color> surface: day-mode ? #ffffff : #172231;
+    out property <color> surface-alt: day-mode ? #dfe9ec : #202f42;
+    out property <color> surface-hover: day-mode ? #c5d6dd : #314358;
+    out property <color> border: day-mode ? #c3d1d7 : #2d3949;
+    out property <color> ink: day-mode ? #0c2231 : #f6fafc;
+    out property <color> muted: day-mode ? #405969 : #b1bfd0;
+    out property <color> subtle: muted;
+    out property <color> accent: day-mode ? #006450 : #79efce;
+    out property <color> accent-border: accent;
+    out property <color> accent-ink: day-mode ? #ffffff : #082b28;
+    out property <color> red: day-mode ? #a82820 : #ffafa5;
+}
+
+export component Glyph inherits Path {
+    in property <color> tint: Palette.accent;
+    width: 26px;
+    height: self.width;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: tint;
+    stroke-width: 2px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    fill: transparent;
+}
+
+export component Label inherits Text {
+    font-size: 21px;
+    font-weight: 600;
+    color: Palette.ink;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Hint inherits Text {
+    font-size: 17px;
+    color: Palette.muted;
+    vertical-alignment: center;
+    wrap: word-wrap;
+    overflow: elide;
+}
+
+export component Action inherits Rectangle {
+    horizontal-stretch: 1;
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    in property <length> size: 20px;
+    callback clicked();
+    min-height: 54px;
+    border-radius: 14px;
+    background: touch.pressed ? Palette.surface-hover : primary ? Palette.accent : Palette.surface-alt;
+    private property <color> ink: !enabled ? Palette.muted : danger ? Palette.red : primary && !touch.pressed ? Palette.accent-ink : Palette.ink;
+    HorizontalLayout {
+        alignment: center;
+        spacing: root.label == "" ? 0px : 10px;
+        if root.icon != "": Glyph { commands: root.icon; width: root.size * 1.17; y: (parent.height - self.height)/2; tint: root.ink; }
+        if root.label != "": Label { text: root.label; color: root.ink; font-size: root.size; }
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+// All task rows are one touch target. Tall radios put the value under the label.
+export component Item inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> icon;
+    callback clicked();
+    min-height: 58px;
+    background: touch.pressed ? Palette.surface-hover : Palette.surface;
+    border-radius: 13px;
+    private property <bool> stacked: self.height >= 97px && detail != "";
+    private property <length> start: icon == "" ? 22px : 68px;
+    if root.icon != "": Glyph { x: 21px; y: (parent.height - self.height)/2; commands: root.icon; tint: Palette.accent; }
+    Label {
+        x: root.start;
+        y: root.stacked ? parent.height / 2 - 32px : 0px;
+        height: root.stacked ? 33px : parent.height;
+        width: root.stacked || root.detail == "" ? parent.width - root.start - 95px : parent.width * 0.46;
+        text: root.title;
+        font-size: root.stacked ? 25px : 21px;
+    }
+    Hint {
+        x: root.start + (root.stacked ? 0px : parent.width * 0.46);
+        width: parent.width - self.x - 60px;
+        y: root.stacked ? parent.height / 2 + 2px : 0px;
+        height: root.stacked ? 32px : parent.height;
+        text: root.detail;
+        horizontal-alignment: root.stacked ? left : right;
+        font-size: root.stacked ? 20px : 18px;
+        wrap: no-wrap;
+    }
+    Glyph {
+        commands: Symbols.next;
+        width: 21px;
+        x: parent.width - 41px; y: (parent.height - self.height)/2;
+        tint: Palette.muted;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Feature inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> icon;
+    in property <image> qr;
+    in property <bool> show-qr;
+    private property <bool> stacked: self.height > 430px;
+    private property <length> art-size: show-qr ? min(self.height - 32px, stacked ? 272px : 214px) : icon == "" ? 0px : 64px;
+    background: Palette.surface;
+    border-radius: 20px;
+    art := Rectangle {
+        x: root.stacked ? (parent.width - self.width)/2 : 22px;
+        y: root.stacked ? (parent.height - self.height - 175px)/2 : (parent.height - self.height)/2;
+        width: root.art-size; height: self.width;
+        background: root.show-qr ? white : transparent;
+        if root.show-qr: Image { width: 100%; height: 100%; source: root.qr; image-fit: contain; image-rendering: pixelated; }
+        if !root.show-qr && root.icon != "": Glyph { commands: root.icon; width: parent.width; stroke-width: 3px; }
+    }
+    VerticalLayout {
+        alignment: center;
+        x: root.stacked || root.art-size == 0px ? 28px : art.x + art.width + 26px;
+        width: parent.width - self.x - 28px;
+        y: root.stacked ? art.y + art.height + 20px : 0px;
+        height: root.stacked ? 155px : parent.height;
+        spacing: 14px;
+        Label { text: root.title; font-size: root.stacked ? 34px : 29px; }
+        Hint { text: root.detail; font-size: root.stacked ? 23px : 20px; }
+    }
+}
+
+export component Metric inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    background: Palette.surface;
+    border-radius: 14px;
+    VerticalLayout {
+        alignment: center;
+        spacing: 7px;
+        Hint { text: root.label; horizontal-alignment: center; }
+        Label { text: root.value; horizontal-alignment: center; font-size: 26px; }
+    }
+}

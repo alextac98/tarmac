@@ -406,7 +406,7 @@ class MultiJetSim:
                 "connected": True,
                 "state": "connected",
                 "adapter_mac": "00:1D:A5:04:51:44",
-                "adapter_name": "IOS-Vlink (Simulateur)",
+                "adapter_name": "IOS-Vlink (Simulator)",
                 "transport": "ble",
                 "elm_version": "ELM327 v2.3 (Vgate Sim)",
                 "protocol": "AUTO, ISO 15765-4 (CAN 11/500)",

@@ -1,0 +1,181 @@
+import {Palette, Symbols, Label, Hint, Glyph} from "controls.slint";
+
+export component Scenery inherits Rectangle {
+    in property <bool> tall;
+    in property <bool> day;
+    in property <bool> trip;
+    clip: true;
+    background: Palette.bg;
+    Image {
+        x: root.tall ? -0.46 * parent.width : 0px;
+        width: parent.width - self.x;
+        y: root.tall ? parent.height * 0.21 : 0px;
+        height: parent.height - self.y;
+        source: root.day ? @image-url("day.png") : @image-url("night.png");
+        image-fit: root.trip ? cover : fill;
+        horizontal-alignment: root.trip ? right : center;
+        vertical-alignment: top;
+    }
+    Rectangle {
+        background: root.day
+            ? @linear-gradient(90deg, #f4f9faff 0%, #f1f7f8ee 21%, #f1f7f8a8 35%, #f1f7f800 63%)
+            : @linear-gradient(90deg, #080f1dff 0%, #091320ef 19%, #091524aa 35%, #09152600 63%);
+        opacity: root.tall && !root.trip ? 0.37 : 1;
+    }
+    if root.tall: Rectangle {
+        private property <color> sky: root.trip ? Palette.bg : root.day ? #e9f6fc : #0b1425;
+        background: root.day
+            ? @linear-gradient(180deg, self.sky 0%, #dfedf8 22%, #dfedf899 36%, #dfedf800 53%, Palette.bg.with-alpha(0) 75%, Palette.bg 100%)
+            : @linear-gradient(180deg, self.sky 0%, #111d33 22%, #111c3277 37%, #111c3200 53%, Palette.bg.with-alpha(0) 75%, Palette.bg 100%);
+    }
+    if !root.tall: Rectangle {
+        background: root.day ? @linear-gradient(180deg, #e2f7ffee, #e2f7ff00 32%)
+            : @linear-gradient(180deg, #08101f99, #08101f00 25%);
+    }
+    if root.trip && !root.tall: Rectangle {
+        y: parent.height - self.height;
+        height: parent.height * 0.23;
+        background: @linear-gradient(180deg, Palette.bg.with-alpha(0), Palette.bg);
+    }
+}
+
+component DockButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> locked;
+    callback clicked();
+    private property <bool> tall: self.height > 136px;
+    background: touch.pressed ? Palette.surface-hover : Palette.bg;
+    Glyph {
+        x: root.tall ? (parent.width - self.width)/2 : 30px;
+        y: root.tall ? 21px : (parent.height - self.height)/2;
+        width: root.tall ? 36px : 31px;
+        tint: root.locked ? Palette.muted : Palette.accent;
+        commands: root.locked ? Symbols.lock : root.icon;
+    }
+    VerticalLayout {
+        x: root.tall ? 0px : 78px;
+        width: parent.width - self.x - (root.tall ? 0px : 8px);
+        y: root.tall ? 52px : 0px;
+        height: parent.height - self.y;
+        spacing: 4px;
+        alignment: center;
+        Label {
+            text: root.title;
+            font-size: root.tall ? 24px : 21px;
+            horizontal-alignment: root.tall ? center : left;
+            color: root.locked ? Palette.muted : Palette.ink;
+        }
+        Hint {
+            text: root.locked ? "When parked" : root.detail;
+            font-size: root.tall ? 19px : 16px;
+            horizontal-alignment: root.tall ? center : left;
+            wrap: no-wrap;
+        }
+    }
+    touch := TouchArea { enabled: !root.locked; clicked => { root.clicked(); } }
+}
+
+export component Home inherits Rectangle {
+    in property <bool> day;
+    in property <bool> moving;
+    in property <string> status;
+    in property <string> action;
+    in property <string> action-icon;
+    in property <string> clock;
+    in property <string> period;
+    in property <string> date;
+    in property <string> notice;
+    in property <string> trip;
+    in property <string> appearance;
+    in property <bool> obd-connected;
+    in property <image> logo;
+    in property <bool> custom-logo;
+    callback launch();
+    callback open(string);
+
+    private property <bool> tall: self.height >= 720px;
+    private property <length> edge: tall ? 44px : 38px;
+    private property <length> dock-height: tall ? 162px : self.height > 560px ? 124px : 108px;
+    hero := Scenery {
+        y: 0px;
+        width: 100%;
+        height: parent.height - root.dock-height;
+        day: root.day;
+        tall: root.tall;
+
+        HorizontalLayout {
+            x: root.edge; y: root.tall ? 38px : 23px;
+            width: parent.width - 2 * root.edge; height: 38px;
+            spacing: 11px;
+            if !root.custom-logo: Path {
+                width: 30px; height: 27px; y: 5px;
+                viewbox-width: 30; viewbox-height: 27; fill: Palette.accent;
+                fill-rule: evenodd;
+                commands: "M1 1h28v6H18.3L23 26H7l4.7-19H1ZM14.7 8h.6l.2 3h-1Zm-.4 5h1.4l.3 4h-2Zm-.5 7h2.4l.4 6h-3.2Z";
+            }
+            if root.custom-logo: Image { width: 38px; height: 38px; source: root.logo; image-fit: contain; }
+            Label { text: "Tarmac"; font-size: root.tall ? 29px : 25px; font-weight: 700; }
+            Rectangle { horizontal-stretch: 1; }
+            Glyph { commands: Symbols.phone; y: 8px; width: 22px; }
+            Label { text: root.status; font-size: root.tall ? 22px : 18px; }
+        }
+
+        time := HorizontalLayout {
+            x: root.edge - 3px;
+            y: root.tall ? 104px : (launch.y - 132px + 48px) / 2;
+            height: root.tall ? 134px : 110px;
+            alignment: start;
+            spacing: 11px;
+            // Keep the clock and meridiem on a shared baseline.
+            if root.clock == "": Label { text: "Welcome"; font-size: 56px; font-weight: 400; }
+            if root.clock != "" && !root.tall: Label { text: root.clock; font-size: 96px; letter-spacing: -3px; font-weight: 400; }
+            if root.clock != "" && root.tall: Label { text: root.clock; font-size: 116px; letter-spacing: -3px; font-weight: 400; }
+            Label { text: root.period; y: parent.height - 52px; height: 40px; font-size: 27px; }
+        }
+        Label {
+            x: root.edge; y: time.y + time.height;
+            width: root.tall ? parent.width - root.edge * 2 : parent.width * 0.52;
+            height: 36px; font-size: root.tall ? 27px : 22px;
+            font-weight: 400; text: root.notice != "" ? root.notice : root.date;
+        }
+        launch := Rectangle {
+            x: root.edge;
+            y: parent.height - self.height - (root.tall ? 40px : 31px);
+            width: root.tall ? parent.width - 2 * root.edge : 318px;
+            height: root.tall ? 84px : 68px;
+            background: launch-touch.pressed ? Palette.surface-hover : Palette.accent;
+            border-radius: 16px;
+            private property <color> ink: launch-touch.pressed ? Palette.ink : Palette.accent-ink;
+            HorizontalLayout {
+                padding-left: 22px; padding-right: 22px; spacing: 14px;
+                Glyph { width: 29px; y: (parent.height - self.height)/2; commands: root.action-icon; tint: launch.ink; }
+                Label { text: root.action; font-size: root.tall ? 26px : 21px; color: launch.ink; horizontal-stretch: 1; }
+                Glyph { width: 24px; y: (parent.height - self.height)/2; commands: root.action-icon == Symbols.cast ? Symbols.launch : Symbols.next; tint: launch.ink; }
+            }
+            launch-touch := TouchArea { clicked => { root.launch(); } }
+        }
+    }
+    HorizontalLayout {
+        y: hero.height;
+        height: root.dock-height;
+        DockButton { icon: Symbols.route; title: "This trip"; detail: root.trip; clicked => { root.open("trip"); } }
+        DockButton {
+            icon: root.obd-connected ? Symbols.gauge : root.day ? Symbols.sun : Symbols.moon;
+            title: root.obd-connected ? "Gauges" : "Display";
+            detail: root.obd-connected ? "OBD-II connected" : root.appearance;
+            locked: root.moving && !root.obd-connected;
+            clicked => { root.open(root.obd-connected ? "perf" : "display"); }
+        }
+        DockButton { icon: Symbols.gear; title: "Settings"; detail: "Device & help"; locked: root.moving; clicked => { root.open("settings"); } }
+    }
+    Rectangle { y: hero.height; height: 1px; background: Palette.border; }
+    for index in 2: Rectangle {
+        x: parent.width / 3 * (index + 1);
+        y: hero.height + root.dock-height * 0.25;
+        height: root.dock-height * 0.5;
+        width: 1px;
+        background: Palette.border;
+    }
+}

@@ -1,7 +1,7 @@
 //! Dashboard settings persistence, live vehicle/Pi telemetry, and CarPlay lifecycle control.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
@@ -11,6 +11,9 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
+
+mod recovery;
+mod station;
 
 pub use tarmac_config::display::DisplayGeometry;
 use tarmac_config::lighting::{Lighting, SOLAR_FILE};
@@ -48,6 +51,7 @@ pub struct Telemetry {
 #[derive(Clone, Debug)]
 pub struct ObdHud {
     pub connected: bool,
+    pub simulated: bool,
     pub dpf_regen: bool,
     pub status: String,
     pub rpm: String,
@@ -59,6 +63,10 @@ pub struct ObdHud {
     pub boost: String,
     pub boost_ratio: f32,
     pub coolant: String,
+    pub coolant_f: f32,
+    pub secondary_temp_f: Option<f64>,
+    pub intake_temp: bool,
+    pub battery_v: f32,
     pub fuel: String,
     pub fuel_ratio: f32,
     pub battery: String,
@@ -75,6 +83,7 @@ pub struct PerfHud {
     pub shift_urgent: bool,    // true when near redline or over cold-engine limit
     pub shift_reason: String,  // "COLD" | "ECO" | "SPORT" | "LOW RPM" | ""
     pub speed_num: String,
+    pub speed_mph: f32,
     pub power_hp: String,
     pub torque_lb_ft: String,
     pub pedal_pct: String,
@@ -99,9 +108,6 @@ pub struct PerfHud {
     pub avg_mpg: String,
     pub range_miles: String,
     pub eco_score: String,
-    pub trip_active: bool,
-    pub trip_dist: String,
-    pub trip_dur: String,
     pub dpf_soot: String,
     pub dpf_temp: String,
     pub rail_psi: String,
@@ -131,7 +137,7 @@ struct AlertMonitor {
     last_low_batt_at: Option<Instant>,
     known_dtcs: BTreeSet<String>,
     dtc_ready: bool,
-    clock_cache: Option<(String, Instant)>,
+
 }
 
 #[derive(Debug)]
@@ -208,79 +214,45 @@ fn format_thousands(n: i64) -> String {
     out
 }
 
-fn json_num(text: &str, key: &str) -> Option<f64> {
-    let needle = format!("\"{key}\":");
-    let start = text.find(&needle)? + needle.len();
-    let rest = text[start..].trim_start();
-    if rest.starts_with("null") {
-        return None;
-    }
-    let end = rest
-        .find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-')
-        .unwrap_or(rest.len());
-    rest[..end].parse::<f64>().ok()
-}
-
-fn json_str<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    let needle = format!("\"{key}\":");
-    let start = text.find(&needle)? + needle.len();
-    let rest = text[start..].trim_start();
-    let rest = rest.strip_prefix('"')?;
-    let end = rest.find('"')?;
-    Some(&rest[..end])
-}
-
-fn json_bool(text: &str, key: &str) -> bool {
-    let needle = format!("\"{key}\":");
-    let Some(pos) = text.find(&needle) else {
-        return false;
-    };
-    text[pos + needle.len()..].trim_start().starts_with("true")
-}
-
-fn extract_trip_num(text: &str, key: &str) -> Option<f64> {
-    let start = text.find("\"active_trip\":")?;
-    let sub = &text[start..];
-    let end = sub.find('}')?;
-    json_num(&sub[..=end], key)
-}
-
-fn extract_dtc_codes(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let Some(pos) = text.find("\"dtcs\":") else {
-        return out;
-    };
-    let rest = &text[pos + 7..];
-    let Some(lb) = rest.find('[') else { return out; };
-    let after = &rest[lb + 1..];
-    let Some(rb) = after.find(']') else { return out; };
-    let mut slice = &after[..rb];
-    while let Some(cpos) = slice.find("\"code\":") {
-        let after_code = slice[cpos + 7..].trim_start();
-        if let Some(stripped) = after_code.strip_prefix('"') {
-            if let Some(q) = stripped.find('"') {
-                let code = stripped[..q].trim().to_ascii_uppercase();
-                if !code.is_empty() && !out.contains(&code) {
-                    out.push(code);
+fn extract_dtc_codes(sample: &serde_json::Value) -> Vec<String> {
+    let mut codes = Vec::new();
+    if let Some(entries) = sample["dtcs"].as_array() {
+        for entry in entries {
+            if let Some(code) = entry["code"].as_str() {
+                let code = code.trim().to_ascii_uppercase();
+                if !code.is_empty() && !codes.contains(&code) {
+                    codes.push(code);
                 }
-                slice = &stripped[q + 1..];
-                continue;
             }
         }
-        break;
     }
-    out
+    codes
 }
 
 pub use tarmac_config::describe_dtc;
 
+pub struct TripHud {
+    pub active: bool,
+    pub distance: String,
+    pub duration: String,
+    pub speed: String,
+    pub reminder: String,
+}
+
 pub struct DashboardController {
     pub paths: Paths,
     pub active_page: String,
-    pub perf_tab: String, // "corsa" | "voyage" | "sante"
+    history: Vec<String>,
+    pub break_minutes: u32,
+    break_trip: Option<String>,
+    pub perf_tab: String, // "records" | "voyage" | "estimates" | "sante"
     pub dtc_clear_armed: bool,
     pub diag_feedback: String,
     pub edit_target: String,
+    original_name: String,
+    pub station_saved: Option<bool>,
+    station_ssid: String,
+    pub symbols: bool,
     pub draft: String,
     pub shift: bool,
     pub notice: String,
@@ -290,8 +262,11 @@ pub struct DashboardController {
     auto_started_key: Option<(u64, i64, i64)>,
     auto_start_pending: Option<((u64, i64, i64), Instant)>,
     control_sock: Option<UnixDatagram>,
+    preview_touch: recovery::PreviewTouch,
     pub(crate) pairing_socket: Option<UnixStream>,
+    last_obd_sample: Cell<Option<(u64, i64, i64)>>,
     perf: RefCell<PerfTracker>,
+    simulated_perf: RefCell<PerfTracker>,
     alerts: RefCell<AlertMonitor>,
     pub dry_run: bool,
 }
@@ -306,10 +281,17 @@ impl DashboardController {
         Self {
             paths,
             active_page: "home".into(),
-            perf_tab: "corsa".into(),
+            history: Vec::new(),
+            break_minutes: 0,
+            break_trip: None,
+            perf_tab: "voyage".into(),
             dtc_clear_armed: false,
             diag_feedback: String::new(),
             edit_target: "wifi".into(),
+            original_name: String::new(),
+            station_saved: dry_run.then_some(false),
+            station_ssid: String::new(),
+            symbols: false,
             draft: String::new(),
             shift: false,
             notice: String::new(),
@@ -319,15 +301,256 @@ impl DashboardController {
             auto_started_key: None,
             auto_start_pending: None,
             control_sock,
+            preview_touch: recovery::PreviewTouch::default(),
             pairing_socket: None,
+            last_obd_sample: Cell::new(None),
             perf: RefCell::new(PerfTracker::default()),
+            simulated_perf: RefCell::new(PerfTracker::default()),
             alerts: RefCell::new(AlertMonitor::default()),
             dry_run,
         }
     }
 
+    pub fn settings_section(page: &str) -> bool {
+        matches!(page, "settings" | "display" | "touch" | "network" | "help" | "system")
+    }
+
+    pub fn opens_section(&self, destination: &str) -> bool {
+        Self::settings_section(destination) && !self.history.iter().any(|page| page == destination)
+    }
+
+    pub fn navigate(&mut self, destination: &str) {
+        self.cancel_preview_actions();
+        // Both shortcuts always open the instruments, even after a diagnostic session.
+        if destination == "perf" {
+            self.perf_tab = "voyage".into();
+        }
+        if self.active_page == "keyboard" {
+            self.draft = String::new();
+            self.station_ssid = String::new();
+            self.symbols = false;
+            self.edit_target = "wifi".into();
+        }
+        self.cancel_pending_auto_start();
+        self.notice.clear();
+        self.dtc_clear_armed = false;
+        self.diag_feedback.clear();
+        self.pairing_socket = None;
+        if destination == "home" {
+            self.history.clear();
+            self.active_page = "home".into();
+        } else if destination == "back" {
+            self.active_page = self.history.pop().unwrap_or_else(|| "home".into());
+        } else if let Some(index) = self.history.iter().position(|page| page == destination) {
+            self.history.truncate(index);
+            self.active_page = destination.to_owned();
+        } else if Self::settings_section(destination)
+            && let Some(index) = self.history.iter().position(|page| Self::settings_section(page))
+        {
+            // A shortcut from a task (such as picture recovery) switches tabs too.
+            self.history.truncate(index);
+            self.active_page = destination.to_owned();
+        } else if Self::settings_section(destination) && Self::settings_section(&self.active_page) {
+            self.active_page = destination.to_owned();
+        } else if destination != self.active_page {
+            self.history.push(std::mem::replace(&mut self.active_page, destination.to_owned()));
+        }
+        self.leave_disconnected_obd();
+        self.refresh_station();
+    }
+
+    pub fn phone_section(&self) -> &'static str {
+        match self.history.iter().rev().find(|page| page.as_str() != "join").map(String::as_str) {
+            Some("icons") => "#icon",
+            Some("picture") => "#picture",
+            Some("touch" | "calibrate" | "mapping") => "#touch",
+            Some("updates") => "#updates",
+            Some("consent") => "#access",
+            _ => "",
+        }
+    }
+
+    pub fn page_title(&self) -> &'static str {
+        match self.active_page.as_str() {
+            page if Self::settings_section(page) => "Settings",
+            "layout" => "CarPlay layout",
+            "profile" => "Forget layout",
+            "hide-app" => "CarPlay app",
+            "icons" => "App icon",
+            "reset" => "Reset settings",
+            "station" | "forget-station" => "Maintenance Wi-Fi",
+            "keyboard" if self.edit_target == "ssid" => "Network name",
+            "keyboard" if self.edit_target == "password" => "Wi-Fi password",
+            "keyboard" if self.edit_target == "app" => "CarPlay app name",
+            "keyboard" if self.edit_target == "wifi" => "Hotspot name",
+            "keyboard" => "Bluetooth name",
+            "join" | "web" => "Phone settings",
+            "consent" | "trust" => "Trust a browser",
+            "forget" => "Revoke access",
+            "connection" | "restart" => "Connection help",
+            "picture" => "Picture recovery",
+            "mapping" => "Touch mapping",
+            "calibrate" | "clear-touch" => "Touch calibration",
+            "updates" => "Software updates",
+            "trip" => "This trip",
+            "perf" => "Vehicle",
+            _ => "Tarmac",
+        }
+    }
+
+    pub fn pending_start(&self) -> bool {
+        self.auto_start_pending.is_some()
+    }
+
+    pub fn resumable(&self) -> bool {
+        self.paths.bridge.join("video.sock.resumable").is_file()
+            && !self.paths.bridge.join("video.sock.airplay").exists()
+    }
+
+    pub fn private_drive(&self) -> bool {
+        self.paths.bridge.join("private-drive").is_file()
+    }
+
+    pub fn set_private_drive(&mut self, enabled: bool) {
+        if self.moving() { return; }
+        let marker = self.paths.bridge.join("private-drive");
+        let result = if enabled {
+            atomic_write(&marker, b"1", false)
+        } else {
+            fs::remove_file(&marker)
+        };
+        if result.is_ok() {
+            self.set_break(0);
+            self.notice.clear();
+        } else {
+            self.notice = "Could not change trip recording.".into();
+        }
+    }
+
+    fn read_snapshot(&self) -> Option<(fs::Metadata, serde_json::Value)> {
+        // The worker replaces obd.json atomically. Read the timestamp and
+        // values from the same open file even if the next sample arrives.
+        let file = fs::File::open(self.paths.bridge.join("obd.json")).ok()?;
+        let meta = file.metadata().ok()?;
+        if meta.modified().ok()?.elapsed().ok()? > Duration::from_secs(12) {
+            return None;
+        }
+        let sample = serde_json::from_str(&std::io::read_to_string(file).ok()?).ok()?;
+        Some((meta, sample))
+    }
+
+    fn snapshot(&self) -> Option<serde_json::Value> {
+        self.read_snapshot().map(|(_, sample)| sample)
+    }
+
+    // Background polling and a UI refresh can see the same reading. Advance
+    // timers and smooth G-force just once, even when Home never repaints.
+    fn performance_sample(&self) -> serde_json::Value {
+        let (key, sample) = match self.read_snapshot() {
+            Some((m, sample)) => (Some((m.ino(), m.mtime(), m.mtime_nsec())), sample),
+            None => (None, serde_json::Value::Null),
+        };
+        if self.last_obd_sample.replace(key) != key {
+            self.record_performance(&sample);
+        }
+        sample
+    }
+
+    pub fn gps_available(&self) -> bool {
+        self.snapshot().is_some_and(|s| s["gps"].is_object())
+    }
+
+    pub fn moving(&self) -> bool {
+        if self.paths.bridge.join("video.sock.moving").exists() {
+            return true;
+        }
+        // The preview's simulated gauges are for inspection while parked.
+        !self.dry_run && self.snapshot().is_some_and(|s| {
+            tarmac_config::vehicle_moving(
+                s["connected"] == true, s["speed_kmh"].as_f64(), s["gps"]["speed_kmh"].as_f64(),
+            )
+        })
+    }
+
+    pub fn restrict_setup(&mut self) -> bool {
+        // The live instruments are read-only. Leave all other vehicle tools
+        // as soon as the radio, GPS or OBD reports movement.
+        if self.active_page == "perf" {
+            if self.perf_tab != "voyage" && self.moving() {
+                self.perf_tab = "voyage".into();
+                self.dtc_clear_armed = false;
+                self.diag_feedback.clear();
+                return true;
+            }
+            return false;
+        }
+        let editing_network = self.active_page == "keyboard"
+            && matches!(self.edit_target.as_str(), "ssid" | "password");
+        if (!matches!(self.active_page.as_str(), "home" | "trip") && self.moving())
+            || (editing_network && !self.dry_run && (!self.paths.bridge.join("video.sock.display").exists()
+                || self.maintenance_active()))
+        {
+            self.navigate("home");
+            self.draft.clear();
+            return true;
+        }
+        false
+    }
+
+    pub fn set_break(&mut self, minutes: u32) {
+        if minutes != 0 && (self.moving() || self.private_drive()) { return; }
+        self.break_minutes = minutes;
+        self.break_trip = None;
+        self.update_break();
+    }
+
+    pub fn update_break(&mut self) {
+        if self.break_minutes == 0 { return; }
+        let Some(snapshot) = self.snapshot() else { return; };
+        let trip = snapshot["active_trip"]["id"].as_str();
+        if self.break_trip.is_some() && self.break_trip.as_deref() != trip {
+            self.break_minutes = 0;
+        }
+        self.break_trip = trip.map(str::to_owned);
+    }
+
+    pub fn trip_hud(&self) -> TripHud {
+        let snapshot = self.snapshot().unwrap_or_default();
+        let trip = &snapshot["active_trip"];
+        let speed = trip["avg_speed_kmh"].as_f64()
+            .map(|v| format!("   ·   {:.0} mph avg", miles(v)))
+            .unwrap_or_default();
+        let elapsed = trip["duration_s"].as_u64().unwrap_or(0) / 60;
+        let reminder = if self.break_minutes == 0 {
+            "Break reminder".to_owned()
+        } else if elapsed >= u64::from(self.break_minutes) {
+            "Break due".to_owned()
+        } else {
+            format!("{} min to break", u64::from(self.break_minutes) - elapsed)
+        };
+        TripHud {
+            active: trip.is_object() && !self.private_drive(),
+            distance: trip["distance_km"].as_f64()
+                .map(|v| format!("{:.1} mi", miles(v)))
+                .unwrap_or_else(|| "—".into()),
+            duration: if elapsed >= 60 {
+                format!("{}h{:02}", elapsed / 60, elapsed % 60)
+            } else {
+                format!("{elapsed} min")
+            },
+            speed,
+            reminder,
+        }
+    }
+
+    fn performance(&self, sample: &serde_json::Value) -> &RefCell<PerfTracker> {
+        if sample["transport"] == "sim" { &self.simulated_perf } else { &self.perf }
+    }
+
     pub fn reset_perf(&self) {
-        *self.perf.borrow_mut() = PerfTracker::default();
+        if let Some(sample) = self.snapshot() {
+            *self.performance(&sample).borrow_mut() = PerfTracker::default();
+        }
     }
 
     pub fn fuel_type(&self) -> String {
@@ -402,60 +625,55 @@ impl DashboardController {
             .unwrap_or_default()
     }
 
-    pub fn obd_hud(&self) -> ObdHud {
-        let Some(raw) = Self::read_trimmed(&self.paths.bridge.join("obd.json")) else {
-            return ObdHud {
-                connected: false,
-                dpf_regen: false,
-                status: "Pair in Tarmac settings".into(),
-                rpm: "—".into(),
-                rpm_ratio: 0.0,
-                speed: "—".into(),
-                gear: "—".into(),
-                shift_hint: String::new(),
-                power_torque: "—".into(),
-                boost: "—".into(),
-                boost_ratio: 0.0,
-                coolant: "—".into(),
-                fuel: "—".into(),
-                fuel_ratio: 0.0,
-                battery: "—".into(),
-                consumption: "—".into(),
-                rail_egr: "—".into(),
-                dtc_summary: "No codes".into(),
-            };
-        };
-        let connected = json_bool(&raw, "connected");
-        let dpf_regen = json_bool(&raw, "dpf_regen_active");
-        let state = json_str(&raw, "state").unwrap_or("disconnected");
-        let status = if dpf_regen {
-            "DPF regeneration in progress".into()
-        } else if connected {
-            json_str(&raw, "adapter_name")
-                .unwrap_or("OBD connected")
+    // Read both groups from the same sample. The receiver may replace the
+    // snapshot while a frame is being prepared. Only top-level PIDs drive
+    // the dials, even if the file also has GPS speed and trip statistics.
+    pub fn vehicle_hud(&self) -> (ObdHud, PerfHud) {
+        let sample = self.performance_sample();
+        let codes = extract_dtc_codes(&sample);
+        let fuel_type = self.fuel_type();
+        (
+            Self::obd_hud(&sample, &fuel_type, codes.len()),
+            self.perf_hud(&sample, fuel_type, codes),
+        )
+    }
+
+    fn obd_hud(sample: &serde_json::Value, ft: &str, dtc_count: usize) -> ObdHud {
+        let connected = sample["connected"] == true;
+        let dpf_regen = sample["dpf_regen_active"] == true;
+        let state = sample["state"].as_str().unwrap_or("disconnected");
+        let status = if connected {
+            sample["adapter_name"].as_str()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or("OBD-II connected")
                 .to_string()
         } else if state == "connecting" || state == "reconnecting" {
             "Connecting to OBD…".into()
         } else {
             "Pair in Tarmac settings".into()
         };
-        let rpm_val = json_num(&raw, "rpm");
-        let speed_val = json_num(&raw, "speed_kmh");
-        let boost_val = json_num(&raw, "boost_bar");
-        let fuel_val = json_num(&raw, "fuel_level_pct");
-        let hp_val = json_num(&raw, "power_hp");
-        let nm_val = json_num(&raw, "torque_nm");
-        let rail_val = json_num(&raw, "rail_bar");
-        let egr_val = json_num(&raw, "egr_pct");
-        let lam_val = json_num(&raw, "lambda");
-        let dpf_temp = json_num(&raw, "dpf_temp_c");
-        let gear_str = json_str(&raw, "gear").unwrap_or("—").to_string();
-        let gear_num = gear_str.parse::<u8>().ok();
-        let pedal_val = json_num(&raw, "pedal_pct").or_else(|| json_num(&raw, "throttle_pct"));
-        let coolant_val = json_num(&raw, "coolant_c");
-        let ft = self.fuel_type();
+        let rpm_val = sample["rpm"].as_f64();
+        let speed_val = sample["speed_kmh"].as_f64();
+        let boost_val = sample["boost_bar"].as_f64();
+        let fuel_val = sample["fuel_level_pct"].as_f64();
+        let battery = sample["battery_v"].as_f64();
+        let oil = sample["oil_c"].as_f64();
+        let intake = sample["intake_c"].as_f64();
+        let hp_val = sample["power_hp"].as_f64();
+        let nm_val = sample["torque_nm"].as_f64();
+        let rail_val = sample["rail_bar"].as_f64();
+        let egr_val = sample["egr_pct"].as_f64();
+        let lam_val = sample["lambda"].as_f64();
+        let dpf_temp = sample["dpf_temp_c"].as_f64();
+        // The receiver estimates gears 1–6 by speed/RPM ratio. Its "N" at
+        // low speed cannot tell neutral from a car stopped in drive or park.
+        let gear_num = sample["gear"].as_str()
+            .and_then(|g| g.parse::<u8>().ok())
+            .filter(|g| (1..=6).contains(g));
+        let pedal_val = sample["pedal_pct"].as_f64().or_else(|| sample["throttle_pct"].as_f64());
+        let coolant_val = sample["coolant_c"].as_f64();
         let max_rpm = if ft == "petrol" { 7000.0 } else { 5000.0 };
-        let (shift_hint, _, _) = Self::compute_shift(&ft, gear_num, rpm_val, speed_val, pedal_val, coolant_val);
+        let (shift_hint, _, _) = Self::compute_shift(ft, gear_num, rpm_val, speed_val, pedal_val, coolant_val);
 
         let power_torque = match (hp_val, nm_val) {
             (Some(hp), Some(nm)) => format!("{:.0} hp · {:.0} lb-ft", hp, pound_feet(nm)),
@@ -468,16 +686,9 @@ impl DashboardController {
             (None, Some(e)) => format!("EGR {:.0} %", e),
             (None, None) => "OBD-II".into(),
         };
-        let dtc_count = raw
-            .find("\"dtcs\":[")
-            .map(|i| {
-                let slice = &raw[i + 8..];
-                let end = slice.find(']').unwrap_or(0);
-                slice[..end].matches("\"code\"").count()
-            })
-            .unwrap_or(0);
         ObdHud {
             connected,
+            simulated: sample["transport"] == "sim",
             dpf_regen,
             status,
             rpm: rpm_val
@@ -489,7 +700,7 @@ impl DashboardController {
             speed: speed_val
                 .map(|v| format!("{:.0} mph", miles(v)))
                 .unwrap_or_else(|| "—".into()),
-            gear: gear_str,
+            gear: gear_num.map_or_else(|| "—".into(), |gear| gear.to_string()),
             shift_hint,
             power_torque,
             boost: boost_val
@@ -498,7 +709,11 @@ impl DashboardController {
             boost_ratio: boost_val
                 .map(|v| ((v as f32 + 0.2) / 1.8).clamp(0.0, 1.0))
                 .unwrap_or(0.0),
-            coolant: json_num(&raw, "coolant_c")
+            coolant_f: coolant_val.map(fahrenheit).unwrap_or_default() as f32,
+            secondary_temp_f: oil.or(intake).map(fahrenheit),
+            intake_temp: oil.is_none() && intake.is_some(),
+            battery_v: battery.unwrap_or_default() as f32,
+            coolant: coolant_val
                 .map(|v| format!("{:.0} °F", fahrenheit(v)))
                 .unwrap_or_else(|| "—".into()),
             fuel: fuel_val
@@ -507,10 +722,10 @@ impl DashboardController {
             fuel_ratio: fuel_val
                 .map(|v| (v as f32 / 100.0).clamp(0.0, 1.0))
                 .unwrap_or(0.0),
-            battery: json_num(&raw, "battery_v")
+            battery: battery
                 .map(|v| format!("{:.1} V", v))
                 .unwrap_or_else(|| "—".into()),
-            consumption: json_num(&raw, "fuel_l_per_100km")
+            consumption: sample["fuel_l_per_100km"].as_f64()
                 .and_then(us_mpg)
                 .map(|v| format!("{:.1}", v))
                 .unwrap_or_else(|| "—".into()),
@@ -528,30 +743,20 @@ impl DashboardController {
         }
     }
 
-    pub fn perf_hud(&self) -> PerfHud {
-        let raw = Self::read_trimmed(&self.paths.bridge.join("obd.json")).unwrap_or_default();
-        let connected = json_bool(&raw, "connected");
-        let rpm_val = if connected { json_num(&raw, "rpm") } else { None };
-        let speed_val = if connected { json_num(&raw, "speed_kmh") } else { None };
-        let hp_val = if connected { json_num(&raw, "power_hp") } else { None };
-        let nm_val = if connected { json_num(&raw, "torque_nm") } else { None };
-        let pedal_val = if connected {
-            json_num(&raw, "pedal_pct").or_else(|| json_num(&raw, "throttle_pct"))
-        } else {
-            None
-        };
-        let coolant_val = if connected { json_num(&raw, "coolant_c") } else { None };
-        let json_g_lon = if connected { json_num(&raw, "g_lon") } else { None };
-        let json_g_lat = if connected { json_num(&raw, "g_lat") } else { None };
+    fn record_performance(&self, sample: &serde_json::Value) {
+        let connected = sample["connected"] == true;
+        let speed_val = if connected { sample["speed_kmh"].as_f64() } else { None };
+        let json_g_lon = if connected { sample["g_lon"].as_f64() } else { None };
+        let json_g_lat = if connected { sample["g_lat"].as_f64() } else { None };
 
-        let mut p = self.perf.borrow_mut();
+        let mut p = self.performance(sample).borrow_mut();
         let now = Instant::now();
         let spd = speed_val.unwrap_or(0.0).max(0.0);
 
         // Longitudinal & lateral G-force (direct from OBD/sim JSON, or derived from speed delta)
         if let Some(gl) = json_g_lon {
             p.smooth_g_lon = p.smooth_g_lon * 0.25 + gl.clamp(-1.5, 1.5) * 0.75;
-        } else if let Some(prev_t) = p.last_sample_at {
+        } else if let (Some(prev_t), Some(_)) = (p.last_sample_at, speed_val) {
             let dt = now.saturating_duration_since(prev_t).as_secs_f64();
             if dt >= 0.06 && dt <= 2.5 {
                 let dv_ms = (spd - p.last_speed_kmh) / 3.6;
@@ -573,10 +778,12 @@ impl DashboardController {
         if p.smooth_g_lon.abs() < 0.015 { p.smooth_g_lon = 0.0; }
         if p.smooth_g_lat.abs() < 0.015 { p.smooth_g_lat = 0.0; }
 
-        p.last_sample_at = Some(now);
+        // Missing speed breaks the derivative. Reconnecting at highway speed
+        // must not register acceleration from an assumed standstill.
+        p.last_sample_at = speed_val.map(|_| now);
         p.last_speed_kmh = spd;
 
-        let g_total = (p.smooth_g_lon * p.smooth_g_lon + p.smooth_g_lat * p.smooth_g_lat).sqrt();
+        let g_total = p.smooth_g_lon.hypot(p.smooth_g_lat);
         if g_total > p.g_peak {
             p.g_peak = g_total;
         }
@@ -585,7 +792,10 @@ impl DashboardController {
         }
 
         // Launch timers: 0-50 & 0-100 km/h
-        if spd <= 1.5 {
+        if speed_val.is_none() {
+            p.launch_armed = false;
+            p.launch_start = None;
+        } else if spd <= 1.5 {
             p.launch_armed = true;
             p.launch_start = None;
             p.run_0_50_done = false;
@@ -615,7 +825,10 @@ impl DashboardController {
         }
 
         // Reprise timer: 80-120 km/h
-        if spd <= 78.0 {
+        if speed_val.is_none() {
+            p.reprise_armed = false;
+            p.reprise_start = None;
+        } else if spd <= 78.0 {
             p.reprise_armed = true;
             p.reprise_start = None;
         } else if p.reprise_armed && p.reprise_start.is_none() && spd >= 80.0 && spd < 88.0 {
@@ -633,7 +846,24 @@ impl DashboardController {
                 p.reprise_armed = false;
             }
         }
+    }
 
+    fn perf_hud(&self, sample: &serde_json::Value, ft: String, codes: Vec<String>) -> PerfHud {
+        let connected = sample["connected"] == true;
+        let rpm_val = if connected { sample["rpm"].as_f64() } else { None };
+        let speed_val = if connected { sample["speed_kmh"].as_f64() } else { None };
+        let hp_val = if connected { sample["power_hp"].as_f64() } else { None };
+        let nm_val = if connected { sample["torque_nm"].as_f64() } else { None };
+        let pedal_val = if connected {
+            sample["pedal_pct"].as_f64().or_else(|| sample["throttle_pct"].as_f64())
+        } else {
+            None
+        };
+        let coolant_val = if connected { sample["coolant_c"].as_f64() } else { None };
+        let p = self.performance(sample).borrow();
+        let now = Instant::now();
+        let spd = speed_val.unwrap_or(0.0).max(0.0);
+        let g_total = p.smooth_g_lon.hypot(p.smooth_g_lat);
         let launch_el = p.launch_start.map(|t0| now.saturating_duration_since(t0).as_secs_f64());
         let reprise_el = p.reprise_start.map(|t0| now.saturating_duration_since(t0).as_secs_f64());
 
@@ -676,9 +906,8 @@ impl DashboardController {
             None => (String::new(), "Coolant —".into()),
         };
 
-        let ft = self.fuel_type();
         let max_rpm = if ft == "petrol" { 7000.0 } else { 5000.0 };
-        let gear_num = json_str(&raw, "gear").and_then(|g| g.parse::<u8>().ok());
+        let gear_num = sample["gear"].as_str().and_then(|g| g.parse::<u8>().ok());
         let (_, shift_urgent, shift_reason) = Self::compute_shift(
             &ft,
             gear_num,
@@ -698,6 +927,7 @@ impl DashboardController {
                 .unwrap_or(0.0),
             shift_urgent,
             shift_reason,
+            speed_mph: miles(spd) as f32,
             speed_num: speed_val
                 .map(|v| format!("{:.0}", miles(v)))
                 .unwrap_or_else(|| "—".into()),
@@ -718,8 +948,12 @@ impl DashboardController {
             g_lon: p.smooth_g_lon as f32,
             g_lat: p.smooth_g_lat as f32,
             g_total: g_total as f32,
-            g_total_text: format!("{:.2} G", g_total),
-            g_peak_text: format!("{:.2} G", p.g_peak),
+            g_total_text: if connected && (speed_val.is_some() || sample["g_lon"].is_number() || sample["g_lat"].is_number()) {
+                format!("{g_total:.2} g")
+            } else {
+                "—".into()
+            },
+            g_peak_text: if p.g_peak > 0. { format!("{:.2} g", p.g_peak) } else { "—".into() },
             g_axes_text: format!("Lon {:+.2} · Lat {:+.2}", p.smooth_g_lon, p.smooth_g_lat),
             t_0_50,
             t_0_100,
@@ -733,22 +967,22 @@ impl DashboardController {
                 "—".into()
             },
             instant_mpg: if connected {
-                json_num(&raw, "fuel_l_per_100km")
+                sample["fuel_l_per_100km"].as_f64()
                     .and_then(us_mpg)
                     .map(|v| format!("{:.1}", v))
                     .unwrap_or_else(|| "—".into())
             } else {
                 "—".into()
             },
-            avg_mpg: extract_trip_num(&raw, "avg_l_per_100km")
+            avg_mpg: sample["active_trip"]["avg_l_per_100km"].as_f64()
                 .and_then(us_mpg)
                 .map(|v| format!("{:.1} mpg", v))
                 .unwrap_or_else(|| "—".into()),
             range_miles: if connected {
-                json_num(&raw, "fuel_level_pct")
+                sample["fuel_level_pct"].as_f64()
                     .filter(|v| *v > 0.5)
                     .map(|pct| {
-                        let avg = extract_trip_num(&raw, "avg_l_per_100km").unwrap_or(5.4).max(3.5);
+                        let avg = sample["active_trip"]["avg_l_per_100km"].as_f64().unwrap_or(5.4).max(3.5);
                         let liters = 50.0 * (pct / 100.0);
                         format!("~{:.0} mi", miles((liters / avg) * 100.0))
                     })
@@ -756,68 +990,53 @@ impl DashboardController {
             } else {
                 "—".into()
             },
-            eco_score: extract_trip_num(&raw, "eco_score")
+            eco_score: sample["active_trip"]["eco_score"].as_f64()
                 .map(|v| format!("{:.0} / 100", v))
                 .unwrap_or_else(|| "—".into()),
-            trip_active: raw.contains("\"active_trip\":{") || raw.contains("\"active_trip\": {"),
-            trip_dist: extract_trip_num(&raw, "distance_km")
-                .map(|v| format!("{:.1} mi", miles(v)))
-                .unwrap_or_else(|| "0.0 mi".into()),
-            trip_dur: extract_trip_num(&raw, "duration_s")
-                .map(|s| {
-                    let mins = (s as u64) / 60;
-                    if mins >= 60 {
-                        format!("{}h{:02}", mins / 60, mins % 60)
-                    } else {
-                        format!("{mins} min")
-                    }
-                })
-                .unwrap_or_else(|| "0 min".into()),
             dpf_soot: if connected {
-                json_num(&raw, "dpf_soot_pct")
+                sample["dpf_soot_pct"].as_f64()
                     .map(|v| format!("{:.0} %", v))
                     .unwrap_or_else(|| "—".into())
             } else {
                 "—".into()
             },
             dpf_temp: if connected {
-                json_num(&raw, "dpf_temp_c")
+                sample["dpf_temp_c"].as_f64()
                     .map(|v| format!("{:.0} °F", fahrenheit(v)))
                     .unwrap_or_else(|| "—".into())
             } else {
                 "—".into()
             },
             rail_psi: if connected {
-                json_num(&raw, "rail_bar")
+                sample["rail_bar"].as_f64()
                     .map(|v| format!("{:.0} psi", psi(v)))
                     .unwrap_or_else(|| "—".into())
             } else {
                 "—".into()
             },
             egr_pct: if connected {
-                json_num(&raw, "egr_pct")
+                sample["egr_pct"].as_f64()
                     .map(|v| format!("{:.0} %", v))
                     .unwrap_or_else(|| "—".into())
             } else {
                 "—".into()
             },
             lambda_val: if connected {
-                json_num(&raw, "lambda")
+                sample["lambda"].as_f64()
                     .map(|v| format!("{:.2}", v))
                     .unwrap_or_else(|| "—".into())
             } else {
                 "—".into()
             },
             oil_temp: if connected {
-                json_num(&raw, "oil_c")
+                sample["oil_c"].as_f64()
                     .map(|v| format!("{:.0} °F", fahrenheit(v)))
                     .unwrap_or_else(|| "—".into())
             } else {
                 "—".into()
             },
-            dtc_count: extract_dtc_codes(&raw).len() as i32,
+            dtc_count: codes.len() as i32,
             dtc_list: {
-                let codes = extract_dtc_codes(&raw);
                 if codes.is_empty() {
                     "No trouble codes reported".into()
                 } else {
@@ -832,23 +1051,29 @@ impl DashboardController {
         }
     }
 
-    pub fn clock_time(&self) -> String {
-        let mut am = self.alerts.borrow_mut();
-        if let Some((ref cached, at)) = am.clock_cache {
-            if at.elapsed() < Duration::from_secs(10) {
-                return cached.clone();
-            }
-        }
-        let formatted = Command::new("date")
-            .arg("+%H:%M")
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .filter(|s| s.len() == 5 && s.contains(':'))
-            .unwrap_or_else(|| "--:--".into());
-        am.clock_cache = Some((formatted.clone(), Instant::now()));
-        formatted
+    // A Pi can boot without a valid clock or local time zone. The receiver
+    // supplies local wall time, refreshed on each iAP2 device time update.
+    pub fn clock(&self) -> (String, String, String) {
+        let local = if self.dry_run {
+            Some(1_797_536_520)
+        } else {
+            let path = self.paths.bridge.join("video.sock.clock");
+            fs::read_to_string(&path).ok().and_then(|text| {
+                let (local, received) = text.trim().split_once(' ')?;
+                let epoch = local.parse::<i64>().ok()?;
+                let age = tarmac_config::uptime_secs()?.checked_sub(received.parse().ok()?)?;
+                (age < 86400 && (1_700_000_000..4_102_444_800).contains(&epoch))
+                    .then(|| epoch + age as i64)
+            })
+        };
+        let Some(time) = local.and_then(|s| chrono::DateTime::from_timestamp(s, 0)) else {
+            return (String::new(), String::new(), "Ready for CarPlay".into());
+        };
+        (
+            time.format("%-I:%M").to_string(),
+            time.format("%p").to_string(),
+            time.format("%A, %B %-d").to_string(),
+        )
     }
 
     /// Only show the actual hotspot credentials. The station configuration
@@ -865,9 +1090,10 @@ impl DashboardController {
         wifi_payload(&ssid, &pass)
     }
 
-    /// Evaluates live OBD telemetry for critical CarPlay alert flashes (4.5 s overlay).
+    /// Track vehicle records and check alerts even while CarPlay is active.
     /// Returns `(current_flash, optional_aa_control_event: Some(9)=SHOW or Some(10)=HIDE)`.
-    pub fn poll_alert_flash(&self) -> (AlertFlash, Option<u8>) {
+    pub fn poll_vehicle(&self) -> (AlertFlash, Option<u8>) {
+        let sample = self.performance_sample();
         let mut am = self.alerts.borrow_mut();
         let now = Instant::now();
         let mut ctrl_event: Option<u8> = None;
@@ -901,20 +1127,20 @@ impl DashboardController {
             return (flash, Some(9));
         }
 
-        let raw = Self::read_trimmed(&self.paths.bridge.join("obd.json")).unwrap_or_default();
-        let connected = json_bool(&raw, "connected");
-        if connected {
-            let dpf_regen = json_bool(&raw, "dpf_regen_active");
-            let coolant = json_num(&raw, "coolant_c");
-            let batt = json_num(&raw, "battery_v");
-            let rpm = json_num(&raw, "rpm").unwrap_or(0.0);
-            let dtcs: BTreeSet<String> = extract_dtc_codes(&raw).into_iter().collect();
+        // Only vehicle telemetry drives automatic warnings. The explicit
+        // Test alert button still works in the simulator.
+        if sample["connected"] == true && sample["transport"] != "sim" {
+            let dpf_regen = sample["dpf_regen_active"] == true;
+            let coolant = sample["coolant_c"].as_f64();
+            let batt = sample["battery_v"].as_f64();
+            let rpm = sample["rpm"].as_f64().unwrap_or(0.0);
+            let dtcs: BTreeSet<String> = extract_dtc_codes(&sample).into_iter().collect();
 
             let mut candidate: Option<AlertFlash> = None;
 
             // 1. FAP Regen rising edge
             if dpf_regen && !am.was_dpf_regen {
-                let t = json_num(&raw, "dpf_temp_c")
+                let t = sample["dpf_temp_c"].as_f64()
                     .map(|c| format!("Exhaust {:.0} °F", fahrenheit(c)))
                     .unwrap_or_else(|| "Regeneration in progress".into());
                 candidate = Some(AlertFlash {
@@ -989,7 +1215,10 @@ impl DashboardController {
                 am.known_dtcs = dtcs;
             }
 
-            if let Some(flash) = candidate {
+            // Routine notices belong on the dashboard. Leave navigation visible.
+            if let Some(flash) = candidate
+                && (flash.severity != "info" || !self.paths.bridge.join("video.sock.streaming").exists())
+            {
                 am.active = Some((flash, now));
                 ctrl_event = Some(9); // ALERT_FLASH_SHOW
             }
@@ -1056,13 +1285,20 @@ impl DashboardController {
     }
 
     pub fn obd_connected(&self) -> bool {
-        Self::read_trimmed(&self.paths.bridge.join("obd.json"))
-            .is_some_and(|raw| json_bool(&raw, "connected"))
+        self.snapshot().is_some_and(|s| s["connected"] == true)
+    }
+
+    pub fn diagnostics_available(&self) -> bool {
+        self.snapshot().is_some_and(|s| s["connected"] == true && s["transport"] != "sim")
     }
 
     pub fn leave_disconnected_obd(&mut self) {
-        if self.active_page == "perf" && !self.obd_connected() {
-            self.active_page = "home".into();
+        if self.active_page != "perf" { return; }
+        let sample = self.snapshot().unwrap_or_default();
+        if sample["connected"] != true {
+            self.active_page = self.history.pop().unwrap_or_else(|| "home".into());
+        }
+        if sample["connected"] != true || sample["transport"] == "sim" {
             self.dtc_clear_armed = false;
             self.diag_feedback.clear();
         }
@@ -1073,38 +1309,142 @@ impl DashboardController {
             .unwrap_or_else(|| "Tarmac".into())
     }
 
-    fn read_options(&self) -> BTreeMap<String, String> {
-        let mut map = BTreeMap::new();
-        if let Ok(content) = fs::read_to_string(self.paths.settings.join("options.txt")) {
-            for line in content.lines() {
-                if let Some((k, v)) = line.split_once('=') {
-                    map.insert(k.trim().to_string(), v.trim().to_string());
-                }
-            }
-        }
-        map
+    fn layout_path(&self) -> PathBuf {
+        self.paths.settings.join(tarmac_config::layout_name(self.display))
     }
 
-    pub fn option(&self, key: &str, fallback: &str) -> String {
-        self.read_options()
-            .get(key)
-            .cloned()
-            .unwrap_or_else(|| fallback.to_string())
+    pub fn remembers_layout(&self) -> bool {
+        self.layout_path().is_file()
+    }
+
+    fn can_edit(&mut self) -> bool {
+        if self.restrict_setup() || self.moving() {
+            return false;
+        }
+        if self.maintenance_active() {
+            self.notice = "Settings paused during maintenance.".into();
+            return false;
+        }
+        true
+    }
+
+    pub fn choose_icon(&mut self, icon: &str) {
+        if !self.can_edit() || !matches!(icon, "day" | "night" | "default" | "upload") {
+            return;
+        }
+        if icon == "upload" && !self.dry_run && !self.paths.settings.join("logo.png").is_file() {
+            self.notice = "Upload an image from your phone first.".into();
+            return;
+        }
+        let path = self.paths.settings.join(tarmac_config::ICON_CHOICE);
+        self.notice = match atomic_write(&path, icon.as_bytes(), true) {
+            Ok(()) => "Icon saved. Reconnect CarPlay to apply.".into(),
+            Err(_) => "Could not save the icon.".into(),
+        };
+    }
+
+    pub fn reset_settings(&mut self) {
+        if self.active_page != "reset" || !self.can_edit() {
+            return;
+        }
+        match tarmac_config::reset_in(&self.paths.settings, Some(self.display)) {
+            Ok(()) => {
+                self.navigate("back");
+                self.notice = "Settings reset. Restart the adapter to apply all changes.".into();
+            }
+            Err(_) => self.notice = "Could not reset all settings. Check storage and try again.".into(),
+        }
+    }
+
+    pub fn remember_layout(&mut self, enable: bool) {
+        if !self.can_edit() { return; }
+        let path = self.layout_path();
+        let Ok(shared) = Self::read_options(&self.paths.settings.join("options.txt")) else {
+            self.notice = "Could not read the shared layout.".into();
+            return;
+        };
+        let shared = tarmac_config::layout_text(&shared);
+        let result = if enable {
+            atomic_write(&path, shared.as_bytes(), true)
+        } else {
+            let Ok(saved) = Self::read_options(&path) else {
+                self.notice = "Could not read the saved layout.".into();
+                return;
+            };
+            if self.active_page != "profile" && tarmac_config::layout_text(&saved) != shared {
+                self.navigate("profile");
+                return;
+            }
+            fs::remove_file(path)
+        };
+        if result.is_ok() {
+            if self.active_page == "profile" { self.navigate("back"); }
+            self.notice = if enable { "Layout saved for this screen." } else { "Shared layout restored. Reconnect CarPlay." }.into();
+        } else {
+            self.notice = "Could not change the saved layout.".into();
+        }
+    }
+
+    fn read_options(path: &Path) -> std::io::Result<String> {
+        match fs::read_to_string(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            result => result,
+        }
+    }
+
+    fn option_path(&self, key: &str) -> PathBuf {
+        if tarmac_config::is_layout_key(key) && self.remembers_layout() {
+            self.layout_path()
+        } else {
+            self.paths.settings.join("options.txt")
+        }
+    }
+
+    pub fn options(&self) -> tarmac_config::Options {
+        tarmac_config::options_in(&self.paths.settings, Some(self.display))
     }
 
     pub fn set_dashboard_solar(&mut self, enabled: bool) {
+        self.save_switch(SOLAR_FILE, enabled, "Dashboard theme saved.");
+    }
+
+    // These preferences live outside options.txt so older receivers can still parse it.
+    fn save_switch(&mut self, file: &str, enabled: bool, message: &str) {
+        if !self.can_edit() { return; }
         self.cancel_pending_auto_start();
         let value = if enabled { "true" } else { "false" };
-        let path = self.paths.settings.join(SOLAR_FILE);
+        let path = self.paths.settings.join(file);
         self.notice = match atomic_write(&path, value.as_bytes(), true) {
-            Ok(()) => "Dashboard theme saved.".into(),
+            Ok(()) => message.into(),
             Err(err) => format!("Could not save · {err}"),
         };
     }
 
     pub fn set_option(&mut self, key: &str, value: &str) {
+        if matches!(key, "pcm_calls" | "phone_play_pause") && matches!(value, "true" | "false") {
+            let file = if key == "pcm_calls" { tarmac_config::PCM_CALLS_FILE }
+                else { tarmac_config::PHONE_PLAY_PAUSE_FILE };
+            return self.save_switch(file, value == "true", "Saved. Reconnect CarPlay to apply.");
+        }
+        if !self.can_edit() { return; }
+        if !matches!(key, "sidebar" | "scale_percent" | "theme" | "auto_start" | "pcm_music"
+            | "fps" | "max_resolution" | "inset_top" | "inset_bottom" | "h264_poc2"
+            | "assist_buttons" | "return_button")
+            || value.contains(['\r', '\n']) || !tarmac_config::valid_options(&format!("{key}={value}"))
+        {
+            self.notice = "Invalid setting.".into();
+            return;
+        }
         self.cancel_pending_auto_start();
-        let mut map = self.read_options();
+        let path = self.option_path(key);
+        let Ok(text) = Self::read_options(&path) else {
+            self.notice = "Could not read the existing settings.".into();
+            return;
+        };
+        let mut map = BTreeMap::new();
+        for (k, v) in text.lines().filter_map(|line| line.split_once('=')) {
+            map.insert(k.trim().to_string(), v.trim().to_string());
+        }
         map.insert(key.to_string(), value.to_string());
         let mut out = String::new();
         for (k, v) in map {
@@ -1113,20 +1453,25 @@ impl DashboardController {
             out.push_str(&v);
             out.push('\n');
         }
-        if let Err(err) = atomic_write(&self.paths.settings.join("options.txt"), out.as_bytes(), true)
-        {
+        if !tarmac_config::valid_options(&out) {
+            self.notice = "Could not update existing settings. Check the options file.".into();
+            return;
+        }
+        if let Err(err) = atomic_write(&path, out.as_bytes(), true) {
             self.notice = format!("Could not save · {err}");
         } else {
-            self.notice = if key == "theme" {
-                "Theme saved.".into()
-            } else {
-                "Saved. Restart CarPlay to apply.".into()
-            };
+            if self.active_page == "hide-app" { self.navigate("back"); }
+            self.notice = match key {
+                "max_resolution" | "h264_poc2" => "Saved. Restart the adapter to apply.",
+                "theme" => "Theme saved. Applies now.",
+                "auto_start" => "Saved for the next radio connection.",
+                _ => "Saved. Reconnect CarPlay to apply.",
+            }.into();
         }
     }
 
     pub fn auto_start_enabled(&self) -> bool {
-        matches!(self.option("auto_start", "true").as_str(), "true" | "1")
+        self.options().auto_start
     }
 
     pub fn telemetry(&self) -> Telemetry {
@@ -1148,20 +1493,13 @@ impl DashboardController {
                 }
             });
 
-        let gps_status = Self::read_trimmed(&self.paths.bridge.join("video.sock.gps_cp"))
-            .or_else(|| {
-                Self::read_trimmed(&self.paths.bridge.join("video.sock.gps"))
-                    .map(|_| "Vehicle fix".into())
-            })
-            .unwrap_or_else(|| {
-                if self.dry_run {
-                    "GPS fix".into()
-                } else {
-                    "Waiting".into()
-                }
-            });
+        let gps_status = if self.gps_available() {
+            "Vehicle fix"
+        } else {
+            "Waiting for fix"
+        }.into();
 
-        let (w, h) = (self.display.width, self.display.height);
+        let (w, h) = self.display.visible_size();
         Telemetry {
             version,
             build,
@@ -1172,7 +1510,7 @@ impl DashboardController {
     }
 
     pub fn lighting(&self) -> (String, Lighting) {
-        let theme = self.option("theme", "auto");
+        let theme = self.options().theme;
         let lighting = Lighting::read(&self.paths.bridge, &self.paths.settings, &theme);
         (theme, lighting)
     }
@@ -1216,7 +1554,7 @@ impl DashboardController {
                 return line.lines().next().unwrap_or_default().chars().take(160).collect();
             }
         }
-        "Tap for QR codes to check for updates on your phone.".into()
+        String::new()
     }
 
     pub fn start_carplay(&mut self, restart: bool) {
@@ -1226,7 +1564,7 @@ impl DashboardController {
             return;
         }
         if self.dry_run {
-            self.active_page = "home".into();
+            self.navigate("home");
             self.shell_action(if restart { 7 } else { 5 });
             return;
         }
@@ -1252,7 +1590,7 @@ impl DashboardController {
                 }
             }
         }
-        self.active_page = "home".into();
+        self.navigate("home");
         self.shell_action(if restart { 7 } else { 5 });
     }
 
@@ -1293,7 +1631,8 @@ impl DashboardController {
     }
 
     pub fn maybe_auto_start(&mut self) -> bool {
-        if self.dry_run || !self.auto_start_enabled() {
+        if self.dry_run {
+            self.cancel_pending_auto_start();
             return false;
         }
         let Some(key) = self.display_session_key() else {
@@ -1303,9 +1642,9 @@ impl DashboardController {
         if self.auto_started_key == Some(key) {
             return false;
         }
-        // Do not restart projection when an update finishes on this same
-        // connection. The next head-unit connection gets a fresh timer.
-        if self.maintenance_active() {
+        // Enabling auto-start mid-drive must not launch over the menu.
+        // Finishing maintenance also waits for a fresh radio connection.
+        if !self.auto_start_enabled() || self.maintenance_active() || self.active_page != "home" {
             self.auto_start_pending = None;
             self.auto_started_key = Some(key);
             return false;
@@ -1313,7 +1652,7 @@ impl DashboardController {
         let now = Instant::now();
         match self.auto_start_pending {
             Some((pending_key, started)) if pending_key == key => {
-                if now.duration_since(started) < Duration::from_secs(2) {
+                if now.duration_since(started) < Duration::from_secs(5) {
                     return false;
                 }
             }
@@ -1334,18 +1673,38 @@ impl DashboardController {
             .is_file()
     }
 
+    fn editable_name(&self, kind: &str) -> String {
+        if kind == "app" {
+            tarmac_config::oem_name_in(&self.paths.settings)
+        } else {
+            self.radio_name(kind)
+        }
+    }
+
     pub fn open_editor(&mut self, kind: &str) {
+        if !matches!(kind, "wifi" | "bluetooth" | "app" | "ssid") || !self.can_edit() { return; }
         self.cancel_pending_auto_start();
         self.notice.clear();
         self.edit_target = kind.to_string();
-        self.draft = self.radio_name(kind);
+        self.original_name = if kind == "ssid" { String::new() } else { self.editable_name(kind) };
+        self.draft = self.original_name.clone();
         self.shift = false;
-        self.active_page = "keyboard".into();
+        self.navigate("keyboard");
     }
 
     pub fn save_editor(&mut self) {
+        if !self.can_edit() { return; }
+        if matches!(self.edit_target.as_str(), "ssid" | "password") {
+            self.save_station_field();
+            return;
+        }
+        if self.original_name != self.editable_name(&self.edit_target) {
+            self.notice = "Name changed. Reopen to edit.".into();
+            return;
+        }
+        let app = self.edit_target == "app";
         let name = self.draft.trim().to_string();
-        if !valid_radio_name(&name) {
+        if !(if app { tarmac_config::valid_name(&name) } else { valid_radio_name(&name) }) {
             self.notice = "Enter 1–32 valid characters.".into();
             return;
         }
@@ -1357,8 +1716,12 @@ impl DashboardController {
             self.notice = format!("Could not save · {err}");
             return;
         }
-        self.active_page = "network".into();
-        self.notice = "Name saved. Takes effect on next boot.".into();
+        self.navigate("back");
+        self.notice = if app {
+            "Name saved. Reconnect CarPlay to apply."
+        } else {
+            "Name saved. Takes effect on next boot."
+        }.into();
     }
 }
 
@@ -1380,18 +1743,7 @@ fn wifi_payload(ssid: &str, pass: &str) -> Option<String> {
     Some(format!("WIFI:T:WPA;S:{};P:{};;", escape(ssid), escape(pass)))
 }
 
-pub fn valid_radio_name(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() || bytes.len() > 32 {
-        return false;
-    }
-    if !bytes[0].is_ascii_alphanumeric() {
-        return false;
-    }
-    bytes
-        .iter()
-        .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'_' | b'-'))
-}
+use tarmac_config::valid_radio_name;
 
 pub fn atomic_write(path: &Path, data: &[u8], durable: bool) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
@@ -1416,6 +1768,59 @@ pub fn atomic_write(path: &Path, data: &[u8], durable: bool) -> std::io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parked_controls_send_only_valid_commands_and_close_on_motion() {
+        let dir = std::env::temp_dir().join(format!("tarmac-controls-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let mut ctrl = DashboardController::new(Paths {
+            settings: dir.clone(), supervisor: dir.clone(), bridge: dir.clone(), ..Paths::default()
+        }, false);
+        let socket = UnixDatagram::bind(dir.join("video.sock.control")).unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let receive = || {
+            let mut bytes = [0u8; 4];
+            let count = socket.recv(&mut bytes).unwrap();
+            bytes[..count].to_vec()
+        };
+        ctrl.recover("video");
+        assert_eq!(receive(), [11]);
+        ctrl.navigate("calibrate");
+        ctrl.recover("calibrate");
+        assert_eq!(receive(), [16]);
+        fs::write(dir.join("video.sock.calibration"), "saved 1\n").unwrap();
+        assert!(ctrl.calibration_status().1);
+        ctrl.navigate("clear-touch");
+        ctrl.recover("clear");
+        assert_eq!(receive(), [18]);
+        ctrl.navigate("mapping");
+        ctrl.test_mapping(3, -22);
+        assert_eq!(receive(), [20, 3, 78]);
+        fs::write(dir.join("video.sock.touch-map"), "3 -22 1\n").unwrap();
+        assert_eq!(ctrl.touch_mapping(), (3, -22, true));
+        ctrl.recover("undo");
+        assert_eq!(receive(), [22]);
+        ctrl.test_mapping(3, 101);
+        ctrl.test_mapping(-1, 0);
+        ctrl.set_option("fps", "30\nreturn_button=false");
+        ctrl.set_option("inset_top", "201");
+        ctrl.set_option("touch", "false");
+        assert!(!dir.join("options.txt").exists());
+
+        fs::write(dir.join("video.sock.display"), "800 480 0 0").unwrap();
+        ctrl.open_editor("ssid");
+        ctrl.draft = "Sample".into();
+        ctrl.save_editor();
+        assert_eq!(ctrl.edit_target, "password");
+        ctrl.draft = "preview only".into();
+        fs::write(dir.join("video.sock.moving"), "1").unwrap();
+        ctrl.save_editor();
+        assert_eq!(ctrl.active_page, "home");
+        assert!(ctrl.draft.is_empty() && ctrl.station_ssid.is_empty());
+        ctrl.recover("video");
+        assert_eq!(socket.recv(&mut [0; 4]).unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn display_geometry_handles_vertical_and_invalid_margins() {
@@ -1452,8 +1857,8 @@ mod tests {
         ctrl.dtc_clear_armed = true;
         ctrl.leave_disconnected_obd();
         assert_eq!(ctrl.active_page, "perf");
-        let hud = ctrl.obd_hud();
-        let perf = ctrl.perf_hud();
+        let (hud, perf) = ctrl.vehicle_hud();
+        let trip = ctrl.trip_hud();
         fs::write(bridge.join("obd.json"), r#"{"connected":false}"#).unwrap();
         ctrl.leave_disconnected_obd();
         assert_eq!(ctrl.active_page, "home");
@@ -1470,7 +1875,111 @@ mod tests {
         assert_eq!(perf.torque_lb_ft, "74 lb-ft");
         assert_eq!(perf.instant_mpg, "23.5");
         assert_eq!(perf.avg_mpg, "29.4 mpg");
-        assert_eq!(perf.trip_dist, "10.0 mi");
+        assert_eq!(trip.distance, "10.0 mi");
+    }
+
+    #[test]
+    fn home_tracks_each_sample_once_without_a_repaint_or_a_trip() {
+        let bridge = std::env::temp_dir().join(format!("home-records-{}", std::process::id()));
+        fs::create_dir(&bridge).unwrap();
+        fs::write(bridge.join("private-drive"), "").unwrap();
+        let ctrl = DashboardController::new(Paths {
+            settings: bridge.clone(), bridge: bridge.clone(), ..Paths::default()
+        }, false);
+        let publish = |speed, force| {
+            let json = serde_json::json!({"connected": true, "speed_kmh": speed, "g_lon": force});
+            atomic_write(&bridge.join("obd.json"), json.to_string().as_bytes(), false).unwrap();
+            assert_eq!(ctrl.poll_vehicle().1, None);
+        };
+        publish(0, 0.0);
+        publish(5, 0.0);
+        assert!(ctrl.perf.borrow().launch_start.is_some());
+        ctrl.perf.borrow_mut().launch_start = Some(Instant::now() - Duration::from_secs(4));
+        publish(144, 0.8);
+        assert_eq!(ctrl.poll_vehicle().1, None); // still the same sample
+        publish(0, 0.0);
+        let records = ctrl.vehicle_hud().1;
+        assert_eq!(records.vmax, "89 mph");
+        assert_eq!(records.g_peak_text, "0.60 g");
+        assert!(ctrl.perf.borrow().best_0_100.is_some());
+        assert!(!ctrl.trip_hud().active);
+        fs::remove_dir_all(bridge).unwrap();
+    }
+
+    #[test]
+    fn simulated_instruments_do_not_change_real_records_or_suppress_warnings() {
+        let bridge = std::env::temp_dir().join(format!("sim-{}", std::process::id()));
+        fs::create_dir(&bridge).unwrap();
+        let ctrl = DashboardController::new(Paths {
+            settings: bridge.clone(), bridge: bridge.clone(), ..Paths::default()
+        }, false);
+        let sample = bridge.join("obd.json");
+        fs::write(&sample, r#"{"connected":true,"speed_kmh":48}"#).unwrap();
+        assert_eq!(ctrl.vehicle_hud().1.vmax, "30 mph");
+        fs::write(&sample, r#"{"connected":true,"transport":"sim","speed_kmh":160,"coolant_c":106}"#).unwrap();
+        assert_eq!(ctrl.vehicle_hud().1.vmax, "99 mph");
+        assert_eq!(ctrl.poll_vehicle().1, None);
+        assert!(!ctrl.diagnostics_available());
+        fs::write(&sample, r#"{"connected":true,"speed_kmh":0,"coolant_c":104}"#).unwrap();
+        let (alert, event) = ctrl.poll_vehicle();
+        assert_eq!(event, Some(9));
+        assert!(alert.subtitle.contains("219 °F"));
+        assert_eq!(ctrl.vehicle_hud().1.vmax, "30 mph");
+        fs::remove_dir_all(bridge).unwrap();
+    }
+
+    #[test]
+    fn instruments_follow_fresh_obd_and_never_use_nested_gps_speed() {
+        let bridge = std::env::temp_dir().join(format!("gauges-{}", std::process::id()));
+        fs::create_dir(&bridge).unwrap();
+        let mut ctrl = DashboardController::new(Paths {
+            settings: bridge.clone(), bridge: bridge.clone(), ..Paths::default()
+        }, false);
+        let sample = bridge.join("obd.json");
+        fs::write(&sample, r#"{"connected":true,"gps":{"speed_kmh":80},"rpm":0,
+            "intake_c":25,"battery_v":14.3,"fuel_level_pct":64,"gear":"N"}"#).unwrap();
+        let (obd, perf) = ctrl.vehicle_hud();
+        assert_eq!(perf.speed_num, "—");
+        assert_eq!(perf.rpm_num, "0");
+        assert!(obd.intake_temp);
+        assert_eq!(obd.gear, "—");
+        assert_eq!(perf.g_total_text, "—");
+        assert_eq!(obd.secondary_temp_f, Some(77.));
+        assert_eq!(obd.battery_v, 14.3);
+        assert_eq!(obd.fuel_ratio, 0.64);
+        ctrl.navigate("perf");
+        assert!(!ctrl.restrict_setup());
+        assert_eq!(ctrl.active_page, "perf");
+
+        fs::write(&sample, r#"{"connected":true,"gps":{"speed_kmh":0},"speed_kmh":96.56064,
+            "rpm":2500,"gear":"4","oil_c":80,"intake_c":25,"power_hp":145,"pedal_pct":42,"dtcs":[{"code":"P0401"},{"code":"p0401"}]}"#).unwrap();
+        let (obd, perf) = ctrl.vehicle_hud();
+        assert_eq!(perf.speed_num, "60");
+        assert_eq!(perf.speed_mph, 60.);
+        assert_eq!(perf.rpm_ratio, 0.5); // Default diesel scale.
+        assert_eq!(perf.dtc_count, 1);
+        assert_eq!(obd.gear, "4");
+        assert_eq!(obd.shift_hint, "up");
+        assert_eq!(perf.power_hp, "145 hp");
+        assert_eq!(perf.pedal_ratio, 0.42);
+        assert_eq!(perf.g_total, 0.);
+        assert!(!obd.intake_temp);
+        assert_eq!(obd.secondary_temp_f, Some(176.));
+        ctrl.perf_tab = "records".into();
+        ctrl.navigate("back");
+        ctrl.navigate("perf");
+        assert_eq!(ctrl.perf_tab, "voyage");
+        ctrl.perf_tab = "sante".into();
+        ctrl.dtc_clear_armed = true;
+        assert!(ctrl.restrict_setup());
+        assert!(!ctrl.dtc_clear_armed);
+        assert_eq!(ctrl.perf_tab, "voyage");
+
+        fs::File::open(&sample).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        ctrl.leave_disconnected_obd();
+        assert_eq!(ctrl.active_page, "home");
+        assert!(!ctrl.vehicle_hud().0.connected);
+        fs::remove_dir_all(bridge).unwrap();
     }
 
     #[test]
@@ -1499,7 +2008,7 @@ mod tests {
         }, false);
         assert!(!ctrl.maintenance_active());
         fs::write(dir.join("status.txt"), "Ready").unwrap();
-        assert!(ctrl.update_status().contains("QR codes"));
+        assert!(ctrl.update_status().is_empty());
         assert!(!ctrl.maybe_auto_start());
         assert!(ctrl.auto_start_pending.is_some());
         fs::write(dir.join("maintenance"), "").unwrap();
@@ -1514,6 +2023,89 @@ mod tests {
         fs::remove_file(dir.join("maintenance")).unwrap();
         assert!(!ctrl.maybe_auto_start());
         assert!(ctrl.auto_start_pending.is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn auto_start_skips_only_this_connection_and_requires_a_new_session_after_enabling() {
+        let dir = std::env::temp_dir().join(format!("tarmac-start-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let mut ctrl = DashboardController::new(Paths {
+            settings: dir.clone(), supervisor: dir.clone(), bridge: dir.clone(), ..Paths::default()
+        }, false);
+        fs::write(dir.join("video.sock.control"), "").unwrap();
+        let connect = || atomic_write(&dir.join("video.sock.display"), b"800 480 0 0", false).unwrap();
+        connect();
+        ctrl.maybe_auto_start();
+        assert!(ctrl.pending_start());
+        ctrl.cancel_pending_auto_start();
+        ctrl.maybe_auto_start();
+        assert!(!ctrl.pending_start());
+        assert!(ctrl.auto_start_enabled());
+        connect();
+        ctrl.maybe_auto_start();
+        assert!(ctrl.pending_start());
+        ctrl.navigate("settings");
+        ctrl.navigate("home");
+        ctrl.maybe_auto_start();
+        assert!(!ctrl.pending_start());
+        ctrl.set_option("auto_start", "false");
+        connect();
+        ctrl.maybe_auto_start();
+        ctrl.set_option("auto_start", "true");
+        ctrl.maybe_auto_start();
+        assert!(!ctrl.pending_start());
+        connect();
+        ctrl.maybe_auto_start();
+        assert!(ctrl.pending_start());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn fresh_gps_drives_trip_and_motion_guards_without_obd() {
+        let dir = std::env::temp_dir().join(format!("tarmac-trip-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let mut ctrl = DashboardController::new(Paths {
+            settings: dir.clone(), supervisor: dir.clone(), bridge: dir.clone(), ..Paths::default()
+        }, false);
+        let sample = dir.join("obd.json");
+        fs::write(&sample, r#"{"connected":false,"gps":{"speed_kmh":0.4}}"#).unwrap();
+        assert!(!ctrl.moving(), "GPS drift while parked");
+        fs::write(&sample, r#"{"connected":true,"speed_kmh":1,"gps":{"speed_kmh":0}}"#).unwrap();
+        assert!(ctrl.moving(), "actual wheel speed takes precedence");
+        fs::write(&sample, r#"{"connected":false,"gps":{"speed_kmh":40},"active_trip":{"id":"1","duration_s":5700,"distance_km":16.09344}}"#).unwrap();
+        assert!(ctrl.moving());
+        assert!(!ctrl.obd_connected());
+        ctrl.navigate("touch");
+        ctrl.navigate("join");
+        ctrl.navigate("web");
+        assert_eq!(ctrl.phone_section(), "#touch");
+        assert!(ctrl.restrict_setup());
+        assert_eq!(ctrl.active_page, "home");
+        assert_eq!(ctrl.phone_section(), "");
+        ctrl.set_break(90);
+        ctrl.set_private_drive(true);
+        assert_eq!(ctrl.break_minutes, 0);
+        assert!(!ctrl.private_drive());
+        fs::write(&sample, r#"{"active_trip":{"id":"1","duration_s":5700,"distance_km":16.09344}}"#).unwrap();
+        ctrl.set_break(90);
+        let trip = ctrl.trip_hud();
+        assert_eq!(trip.reminder, "Break due");
+        assert_eq!(trip.distance, "10.0 mi");
+        assert_eq!(trip.duration, "1h35");
+        fs::File::open(&sample).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        assert!(!ctrl.trip_hud().active);
+        assert!(!ctrl.moving());
+        fs::write(&sample, r#"{"active_trip":{"id":"2"}}"#).unwrap();
+        ctrl.update_break();
+        assert_eq!(ctrl.break_minutes, 0);
+        assert!(ctrl.clock().0.is_empty());
+        let clock = dir.join("video.sock.clock");
+        let uptime = tarmac_config::uptime_secs().unwrap();
+        fs::write(&clock, format!("1797536520 {uptime}")).unwrap();
+        // A wall-clock correction after boot must not age out phone time.
+        fs::File::open(clock).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        assert_eq!(ctrl.clock().0, "7:42");
         fs::remove_dir_all(dir).unwrap();
     }
 

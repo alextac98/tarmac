@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tarmac · Dashboard concept</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; font-family:var(--font-sans,system-ui,sans-serif); color:var(--foreground,CanvasText) }
+  main { max-width:960px; margin:auto }
+  button,select { font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; touch-action:manipulation }
+  button { display:flex; align-items:center; justify-content:center; padding:0; background:none; border:0; text-align:inherit }
+  button:disabled { cursor:default }
+  button:focus-visible,select:focus-visible { outline:3px solid var(--ring,#1ca78f); outline-offset:-4px }
+  svg { flex:none; display:block }
+  .icon { height:1.36em; width:1.36em }
+  .stage { display:grid; place-items:center; width:100%; aspect-ratio:800/480 }
+  #radio { container-type:inline-size; width:100%; aspect-ratio:800/480; overflow:hidden; border-radius:var(--radius,14px); isolation:isolate }
+  #radio.compact { width:77%; aspect-ratio:616/480 }
+  #radio.tall { width:55.22%; aspect-ratio:994/1080 }
+  @media(max-width:520px) {
+    .stage { aspect-ratio:auto }
+    #radio.compact,#radio.tall { width:100% }
+  }
+  #screen {
+    --bg:#0c1320; --panel:#172231; --line:#2d3949; --dim:#b1bfd0; --ink:#f6fafc; --mint:#79efce; --on:#082b28; --warn:#ffc78b; --danger:#ffafa5;
+    font:500 2.5cqw/1.25 Inter,"Helvetica Neue",Arial,sans-serif;
+    letter-spacing:-.015em; color:var(--ink); background:var(--bg); width:100%; height:100%;
+    position:relative; display:flex; flex-direction:column; user-select:none; font-variant-numeric:tabular-nums;
+  }
+  #screen.day {
+    --bg:#edf3f4; --ink:#0c2231; --dim:#405969; --panel:#fff; --line:#c3d1d7; --mint:#006450; --on:white; --warn:#904b00; --danger:#962f20;
+  }
+  #screen button { border-radius:.72em; font-weight:600; letter-spacing:-.015em }
+  #screen button:active:not(:disabled) { filter:brightness(.85); background-color:var(--line) }
+  #screen button:focus-visible { outline:solid .13em var(--ink); outline-offset:-.18em }
+  #screen button.primary { background:var(--mint); color:var(--on) }
+  #screen button.primary:active { background:var(--mint) }
+  .secondary { background:var(--panel); color:var(--ink); box-shadow:inset 0 0 0 1px var(--line) }
+  .stack { display:flex; flex-direction:column; gap:.26em; align-items:flex-start; text-align:left; min-width:0 }
+  .stack small, .sub { font-size:.81em; color:var(--dim); font-weight:500; letter-spacing:0; line-height:1.3 }
+  .screenhead, .brand, .status, .heroButton, .clock, .action, .label { display:flex; align-items:center }
+  .brand { font-weight:700; gap:.38em; font-size:1.25em; letter-spacing:-.04em }
+  .brand svg { width:1.18em; color:var(--mint) }
+  .status { gap:.47em; font-weight:600; font-size:.91em }
+  .status .icon { color:var(--mint); width:1.14em; height:1.14em }
+  .splash { position:relative; flex:1; display:flex; flex-direction:column; padding:1.35em 1.9em 1.65em; isolation:isolate; overflow:hidden }
+  .scene { position:absolute; inset:0; z-index:-1; pointer-events:none; overflow:hidden }
+  .scene svg { width:100%; height:100% }
+  .scene:after { content:""; position:absolute; inset:0; background:linear-gradient(90deg,#080f1dfc 0%,#091320ec 17%,#091524ad 33%,#09152618 58%,transparent 74%),linear-gradient(180deg,#08101f99,transparent 26%) }
+  .day .scene:after { background:linear-gradient(90deg,#f4f9fafc,#f1f7f8e8 20%,#f1f7f8a1 35%,transparent 63%),linear-gradient(180deg,#e2f7ffee,transparent 33%) }
+  .screenhead { justify-content:space-between; height:1.6em }
+  .readout { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; flex:1; padding-bottom:.25em }
+  .clock { gap:.7em; align-items:baseline }
+  .clock b { font-size:4.92em; font-weight:500; letter-spacing:-.052em; line-height:1.04; margin-left:-.04em }
+  .clock span { font-size:1.38em; font-weight:500; letter-spacing:-.03em }
+  .date { font-size:1.15em; margin:.26em 0 0 .06em; font-weight:500; letter-spacing:-.025em }
+  .heroButton { min-width:12.85em; height:3.05em; font-size:1.1em; padding:0 1em; gap:.61em; align-self:flex-start }
+  .heroButton .icon:first-child { width:1.29em; height:1.29em }
+  .heroButton .icon:last-child { margin-left:auto; width:1.05em }
+  .dock { height:5.44em; display:flex; align-items:center; background:var(--bg); border-top:1px solid var(--line); padding:0 .45em }
+  .dock button { gap:.84em; flex:1; height:86% }
+  .dock button + button:before { content:""; position:absolute; left:0; height:51%; width:1px; background:var(--line) }
+  .dock button { position:relative }
+  .dock button>.icon { color:var(--mint); width:1.52em; height:1.52em }
+  .dock b { font-size:1.04em; font-weight:600 }
+  .dock small { font-size:.82em }
+  .compact .splash { padding:1.6em 1.85em 2em }
+  .compact .scene svg { width:106%; margin-left:-6% }
+  .compact .dock { height:6.4em }
+  .compact .heroButton { font-size:1.21em }
+  .tall .splash { padding:2em 2.2em 2.1em }
+  .tall .screenhead { font-size:1.18em }
+  .tall .scene svg { width:146%; margin-left:-46%; height:78%; margin-top:18% }
+  .tall .scene { background:linear-gradient(#102037,#0a1524) }
+  .tall .scene:after { background:linear-gradient(180deg,#0b1425 0%,#111d33 22%,#111c32b5 34%,transparent 51%,transparent 70%,#0b1425aa 88%,var(--bg)),linear-gradient(95deg,#071526ad,transparent 59%) }
+  .tall .day .scene { background:var(--bg) }
+  .tall .day .scene:after { background:linear-gradient(180deg,#e9f6fc 0%,#dfedf8 22%,#e6f6ffb8 34%,transparent 51%,transparent 77%,#edf3f4),linear-gradient(110deg,#f1f7f8a6,transparent 55%) }
+  .tall .readout { justify-content:flex-start; margin-top:2.25em }
+  .tall .clock { font-size:1.19em }
+  .tall .date { font-size:1.34em }
+  .tall .heroButton { width:100%; height:3.12em; padding:0 1.25em; font-size:1.31em }
+  .tall .dock { height:8.1em }
+  .tall .dock button { flex-direction:column; gap:.52em; font-size:1.09em }
+  .tall .dock .stack { align-items:center }
+  .tall .dock .icon { width:1.75em; height:1.75em }
+  .tall .dock button + button:before { height:64% }
+  /* Review controls are outside the projected area. */
+  footer { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0 0; font-size:13px; font-weight:500 }
+  footer label, footer button { display:flex; align-items:center; gap:7px; border:1px solid var(--border,#8494a766); border-radius:9px; padding:0 10px; height:36px }
+  footer .icon { width:16px; height:16px }
+  footer label { position:relative }
+  footer #layouts select { width:14.7em }
+  footer #scenes select { width:12em }
+  footer select { padding:0 22px 0 32px; margin:0 -10px 0 -33px; border:0; background:transparent; appearance:none; height:100%; max-width:none }
+  footer label .icon { pointer-events:none; width:16px }
+  footer label .icon:last-child { position:absolute; right:7px; width:14px }
+  footer option { background:Canvas; color:CanvasText }
+  footer button { margin-left:auto }
+  #hint { margin:9px 0 3px; color:var(--muted-foreground,inherit); font-size:13px; line-height:1.45; min-height:2.9em; text-wrap:pretty }
+  @media(max-width:560px) { footer { font-size:12px; gap:5px } footer #layouts select { width:13em } footer #scenes select { width:10.6em } footer button span,footer label .icon:first-child { display:none } footer select { margin-left:-10px; padding-left:8px } footer label { max-width:100% } }
+  /* Each pane replaces the dashboard. The upper right action resumes projection. */
+  .pane { flex:1; min-height:0; padding:.65em 1.25em 1.05em; display:flex; flex-direction:column; gap:.8em }
+  .compact .pane { font-size:1.12em }
+  .tall .pane { font-size:1.25em; padding:1em 1.18em 1.25em; gap:1.16em }
+  .top { display:flex; gap:.68em; align-items:center; min-height:3.05em }
+  .top h1 { margin:0; font-size:1.4em; letter-spacing:-.035em; font-weight:600; line-height:1.14 }
+  .top .back { background:var(--panel); width:2.8em; height:2.8em; flex:none }
+  .top .return { gap:.5em; margin-left:auto; min-height:2.8em; padding:0 1em; flex:none }
+  .return .icon { width:1.15em; height:1.15em }
+  .tall .top .return { font-size:.9em; padding:0 .82em; gap:.3em; min-height:3.12em }
+  .group { background:var(--panel); border-radius:1em; flex:1; display:flex; flex-direction:column }
+  #screen .group > * { position:relative; flex:1; width:100%; display:flex; align-items:center; min-height:3em; padding:.4em 1.08em; gap:.89em; justify-content:flex-start }
+  .group > * + *:before { position:absolute; height:1px; background:var(--line); top:0; left:1.08em; right:1.08em; content:"" }
+  .group .stack { flex:1; gap:.12em }
+  .group .stack b { font-size:1.06em; font-weight:600 }
+  .group .icon { color:var(--mint) }
+  .group .trail { margin-left:auto; display:flex; gap:.55em; align-items:center; color:var(--dim); font-size:.92em; font-weight:500 }
+  .trail .icon { height:1.15em; width:1.15em; color:var(--dim) }
+  .tall .data .trail { max-width:14em; text-align:right }
+  .tall .group:not(.data) .trail span { display:none }
+  .tall .group:not(.data) .stack { gap:.27em }
+  .group:not(.data) .stack small { display:none }
+  .group.fixed { flex:0 0 auto }
+  #screen .group.fixed > * { min-height:3.45em }
+  .tall #screen .group.fixed > * { min-height:4em }
+  .tall .group:not(.data) .stack small { display:block }
+  .switch { width:3.1em; height:1.76em; border-radius:2em; background:var(--dim); display:flex; align-items:center; padding:.2em }
+  .switch:before { content:""; width:1.36em; height:1.36em; background:var(--bg); border-radius:50% }
+  .switch.on { background:var(--mint); justify-content:flex-end }
+  .switch.on:before { background:var(--on) }
+  .optionRow { min-height:3em; display:flex; align-items:center; justify-content:space-between; gap:.64em; padding:.28em .25em }
+  .optionRow b { font-weight:600 }
+  .optionRow>.stack { max-width:80% }
+  .choice { display:flex; border-radius:.84em; padding:.24em; background:var(--panel); gap:.24em }
+  .choice button { flex:1; min-height:2.82em; gap:.48em; padding:0 .4em }
+  .choice .icon { width:1.12em; height:1.12em }
+  .tall .choice button { min-height:3.25em }
+  .stretch { flex:1; display:flex; flex-direction:column; gap:.6em; justify-content:space-evenly }
+  .note { padding:0 .25em; font-size:.88em; line-height:1.35; color:var(--dim) }
+  .note b { color:var(--ink) }
+  .danger { color:var(--danger) }
+  .apply { color:var(--mint) }
+  .actions { display:flex; gap:.75em }
+  #screen .action { gap:.6em; min-height:3.12em; padding:.6em 1em; flex:1; text-align:center }
+  .feature { display:flex; flex:1; gap:1.3em; align-items:center; padding:.56em 1.25em; background:var(--panel); border-radius:1em }
+  .feature>.icon { width:3.3em; height:3.3em; color:var(--mint) }
+  .feature h2, .handoff h2 { font-size:1.53em; line-height:1.1; margin:0; letter-spacing:-.035em; text-wrap:balance }
+  .feature p,.handoff p { margin:.58em 0 0; line-height:1.38; font-size:1em; color:var(--dim); text-wrap:pretty }
+  .feature p b { color:var(--ink) }
+  .feature .step { color:var(--mint); margin-bottom:.78em; font-size:.86em; font-weight:600 }
+  .tall .feature { flex-direction:column; gap:1.5em; align-items:flex-start; justify-content:center; padding:1.66em }
+  .tall .feature p { font-size:1.05em }
+  .tall .actions { flex-direction:column; gap:.54em }
+  .handoff { flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; gap:1.1em; padding:0 2.12em }
+  .handoff>.icon { color:var(--mint); width:3.8em; height:3.8em }
+  .summary { display:flex; position:relative; isolation:isolate; overflow:hidden; border-radius:1em; flex:1; flex-direction:column; padding:1em 1.35em; justify-content:center }
+  .summary .scene:after { background:linear-gradient(90deg,#091426 0%,#091426 25%,#09142600 72%) }
+  .day .summary .scene:after { background:linear-gradient(90deg,#fff 0%,#ffffff 25%,#ffffff00 72%) }
+  .summary .scene svg { width:78%; margin-left:22% }
+  .summary .label { color:var(--mint); font-weight:600; gap:.5em; font-size:.92em }
+  .miles { font-size:3.82em; font-weight:500; line-height:1.24; letter-spacing:-.05em }
+  .miles span { font-size:.49em; letter-spacing:-.025em }
+  .tall .summary .scene svg { width:120%; height:100%; margin:0 0 0 -20% }
+  .tall .summary .scene:after { background:linear-gradient(95deg,var(--bg),transparent 125%) }
+  .pairArt { flex:none; width:8.1em; padding:.61em; background:#fff; border-radius:.5em }
+  .pairArt svg { width:100% }
+  .tall .pairArt { align-self:center; width:9em }
+  .rescue { margin:auto; width:92%; max-width:28em; border-radius:1.2em; background:var(--panel); padding:1.3em; display:flex; flex-direction:column; gap:1em }
+  .rescue h2 { margin:0; letter-spacing:-.04em }
+  .rescue .label { gap:.48em; font-size:.84em; color:var(--mint) }
+  .rescue p { margin:0; color:var(--dim); line-height:1.38 }
+  #screen .rescue .action { width:100% }
+  .rescue .secondary { background:var(--bg) }
+  .layoutDemo { display:grid; flex:1; grid-template-columns:1fr 1.38fr; align-items:center; gap:1.2em }
+  .layoutDemo .stretch { gap:1em }
+  .tall .layoutDemo { grid-template-columns:1fr; gap:.6em }
+  .mini { display:flex; border:solid .2em var(--line); border-radius:.85em; overflow:hidden; height:10em; color:#fff; background:#324655; position:relative; isolation:isolate }
+  .tall .mini { width:78%; margin:auto; height:10.55em }
+  .mini.Right { flex-direction:row-reverse }
+  .mini.Bottom { flex-direction:column-reverse }
+  .mini .bar { background:#101e2b; display:flex; flex-direction:column; align-items:center; justify-content:space-evenly; width:2.05em; padding:.36em; color:#b9d9ef }
+  .mini.Bottom .bar { flex-direction:row; width:100%; height:1.8em }
+  .mini .bar .icon { width:1em; height:1em }
+  .miniMap { flex:1; position:relative; overflow:hidden }
+  .miniMap>svg { width:100%; height:100%; position:absolute }
+  .miniMap b { position:absolute; top:.46em; left:.46em; padding:.4em .58em; border-radius:.46em; background:#0b6055; display:flex; gap:.38em; align-items:center; letter-spacing:0; font-weight:600 }
+  .miniMap b .icon { width:1.2em; height:1.2em }
+  .miniCaption { text-align:center; font-size:.84em; margin-top:.58em; color:var(--dim) }
+  #screen .dock .parkOnly { color:var(--dim) }
+  .dock button.parkOnly>.icon { color:var(--dim) }
+</style>
+</head>
+<body>
+<main>
+  <div class="stage"><div id="radio"><div id="screen"></div></div></div>
+  <footer aria-label="Prototype controls">
+    <label id="scenes"><select id="mode" aria-label="Simulated scenario">
+      <option value="connected">Connected</option><option value="first">First pairing</option>
+      <option value="missing">No phone</option><option value="moving">Driving</option>
+      <option value="obd">OBD connected</option><option value="nofix">No GPS fix</option>
+      <option value="blank">Black screen</option><option value="auto">Auto-start</option>
+    </select></label>
+    <label id="layouts"><select id="shape" aria-label="Visible radio size">
+      <option value="wide">Wide · 800 × 480</option>
+      <option value="tall">Impreza · 994 × 1080</option>
+      <option value="compact">Compact · 616 × 480</option>
+    </select></label>
+    <button id="reset" aria-label="Reset demo"><span>Reset</span></button>
+  </footer>
+  <p id="hint" aria-live="polite"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const paths = {
+  phone:'M9 2h6q3 0 3 3v14q0 3-3 3H9q-3 0-3-3V5q0-3 3-3ZM11 18.6h2',
+  cast:'M21.75 12a9.75 9.75 0 1 1-19.5 0 9.75 9.75 0 1 1 19.5 0ZM10 7.8l6.4 4.2-6.4 4.2Z',
+  route:'M8 18a2.65 2.65 0 1 1-5.3 0 2.65 2.65 0 1 1 5.3 0Zm13.3-12a2.65 2.65 0 1 1-5.3 0 2.65 2.65 0 1 1 5.3 0ZM8 18h9.5a3 3 0 0 0 0-6h-11a3 3 0 0 1 0-6h9.45',
+  moon:'M21.1 14.1A9.3 9.3 0 0 1 9.9 2.9a9.3 9.3 0 1 0 11.2 11.2ZM17.4 3v5.4M14.7 5.7h5.4',
+  sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2.5M12 20.5V23M1 12h2.5M20.5 12H23M4 4l2 2M18 18l2 2M4 20l2-2M18 6l2-2',
+  gear:'M9.6 3.6 10.2 2h3.6l.65 2.1 2.45 1.42 2.15-.53 1.8 3.09-1.55 1.65v3.8l1.55 1.69-1.8 3.12-2.16-.56-2.44 1.42-.65 2.17h-3.6L9.53 19.2l-2.44-1.42-2.16.56-1.8-3.12 1.56-1.69v-3.8L3.13 8.08l1.8-3.09 2.15.53L9.53 4.1Z M15.35 11.68a3.35 3.35 0 1 1-6.7 0 3.35 3.35 0 1 1 6.7 0Z',
+  launch:'M5 19 19 5M6 5h13v13',next:'m9 5 7 7-7 7',down:'m5 9 7 7 7-7',back:'M20 12H4m7-7-7 7 7 7',
+  reset:'M3 4v6h6M3.2 10a9 9 0 1 1 1.4 7',
+  demo:'M5 3.5v17l15-8.5Z',display:'M5 3.5h14q3 0 3 3v9q0 3-3 3H5q-3 0-3-3v-9q0-3 3-3ZM9 21h6',
+  check:'m4 12 5 5L20 6',help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM9 9a3 3 0 1 1 5.1 2.1C12.8 12.3 12 12.3 12 14m0 3h.01',
+  info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v6m0-10v.3',
+  wifi:'M2 8q10-9 20 0M5.5 12q6.5-6 13 0M9 16q3-3 6 0M12 19.4v.3',
+  lock:'M7 10V7a5 5 0 0 1 10 0v3M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2ZM12 14v3',
+  sound:'M3 9v6h4l6 5V4L7 9ZM16.5 8.5a5 5 0 0 1 0 7m2.75-10a9 9 0 0 1 0 13',
+  gauge:'M3 18a10 10 0 1 1 18 0ZM12 14l5-6M6 10l1 1M12 6v1',
+  sliders:'M3 6h3m5 0h10M3 18h10m5 0h3M6 6a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0ZM13 18a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0Z',
+  turn:'M6 21v-6a7 7 0 0 1 7-7h7M14 2l6 6-6 6',
+  cup:'M3 8h14v6q0 5-5 5H8q-5 0-5-5ZM17 9h1.5a3 3 0 0 1 0 6H17M6 2v2m4-2v2m4-2v2'
+}
+function icon(key) {
+  return '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[key]+'"/></svg>'
+}
+const brand = '<div class="brand"><svg viewBox="0 0 30 27" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M1 1h28v6H18.3L23 26H7l4.7-19H1ZM14.7 8h.6l.2 3h-1Zm-.4 5h1.4l.3 4h-2Zm-.5 7h2.4l.4 6h-3.2Z"/></svg>Tarmac</div>'
+
+// Two static landscape plates. Generated here to keep the concept portable.
+function landscape(day) {
+  let seed=713
+  const rand=()=>(seed=seed*16807%2147483647)/2147483647
+  const c=(night,light)=>day?light:night
+  const gradient=(name,...stops)=>'<linearGradient id="'+name+'" x2="0" y2="1">'+stops.map(([y,color])=>'<stop offset="'+y+'%" stop-color="'+color+'"/>').join('')+'</linearGradient>'
+  const path=(d,fill,opacity=1)=>'<path d="'+d+'" fill="'+fill+'" opacity="'+opacity+'"/>'
+  const line=(d,stroke,width=1,opacity=1)=>'<path d="'+d+'" fill="none" stroke="'+stroke+'" stroke-width="'+width+'" opacity="'+opacity+'"/>'
+  let s='<svg viewBox="0 0 800 372" preserveAspectRatio="none" aria-hidden="true"><defs>'
+    +gradient('sky',[0,c('#101e3d','#81c6e9')],[39,c('#404e86','#a4d8f3')],[69,c('#b684a3','#ffe1b6')],[90,c('#ffb285','#fff1cf')],[100,c('#ffe4ac','#fff8d2')])
+    +gradient('face',[0,c('#2e3c6d','#3e7599')],[72,c('#59608c','#82acb7')],[100,c('#c2898b','#bad0c5')])
+    +gradient('near',[0,c('#243454','#286378')],[100,c('#162a45','#598d92')])
+    +gradient('lake',[0,c('#fcb18d','#f9deb8')],[30,c('#987393','#8fcbcf')],[70,c('#465686','#50a8b5')],[100,c('#222e52','#5595a5')])
+    +gradient('asphalt',[0,c('#b58789','#7a9897')],[23,c('#434764','#6b868a')],[64,c('#212e47','#425e70')],[100,c('#132039','#273f53')])
+    +'<radialGradient id="glow"><stop stop-color="'+c('#ffce8e','#fffce4')+'"/><stop offset="1" stop-color="'+c('#ff9477','#fff5ce')+'" stop-opacity="0"/></radialGradient>'
+    +'</defs><path fill="url(#sky)" d="M0 0H800V224H0Z"/>'
+  if (!day) {
+    for(let n=0;n<125;n++) {
+      let x=250+rand()*560,y=rand()*135
+      s+='<circle cx="'+x.toFixed(1)+'" cy="'+y.toFixed(1)+'" r="'+(.33+rand()*.73).toFixed(2)+'" opacity="'+(rand()*.74+.24).toFixed(2)+'" fill="#fffcf8"/>'
+    }
+    s+=path('M450 63l1.1 4 4 1-4 1-1.1 4-1-4-4-1 4-1Zm150 19 .8 3.1 3.2.9-3.2.9-.8 3-.9-3-3-.9 3-.9Z','#ffe6c9')
+  }
+  s+='<circle cx="531" cy="151" r="139" fill="url(#glow)" opacity=".65"/><circle cx="531" cy="143" r="31" fill="'+c('#fff1ce','#fffdf1')+'"/>'
+  const cloud=c('#ffd2b5','#fffef8')
+  s+=path('M389 107l54-4 22 1 15 3 17 1-35 1ZM547 128l44-3 10-4 20 1 27 5-40 1Zm-132 14 58-5 15 3 28 2-53 1ZM560 97l46-3 17-3 12 2 34 1-46 3ZM694 74l23-2 39-7 27 3 27 1v5Z',cloud,.47)
+    +path('M412 122l23-3 45 1-22 2Zm42 32 39-3 44 1-26 2Zm139-68 25-2 6 1-10 1Zm-84 26 14-2 21 1-12 1Z',cloud,.65)
+    +path('M272 220V133l83 9 23-10 23 7 24 14 15-6 29 11 15 7 12-6 21 11 15 1 21-12 19 5 62-38 166 13v90Z',c('#a87990','#91acb2'))
+    +path('M316 211l45-59 23-8 41 20 16-3 8 6 7 2 34 14 16-4 9 2 29-16 15-4 33-16 8-11 15-5 9-10 8 1 19-18 7-3 13-15 8 11 6 3 15 18 12 7 10 12 14-3 20-12 11-6 12 4 31-20v122Z','url(#face)')
+    +path('M516 181l54-24 19-8 11-15 14-4 11-11 7 1 19-18 7-3 13-15-9 18-3 1-5 12-9 4-10 15-7-2-11 9-19 12-6 1-17 10 9-10-15 8Z',c('#ffbc9f','#fff5dd'))
+    +path('M671 84l8 11 6 3 15 18 12 7 10 12-11-6-6-5-4 1-11-11-7-2-5-11-4 2Zm-19 33-8 21-19 12 10-12 5-1Zm-27 7-14 12-7 1-15 13 12-15 12-4ZM475 176l-36-9-18-1-27-12 31 8 15-1Z',c('#e69793','#d6e6e5'))
+    +path('M671 84l4 17 4-1 2 10 15 8 15 14-10-4 7 10-14-7-6 3-9-11-4-16-5 14-7 5-13 21-24 7 9-7 11-5 12-22 6-7-4-2ZM613 140l-6 12-34 18 25-17Zm-3 37 32-18 30-14 20-14 27 16 41-28 40-11v102Z',c('#33436d','#497997'),.83)
+    +path('M443 211l48-11 39-14 26-4 18-8 28-6 21-12 18 1 32-10 27-12 20-4 27-14 14-12 11-1 13-14 15 2v133H443Z','url(#near)',.87)
+    +path('M0 174l224-20 40-22 24-8 15-9 17 6 27 7 21 13 31 14 24 7 13 14 31 11 28 3 24 13 55 15H0Z','url(#near)')
+    +path('M343 209h457v101H343Z','url(#lake)')
+  for(let i=0;i<74;i++) {
+    let y=Math.floor(rand()*52)+209,x=Math.floor(rand()*298)+390
+    s+=line('M'+x+' '+y+'h'+Math.round(3+rand()*43),cloud,rand()+.4,.1+rand()*.33)
+  }
+  for(let i=0;i<22;i++) {
+    let x=520+rand()*21, y=211+i*1.7
+    s+=line('M'+x+' '+y+'h'+Math.round(4+rand()*22),c('#ffe7ae','#fffee7'),1.3,.75)
+  }
+  function grove(x1,x2,count,ground,height,color) {
+    let d=''
+    for(let i=0;i<count;i++) {
+      let x=x1+(x2-x1)*rand(),y=ground(x), h=height(x)*(.35+rand()*.74), w=h*(.105+rand()*.068)
+      const p=(a,b)=>Math.round(x+a*w)+' '+Math.round(y-b*h)+' '
+      d+='M'+p(0,1)+'L'+p(.43,.64)+p(.24,.68)+p(.73,.39)+p(.39,.43)+p(1,.1)+p(.16,.14)+p(.14,-.1)+p(-.14,-.1)+p(-.15,.14)+p(-1,.07)+p(-.43,.44)+p(-.76,.4)+p(-.3,.7)+p(-.5,.65)+'Z'
+    }
+    return path(d,color)
+  }
+  let fir=c('#162944','#215468'),pine=c('#101e34','#16444a'),edge=c('#091628','#0c333c')
+  s+=path('M515 213l47-6 41-17 61-17 33-16 103-22v87l-149-4Z',fir)
+    +grove(548,800,126,x=>212-(x-548)*.3,x=>4+(x-548)*.055,fir)
+    +path('M0 176l192-20 45-12 19-4 24 6 19-4 31 5 70 34 52 11 41 21 66 13H0Z',pine)
+    +grove(317,492,120,x=>160+(x-317)*.317,x=>15+(494-x)*.18,pine)
+    +path('M591 238l55-18 65-28 89-38v95l-132-6Z',pine)
+    +grove(646,800,120,x=>224-(x-646)*.44,x=>8+(x-646)*.22,pine)
+    +path('M0 193l260-7 68-22 65 41 48 4 33 15 24 15 36 10 41 11 53 5 76-22 96-64v193H0Z',edge)
+    +grove(290,454,66,x=>187+(x-290)*.26,x=>30+(450-x)*.53,edge)
+    +grove(450,546,28,x=>234+(x-450)*.31,x=>22+(555-x)*.47,edge)
+    +grove(704,813,29,x=>269-(x-704)*.43,x=>33+(x-700)*1.12,edge)
+    +path('M280 225l107 10 29 1 22 2 67 10 29 11 56 2 54 7 38-2 43-14 75-34v44l-121 67-91-22-132 8-99-27Z',pine)
+    +path('M466 242C492 250 548 244 571 254C602 268 487 267 516 280C539 291 680 267 695 301C707 328 602 341 601 372H446C482 315 654 319 651 300C647 282 527 301 505 282C485 264 599 263 566 254C541 247 489 252 466 242Z','url(#asphalt)')
+    +line('M466 242C492 250 548 244 571 254C602 268 487 267 516 280C539 291 680 267 695 301C707 328 602 341 601 372',c('#ffc187','#fff4d9'),2.15)
+    +line('M446 372C482 315 654 319 651 300C647 282 527 301 505 282C485 264 599 263 566 254C541 247 489 252 466 242',c('#da9992','#fff4d9'),1.6)
+    +path('M498 372q8-8 24-14l9-1-22 15ZM547 348l31-10 5 .3-28 10ZM604 331l24-7 3 .1-21 7ZM646 318l15-6 2 .3-14 6ZM671 307l1-4 2 1-1 3ZM670 299l-9-4 3 .1 8 4Z',c('#ffda98','#fffad4'))
+    +line('M652 293C626 284 518 295 509 281C499 267 598 267 569 254',cloud,1,.84)
+    +path('M800 254l-49 17-17 22-21 18-14 12-39 17-28 11-22 21h190Z',edge)
+    +grove(725,816,16,x=>324-(x-725)*.52,x=>101+(x-725)*1.26,edge)
+    +grove(360,441,16,x=>320-(x-360)*.2,x=>76+(451-x)*.9,edge)
+  return '<div class="scene">'+s+'</svg></div>'
+}
+const plates=[landscape(false),landscape(true)]
+
+const screenEl=$('screen')
+let scene,stack,state,applied
+const current=()=>stack.at(-1)
+const moving=()=>scene==='moving'
+const hasTrip=()=>['connected','obd','moving','blank'].includes(scene)
+const sunMode=()=>state.solar && scene!=='nofix'
+const isDay=()=>!sunMode() && state.theme==='Day'
+const modeName=()=>isDay()?'Day':'Night'
+const button=(action,text,cls='',props='')=>'<button type="button" data-do="'+action+'" class="'+cls+'" '+props+'>'+text+'</button>'
+const textBlock=(heading,detail='')=>'<span class="stack"><b>'+heading+'</b>'+(detail?'<small>'+detail+'</small>':'')+'</span>'
+const dockItem=(target,symbol,title,desc)=>moving()&&target!=='trip'
+  ?button(target,icon('lock')+textBlock(title,'When parked'),'parkOnly')
+  :button(target,icon(symbol)+textBlock(title,desc))
+function home() {
+  let first=scene==='first'&&!state.live, running=scene==='auto'&&!state.live&&!state.skipped
+  let status=state.live?'iPhone connected':first?'Ready to pair':running?'Opening CarPlay soon':'No phone connected'
+  let action=state.live?'Resume CarPlay':running?'Stay in Tarmac':first?'Pair iPhone':'Start CarPlay'
+  return '<div class="splash">'+plates[+isDay()]+'<div class="screenhead">'+brand+'<div class="status">'+icon('phone')+status+'</div></div>'+
+    '<div class="readout"><div class="clock"><b>7:42</b><span>PM</span></div><div class="date">Thursday, December 17</div></div>'+
+    button(running?'stay':state.live?'project':'pair',icon(running?'moon':'cast')+action+icon(running?'check':'launch'),'heroButton primary')+'</div>'+
+    '<nav class="dock">'+dockItem('trip','route','This trip',hasTrip()?'18.4 mi · 32 min':scene==='nofix'?'GPS unavailable':'No trip yet')+
+    dockItem('display',isDay()?'sun':'moon','Display',(sunMode()?'Sunset':state.theme===modeName()?'Manual':'Auto')+' · '+modeName())+
+    dockItem('settings','gear','Settings','Device & help')+'</nav>'
+}
+function reset() {
+  scene=$('mode').value
+  state={live:hasTrip(),theme:'Auto',solar:false,auto:scene==='auto',side:'Left',scale:'100%',quality:'Auto',breaks:'Off'}
+  applied={...state}
+  clearTimeout(autoTimer)
+  autoTimer=null
+  clearTimeout(codeTimer)
+  stack=[scene==='blank'?'rescue':'home']
+  if(scene==='auto') autoTimer=setTimeout(()=>{
+    autoTimer=null
+    state.live=true
+    openPage('project')
+  },5000)
+  render()
+}
+for(let [label,sym] of [['scenes','demo'],['layouts','display']]) {
+  $(label).insertAdjacentHTML('afterbegin',icon(sym))
+  $(label).insertAdjacentHTML('beforeend',icon('down'))
+}
+$('reset').insertAdjacentHTML('afterbegin',icon('reset'))
+$('mode').onchange=reset
+$('shape').onchange=render
+$('reset').onclick=reset
+
+// Navigation and controls use in-memory fixtures only.
+const group=(rows,cls='')=>'<div class="group '+cls+'">'+rows.join('')+'</div>'
+const row=(page,symbol,title,detail='')=>button(page,icon(symbol)+textBlock(title,detail)+
+  '<span class="trail"><span>'+detail+'</span>'+icon('next')+'</span>')
+const metric=(title,value)=>'<div>'+title+'<span class="trail">'+value+'</span></div>'
+const toggle=(key,title,detail)=>button('toggle:'+key,textBlock(title,detail)+
+  '<i class="switch '+(state[key]?'on':'')+'"></i>','optionRow','role="switch" aria-checked="'+!!state[key]+'"')
+const choices=(key,opts)=>'<div class="choice">'+opts.map(v=>button('choose:'+key+':'+v,
+  (v==='Day'?icon('sun'):v==='Night'?icon('moon'):'')+v,state[key]===v?'primary':'','aria-pressed="'+(state[key]===v)+'"')).join('')+'</div>'
+const note=(copy,cls='')=>'<div class="note '+cls+'">'+copy+'</div>'
+const actions=(...items)=>'<div class="actions">'+items.map(([id,label,kind='primary'])=>button(id,label,'action '+kind)).join('')+'</div>'
+const feature=(symbol,heading,desc,step='')=>'<div class="feature">'+
+  (symbol==='qr'?codeArt():icon(symbol))+'<div>'+(step?'<div class="step">'+step+'</div>':'')+
+  '<h2>'+heading+'</h2><p>'+desc+'</p></div></div>'
+const pane=(title,content,showLaunch=true)=>'<div class="pane"><header class="top">'+
+  button('back',icon('back'),'back','aria-label="Back"')+'<h1>'+title+'</h1>'+
+  (showLaunch?button(state.live?'project':'pair',(state.live?'Resume':'Open')+' CarPlay'+icon('launch'),'return primary'):'')+
+  '</header>'+content+'</div>'
+const nextConnection=()=>state.pending?note('Saved for the next connection. Your current session stays as it is.','apply'):''
+function settings() {
+  return pane('Settings',group([
+    row('carplay','cast','CarPlay','Startup, layout & music'),
+    row('display','sun','Display','Day, night & sunset'),
+    row('access','phone','Phone access','Hotspot & trusted browsers'),
+    row('help','help','Troubleshooting','Connection, picture & sound'),
+    row('system','info','About & updates','Device status & software')
+  ]))
+}
+function display() {
+  const requested=state.theme==='Auto'?'Night':state.theme
+  return pane('Display','<div class="stretch">'+textBlock('Appearance','Auto follows the radio. Changes apply now.')+
+    choices('theme',['Auto','Day','Night'])+
+    toggle('solar','Sunset to sunrise','Use local daylight for Tarmac only.')+
+    group([metric('Tarmac',modeName()+(state.solar?sunMode()?' · Solar':' · Waiting for GPS':'')),
+      metric('CarPlay request',requested+(state.theme==='Auto'?' · Radio':''))],'data')+'</div>'+
+    note('The car controls backlight brightness.'))
+}
+function carplay() {
+  return pane('CarPlay',toggle('auto','Start automatically','Open CarPlay when the radio connects.')+
+    group([row('layout','display','Layout',state.side+' sidebar · '+state.scale),
+      row('music','sound','Music quality',state.quality),
+      row('advanced','sliders','Advanced','On your phone')])+nextConnection())
+}
+function layout() {
+  const scale=Number.parseInt(state.scale)/100
+  const sample='<div class="mini '+state.side+'"><div class="bar" style="font-size:'+scale+'em">'+
+    icon('route')+icon('sound')+icon('phone')+'</div><div class="miniMap">'+
+    '<svg viewBox="0 0 200 150" preserveAspectRatio="none" aria-hidden="true">'+
+    '<path fill="#325558" d="M0 80 124 52 138 150H0Z"/>'+
+    '<path stroke="#526b7c" stroke-width="6" fill="none" d="M0 81 200 34M0 124 213 74M28 0 68 150M167 0 204 146M119 0 160 148M80 0 121 151"/>'+
+    '<path stroke="#63b5ff" stroke-width="7" fill="none" d="M115 140 95 59 200 34"/>'+
+    '<path d="M108 98l17 24-13-2-11 8Z" fill="#228fff" stroke="white" stroke-width="3"/></svg>'+
+    '<b style="font-size:'+scale+'em">'+icon('turn')+'Lake Rd</b></div></div>'
+  return pane('CarPlay layout','<div class="layoutDemo"><div>'+sample+
+    '<div class="miniCaption">Example · '+state.scale+'</div></div><div class="stretch">'+
+    textBlock('Sidebar position')+choices('side',['Left','Right','Bottom'])+textBlock('Control size')+
+    '<div class="choice">'+[['85%','Compact'],['100%','Standard'],['125%','Large']].map(([size,label])=>
+      button('choose:scale:'+size,label,state.scale===size?'primary':'','aria-pressed="'+(state.scale===size)+'"')).join('')+
+    '</div></div></div>'+(nextConnection()||note('Applies on reconnect. Your iPhone chooses the final layout.')))
+}
+function music() {
+  return pane('Music quality','<div class="stretch">'+choices('quality',['Auto','PCM only'])+
+    feature('sound',state.quality==='Auto'?'Let iPhone choose':'Uncompressed music',
+      state.quality==='Auto'?'Recommended for most drives. Your iPhone can send AAC or uncompressed PCM.':
+        'Experimental. Uses more Wi-Fi bandwidth. Return to Auto if music skips or stops.')+'</div>'+
+    (nextConnection()||note('Applies on the next connection. Calls and directions stay the same.')))
+}
+function trip() {
+  const more=scene==='obd'
+  const summary=hasTrip()?'<div class="summary">'+plates[+isDay()]+'<div class="label">'+icon('route')+
+    (more?'Vehicle data':'Vehicle GPS')+'</div><div class="miles">18.4 <span>mi</span></div><div>32 min &nbsp; · &nbsp; 34 mph avg</div></div>':
+    feature('route',scene==='nofix'?'Waiting for GPS':'Ready for your next trip',
+      scene==='nofix'?'Distance needs a fresh vehicle signal. CarPlay still works without it.':
+      'Distance and time appear here when the car reports movement.')
+  const remaining=state.breaks==='Off'?'Off':(Number.parseInt(state.breaks)-(hasTrip()?32:0))+' min left'
+  return pane('This trip',summary+(moving()?note('Park to change reminders.'):group([
+    row('breaks','cup','Break reminder',remaining),
+    ...(more?[row('gauges','gauge','Vehicle gauges','Coolant, battery & fuel')]:[])
+  ],'fixed')))
+}
+function breaks() {
+  return pane('Break reminder',feature('cup','Time for a stretch?', 'Pick a trip length. A reminder appears here the next time you open Tarmac. CarPlay stays full screen.')+
+    choices('breaks',['Off','90 min','120 min','150 min'])+
+    note(state.breaks==='Off'?'Reminders are off.':'Saved for this trip only. No sound or pop-up in CarPlay.'))
+}
+function gauges() {
+  return pane('Vehicle gauges',group([metric('Coolant','185 °F'),metric('Battery','13.9 V'),metric('Fuel level','62%'),metric('Engine','760 rpm')],'data')+
+    note('Live readings from the adapter. Use a trusted browser for vehicle diagnostics.'))
+}
+function project() {
+  return '<div class="pane"><div class="handoff">'+icon('cast')+'<div><h2>CarPlay is open</h2>'+
+    '<p>Your phone takes over the full display. Tap the Tarmac app in CarPlay to come back.</p></div>'+
+    button('home',brand,'action secondary','style="flex:none;padding:0 1.4em"')+'</div></div>'
+}
+function pair() {
+  return pane('Connect iPhone',feature('phone','Choose Tarmac in Bluetooth',
+    'On your iPhone, open <b>Settings → Bluetooth</b>. Select <b>Tarmac</b> and allow CarPlay. Keep Wi-Fi on.',
+    'Wireless CarPlay')+actions(['pairHelp','Can’t connect?','secondary'],['accept','Simulate connection']),false)
+}
+function pairHelp() {
+  return pane('Connection help',feature('wifi','Check your iPhone',
+    'Turn on Wi-Fi and Bluetooth. In <b>Settings → General → CarPlay</b>, make sure Tarmac is allowed while locked.')+
+    actions(['back','Back','secondary'],['pair','Try again']),false)
+}
+
+function access() {
+  return pane('Phone access',group([
+    ...(state.live?[]:[row('pair','cast','Pair an iPhone','Wireless CarPlay')]),
+    row('join','wifi','Settings on your phone','Join Tarmac Wi-Fi'),
+    row('trust','lock','Trust a browser','Trips, logs & updates'),
+    row('revoke','reset','Revoke browser access','All trusted browsers')
+  ])+note('CarPlay works without trusting a browser.'))
+}
+// An intentionally incomplete mark, never a credential or URL.
+function codeArt() {
+  let ink=''
+  for(let x=0;x<21;x++) for(let y=0;y<21;y++) {
+    if(x>5&&y>5&&x<15&&y<15) continue
+    if((x*17+y*23+x*y*3)%19<9) ink+='M'+x+' '+y+'h1v1h-1Z'
+  }
+  return '<div class="pairArt"><svg viewBox="0 0 21 21" role="img" aria-label="Illustration only"><path fill="#172231" d="'+ink+'"/><text x="10.5" y="11.3" text-anchor="middle" font-size="2.25" font-weight="bold" fill="#172231">DEMO</text></svg></div>'
+}
+function join() {
+  return pane('Phone settings',feature('qr','Join Tarmac Wi-Fi','Scan with your camera or choose <b>Tarmac</b> in Wi-Fi settings. Stay connected even if there’s no internet.','1 of 2 · Wi-Fi')+
+    actions(['web','I’m on Tarmac Wi-Fi']),false)
+}
+function web() {
+  const destination=stack.find(page=>instructions[page])
+  return pane('Phone settings',feature('qr',destination?'Open '+instructions[destination][0].toLowerCase():'Open tarmac.local',
+    'Scan to continue, or visit <b>https://tarmac.local</b>. Verify the certificate. '+(destination==='updates'?'Updates need a trusted browser.':'This code grants no private access.'),'2 of 2 · Settings')+
+    actions(['home','Done']),false)
+}
+function trust() {
+  return pane('Trust a browser',feature('lock','Use your own phone','Join Tarmac Wi-Fi first. A trusted browser can view trips, location and logs, run diagnostics and install updates.')+
+    actions(['join','Wi-Fi help','secondary'],['code','Show trust code']),false)
+}
+function code() {
+  return pane('Trust a browser',feature('qr','Scan with your phone','Use the browser you want to keep. Leaving this screen cancels the code.','One use · Expires in 2 minutes')+
+    actions(['back','Cancel code','secondary'],['scanned','Simulate scan']),false)
+}
+function revoke() {
+  return pane('Revoke access',feature('lock','Sign out every trusted browser?','Everyone will need to ask for access again. Wi-Fi and CarPlay pairings stay as they are.')+
+    actions(['back','Cancel','secondary'],['revoked','Revoke access','secondary danger']),false)
+}
+function help() {
+  return pane('Troubleshooting',group([
+    row('pairHelp','phone','Phone won’t connect','Check wireless settings'),
+    row('picture','display','Blank or blurry screen','Recover from your phone'),
+    row('touch','sliders','Taps miss the target','Calibrate from your phone'),
+    row('music','sound','Music skips','Try automatic audio')
+  ])+note('For a connection report, open Troubleshooting in a trusted browser.'))
+}
+function system() {
+  const size={wide:'800 × 480',compact:'616 × 480',tall:'994 × 1080'}[$('shape').value]
+  return pane('About & updates',group([metric('Tarmac','v0.1.0'),metric('Visible display',size),
+    metric('Vehicle GPS',scene==='nofix'?'Waiting for fix':'Available'),metric('CPU temperature','47 °C')],'data')+
+    actions(['updates','Software updates','secondary']))
+}
+const instructions={
+  advanced:['Advanced','Use phone settings','Open <b>CarPlay → Advanced</b> on your phone for video settings, screen edges and the Tarmac app icon.'],
+  picture:['Picture recovery','Use your phone','With CarPlay open, go to <b>Troubleshooting → Picture</b> at tarmac.local. Try refreshing a blurry image before restarting video.'],
+  touch:['Touch calibration','Start on your phone','Keep Android Auto open. From <b>Troubleshooting → Touch</b> at tarmac.local, choose Calibrate. Tap the three rings in order.'],
+  updates:['Software updates','Park and use stable power','Trust a browser before disconnecting USB data. Keep power connected. On your phone, rejoin Tarmac Wi-Fi and open <b>tarmac.local/maintenance</b>.']
+}
+function guide(key) {
+  const [title,headline,desc]=instructions[key]
+  return pane(title,feature('phone',headline,desc)+actions(['join','Settings on your phone','secondary']))
+}
+function rescue(restarted) {
+  return '<div class="pane"><div class="rescue"><div class="label">'+icon('phone')+' Phone · tarmac.local</div>'+
+    '<h2>'+(restarted?'Did the picture return?':'Black screen after Home?')+'</h2>'+
+    (restarted?'<p>Video restart requested. Check the car display before continuing.</p>'+
+      actions(['home','Yes, I can see it'])+actions(['report','Still black','secondary']):
+      '<p>While parked, keep Android Auto open. Restart the video connection once. CarPlay pairing and saved settings stay intact.</p>'+
+      actions(['restarted','Restart video'])+actions(['refresh','Blurry instead? Refresh picture','secondary']))+
+    '</div></div>'
+}
+function result(key) {
+  const [title,body]={
+    expired:['Code expired','The code is no longer valid. You can request a new one.'],
+    scanned:['Browser trusted','This browser can now open private features. The code is no longer valid.'],
+    revoked:['Access revoked','Trusted browsers have been signed out. CarPlay and Wi-Fi stay paired.'],
+    report:['Save a connection report','Use a trusted browser to download a connection report before unplugging. Nothing is uploaded automatically.'],
+    refresh:['Refresh requested','Look at the car display. If it is still black, return to Troubleshooting and restart video once.']
+  }[key]
+  if(key==='expired') return pane('Trust a browser',feature('lock',title,body)+actions(['renew','New code']),false)
+  return '<div class="pane"><div class="handoff">'+icon(['revoked','scanned'].includes(key)?'check':'info')+
+    '<div><h2>'+title+'</h2><p>'+body+'</p></div>'+button('home','Done','primary action','style="flex:none;min-width:10em"')+'</div></div>'
+}
+function locked() {
+  return pane('Driving',feature('lock','Available when parked','You can still view this trip or return to CarPlay.')+actions(['trip','This trip','secondary']))
+}
+
+const pages={home,settings,display,carplay,layout,music,trip,breaks,gauges,project,pair,pairHelp,
+  access,join,web,trust,code,revoke,help,system,locked,rescue:()=>rescue(false),restarted:()=>rescue(true)}
+const captions={
+  connected:'Try Display → Day, or open Settings to explore the new menu. Switch scenarios for pairing, driving or recovery.',
+  first:'Pair over Bluetooth and leave Wi-Fi on. You can use CarPlay without giving the browser access to private data.',
+  missing:'Start CarPlay opens a waiting screen with a way back. A missing phone never blocks the rest of Tarmac.',
+  moving:'While moving, the trip and CarPlay stay available. Setup waits until the car is parked.',
+  obd:'Open This trip → Vehicle gauges. An adapter adds readings without moving any of the main controls.',
+  nofix:'Try Display → Sunset to sunrise. With no usable fix, Tarmac falls back to your selected appearance.',
+  blank:'Phone view during a simulated display failure. Recovery works even when the car touchscreen is unusable.',
+  auto:'Tap Stay in Tarmac to skip auto-start just for this drive. Reset to try again.',
+  layout:'Change the sidebar and size to see an example before reconnecting. The full size range stays available on your phone.',
+  display:'Switch to Day, then turn on Sunset to sunrise. In this evening example, only Tarmac switches back to dark colors.',
+  settings:'The five groups use the same names on the dashboard and phone. The arrow opens CarPlay.',
+  trip:'Distance and elapsed time can come from the car’s GPS. Try a break reminder or switch to OBD connected.',
+  code:'These are simulated codes. The prototype cannot connect to your phone or change access.',
+  project:'This is the handoff to full-screen CarPlay. The Tarmac icon brings you back to the dashboard.',
+  pair:'This is the waiting screen. Use the simulated connection to see the handoff without an iPhone.'
+}
+function render() {
+  const page=current()
+  screenEl.className=isDay()?'day':''
+  $('radio').className=$('shape').value
+  screenEl.innerHTML=pages[page]?pages[page]():instructions[page]?guide(page):result(page)
+  $('hint').textContent=caption(page)
+}
+function caption(page) {
+  if(['code','join','web','trust','revoke','scanned','revoked','expired'].includes(page)) return captions.code
+  if(page==='rescue'||page==='restarted') return captions.blank
+  if(page==='home') {
+    if(state.skipped&&!state.live) return 'Auto-start skipped for this drive. The startup preference stays the same.'
+    return state.live&&!['moving','obd'].includes(scene)?captions.connected:captions[scene]
+  }
+  if(page==='display'&&scene==='nofix'||page==='trip'&&['obd','moving','nofix'].includes(scene)) return captions[scene]
+  return captions[page]||'Interactive concept with sample data. Changes stay in this demo. Reset restarts the selected scenario.'
+}
+let autoTimer,codeTimer
+function openPage(next) {
+  if(moving()&& !['home','trip','project','back'].includes(next)) next='locked'
+  if(current()==='code') clearTimeout(codeTimer)
+  if(next==='home') stack=['home']
+  else if(next==='back') { if(stack.length>1) stack.pop() }
+  else if(next==='project') stack=['home','project']
+  else if(next==='renew') stack[stack.length-1]='code'
+  else if(next==='expired') stack[stack.length-1]='expired'
+  else if(['scanned','revoked'].includes(next)) stack=['home',next]
+  else if(stack.includes(next)) stack=stack.slice(0,stack.indexOf(next)+1)
+  else stack.push(next)
+  if(current()==='code') codeTimer=setTimeout(()=>openPage('expired'),120000)
+  render()
+}
+screenEl.addEventListener('click',event=>{
+  const target=event.target.closest('button[data-do]')
+  if(!target) return
+  const [action,key,value]=target.dataset.do.split(':')
+  if(autoTimer) {
+    clearTimeout(autoTimer)
+    autoTimer=null
+    state.skipped=true
+  }
+  if(action==='choose'||action==='toggle') {
+    if(action==='choose') state[key]=value
+    else state[key]=!state[key]
+    state.pending=['side','scale','quality'].some(setting=>state[setting]!==applied[setting])
+    render()
+    if(event.detail===0) screenEl.querySelector('[data-do="'+target.dataset.do+'"]')?.focus()
+  } else if(action==='accept') {
+    state.live=true
+    applied={...state}
+    state.pending=false
+    openPage('project')
+  } else if(action==='stay') openPage('home')
+  else openPage(action)
+})
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&stack.length>1) openPage('back')
+})
+
+if(matchMedia('(max-width:520px)').matches) $('shape').value='tall'
+reset()
+</script>
+</body>
+</html>

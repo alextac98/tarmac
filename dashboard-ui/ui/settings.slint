@@ -1,0 +1,184 @@
+import { Action, Glyph, Hint, Label, Palette, Symbols } from "controls.slint";
+
+// Section selection stays in reach while only the settings column moves.
+export component SettingsList inherits Rectangle {
+    in property <string> section;
+    in-out property <length> offset;
+    callback select(string);
+    vertical-stretch: 1;
+    private property <length> limit: max(0px, body.height - pane.height);
+    private property <bool> overflowing: root.limit > 0px;
+    private property <length> step: max(60px, pane.height - 68px);
+
+    nav := VerticalLayout {
+        x: 0px; y: 0px;
+        width: 174px;
+        height: min(parent.height, 504px);
+        spacing: 4px;
+        for tab in [
+            { page: "settings", title: "CarPlay", icon: Symbols.cast },
+            { page: "display", title: "Display", icon: Symbols.sun },
+            { page: "touch", title: "Touch", icon: Symbols.sliders },
+            { page: "network", title: "Phone", icon: Symbols.phone },
+            { page: "help", title: "Help", icon: Symbols.help },
+            { page: "system", title: "Device", icon: Symbols.info },
+        ]: Rectangle {
+            private property <bool> selected: root.section == tab.page;
+            background: press.pressed ? Palette.surface-hover : self.selected ? Palette.accent : transparent;
+            border-radius: 13px;
+            private property <color> ink: self.selected && !press.pressed ? Palette.accent-ink : Palette.ink;
+            Glyph { width: 25px; x: 14px; y: (parent.height - self.height)/2; commands: tab.icon; tint: parent.ink; }
+            Label { x: 51px; text: tab.title; color: parent.ink; font-size: 20px; }
+            press := TouchArea { clicked => { root.select(tab.page); } }
+        }
+    }
+
+    pane := Flickable {
+        x: nav.width + 16px;
+        width: parent.width - self.x - 62px;
+        height: parent.height;
+        content-height: body.height;
+        content-width: self.width;
+        content-y <=> root.offset;
+        mouse-drag-pan-enabled: true;
+        body := VerticalLayout {
+            width: pane.width;
+            height: self.preferred-height;
+            spacing: 6px;
+            @children
+        }
+    }
+
+    // Fade clipped rows where the list continues beyond the viewport.
+    if root.offset < -1px: Rectangle {
+        x: pane.x; y: 0px; width: pane.width; height: 12px;
+        background: @linear-gradient(180deg, Palette.bg, Palette.bg.with-alpha(0));
+    }
+    if -root.offset < root.limit - 1px: Rectangle {
+        x: pane.x; y: parent.height - self.height; width: pane.width; height: 12px;
+        background: @linear-gradient(0deg, Palette.bg, Palette.bg.with-alpha(0));
+    }
+
+    // The same boundaries apply to drags, the preview wheel, and page buttons.
+    function move-to(y: length) {
+        root.offset = clamp(y, -root.limit, 0px);
+    }
+    changed limit => { root.offset = clamp(root.offset, -root.limit, 0px); }
+    changed offset => {
+        if root.offset > 0px || root.offset < -root.limit { root.move-to(root.offset); }
+    }
+
+    if root.overflowing: Rectangle {
+        width: 54px; x: parent.width - self.width;
+        Action {
+            y: 0px; height: 54px; icon: "M5 15.5 12 8.5 19 15.5"; enabled: root.offset < -0.5px;
+            clicked => { root.move-to(root.offset + root.step); }
+        }
+        track := Rectangle {
+            y: 65px; height: parent.height - 130px;
+            width: 5px; x: (parent.width - self.width)/2;
+            border-radius: 3px; background: Palette.surface-alt;
+            Rectangle {
+                width: parent.width;
+                height: max(30px, parent.height * (pane.height / body.height));
+                y: (parent.height - self.height) * clamp(-root.offset / max(1px, root.limit), 0, 1);
+                border-radius: 3px; background: Palette.accent;
+            }
+        }
+        TouchArea {
+            y: track.y; height: track.height;
+            clicked => { root.move-to(-root.limit * self.mouse-y / self.height); }
+        }
+        Action {
+            height: 54px; y: parent.height - self.height;
+            icon: "M5 8.5 12 15.5 19 8.5"; enabled: -root.offset < root.limit - 0.5px;
+            clicked => { root.move-to(root.offset - root.step); }
+        }
+    }
+}
+
+export component Section inherits Label {
+    height: 37px;
+    color: Palette.accent;
+    font-size: 17px;
+    font-weight: 700;
+}
+
+export component Setting inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> toggle;
+    in property <bool> checked;
+    in property <bool> danger;
+    callback clicked();
+    height: root.detail == "" ? 58px : 68px;
+    border-radius: 12px;
+    background: press.pressed ? Palette.surface-hover : Palette.surface;
+    Label {
+        x: 17px; width: parent.width - (root.toggle ? 110px : 67px);
+        height: root.detail == "" ? parent.height : 28px;
+        y: root.detail == "" ? 0px : 8px;
+        text: root.title; color: root.danger ? Palette.red : Palette.ink; font-size: 20px;
+    }
+    Hint {
+        x: 17px; width: parent.width - (root.toggle ? 110px : 67px);
+        y: 36px; height: 24px; wrap: no-wrap; font-size: 16px;
+        text: root.detail;
+    }
+    if root.toggle: Rectangle {
+        width: 57px; height: 33px; border-radius: 17px;
+        x: parent.width - 74px; y: (parent.height - self.height)/2;
+        background: root.checked ? Palette.accent : Palette.muted;
+        Rectangle {
+            x: root.checked ? 28px : 4px; y: 4px;
+            width: 25px; height: 25px; border-radius: 13px; background: Palette.bg;
+        }
+    }
+    if !root.toggle: Glyph {
+        commands: Symbols.next; tint: Palette.muted; width: 20px;
+        x: parent.width - 38px; y: (parent.height - self.height)/2;
+    }
+    press := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Reading inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    height: 29px;
+    Hint { x: 0px; text: root.label; width: parent.width * 0.44; wrap: no-wrap; font-size: 16px; }
+    Label {
+        text: root.value; width: parent.width * 0.56; x: parent.width - self.width;
+        horizontal-alignment: right; font-size: 17px;
+    }
+}
+
+export component Group inherits Rectangle {
+    background: Palette.surface;
+    border-radius: 13px;
+    height: contents.preferred-height;
+    contents := VerticalLayout {
+        padding-left: 16px; padding-right: 16px;
+        padding-top: 10px; padding-bottom: 10px;
+        @children
+    }
+}
+
+export component MusicQuality inherits Group {
+    in property <bool> pcm;
+    callback select(bool);
+    HorizontalLayout {
+        height: 54px; spacing: 6px;
+        Label { text: "Music quality"; font-size: 20px; horizontal-stretch: 1; }
+        Action { label: "Auto"; width: 107px; primary: !root.pcm; clicked => { root.select(false); } }
+        Action { label: "PCM only"; width: 128px; primary: root.pcm; clicked => { root.select(true); } }
+    }
+    Hint {
+        height: 34px; font-size: 16px;
+        text: root.pcm ? "Uses more Wi-Fi bandwidth. Try Auto if audio skips." : "Your iPhone chooses AAC or uncompressed audio.";
+    }
+}
+
+export component Divider inherits Rectangle {
+    height: 11px;
+    Rectangle { y: 5px; height: 1px; background: Palette.border; }
+}

@@ -182,12 +182,13 @@ def launch():
     assert b"Trust this phone" in request("/maintenance")
     assert b"Trust this phone" in request("/pair")
     for path in ("/api/update/status", "/logs?which=connection", "/diag", "/api/trips",
-                 "/api/obd/live", "/api/trips/1.gpx"):
+                 "/api/obd/live", "/api/names", "/api/parking", "/api/trips/1.gpx"):
         request(path, expected=401)
     request("/api/obd/dtc/clear", "POST", expected=401)
+    request("/api/names", "PUT", "wifi=Guest", expected=401)
     request("/api/update/network", "DELETE", expected=401)
     request("/options", "PUT", expected=400, origin="https://" + IP)
-    request("/options", "PUT", "theme=night")
+    request("/options?layout=shared", "PUT", "theme=night")
     assert request("/dashboard-solar", "PUT", expected=400, origin="https://" + IP) == b"Invalid request."
     request("/dashboard-solar", "PUT", "true")
     request("/options?field=phone_play_pause", "PUT", "false")
@@ -228,6 +229,9 @@ def launch():
             request("/pair", "POST", ticket)
         assert COOKIE != first
     assert "gps" in json.loads(request("/diag"))
+    assert request("/api/parking") == b"null"
+    request("/api/names", "PUT", "bluetooth=My Radio")
+    assert json.loads(request("/api/names"))["bluetooth"] == "My Radio"
     # A request from the IP origin may not sign out the hostname's session.
     request("/session", "DELETE", expected=400, origin="https://" + IP)
     assert request("/health") == b"Tarmac settings ready"
@@ -288,7 +292,23 @@ def main():
     # Non-hotspot sources are rejected before the TLS handshake.
     with socket.create_connection((IP, 443), timeout=2, source_address=("127.0.0.1", 0)) as other:
         assert other.recv(1) == b""
+    # A parked dashboard can configure the maintenance network locally.
+    # The socket returns only status and never reads the password back.
+    def set_station(password):
+        body = json.dumps(dict(ssid="lab", password=password)).encode()
+        return dashboard(b"W" + bytes([len(body)]) + body)
+
+    assert dashboard(b"N") == "empty"
+    assert set_station("short") == "error"
+    assert dashboard(b"N") == "empty"
+    assert set_station("test-only") == "ok"
+    assert dashboard(b"N") == "saved"
+    assert json.loads(request("/api/update/status"))["configured"]
+    assert b"test-only" not in (DATA / "station.conf").read_bytes()
+    assert dashboard(b"D") == "ok" and not (DATA / "station.conf").exists()
+    assert not json.loads(request("/api/update/status"))["configured"]
     request("/api/update/network", "PUT", json.dumps(dict(ssid="lab", password="test-only")))
+    assert dashboard(b"N") == "saved"
     assert run("check")["available"] == "1.0.1"
     assert not (DATA / "apps").exists()
     # Pause the registry response and kill the parent in mid-download.

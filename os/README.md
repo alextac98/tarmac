@@ -85,7 +85,7 @@ channel.
 
 The hotspot uses `172.31.0.2/24`. DHCP assigns `172.31.0.10` through
 `172.31.0.50` and leaves the phone's internet route and DNS unchanged.
-The dashboard's **Network** page lets you rename Wi-Fi and Bluetooth
+The dashboard's **Settings → Phone** page lets you rename Wi-Fi and Bluetooth
 independently. Both default to `Tarmac`. The provisioning tool generates a
 random eight-character Wi-Fi password using lowercase letters and digits.
 For easier typing, add `--readable` to generate one four-letter word followed

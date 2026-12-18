@@ -7,7 +7,7 @@ USB and hosts the phone connection over Bluetooth and Wi-Fi.
 This fork of [CarFluxoid OS v1.4.3](https://github.com/aymene69/CarFluxoid/tree/9bab5c3df993d38d2e7b815db963b9ebb29cc47e)
 targets the US 2024 Subaru Impreza RS with the 11.6-inch portrait display.
 
-![Tarmac home screen without an OBD adapter, with CarPlay and settings shortcuts](docs/dashboard.png)
+![Tarmac Home with Resume CarPlay, This trip, Display and Settings](docs/dashboard.png)
 
 *Headless 800 × 480 preview with sample data. The car applies its own display margins.*
 
@@ -20,7 +20,7 @@ targets the US 2024 Subaru Impreza RS with the 11.6-inch portrait display.
   to the root of `TARMACBOOT` to start with MTP discovery and retry a stalled
   USB handshake once. Other installations default to direct accessory mode.
 - **Vehicle testing** — CarPlay connected on the Subaru at 1920 × 1080.
-  The latest in-car test confirmed that automatic touch mapping works.
+  Earlier in-car tests confirmed automatic touch mapping on the previous UI. The redesigned dashboard still needs a parked test.
   Picture clarity, scrolling and music quality need further testing.
   See the [parked test](docs/IMPREZA.md#parked-test) for measurements.
 
@@ -39,62 +39,145 @@ OS update. An app-only update keeps the old sign-in flow.
 ### Trust a phone for private features
 
 To see location data, trips or logs, use vehicle diagnostics or install
-updates, park and open **Network → Trust a phone** on the car screen.
-While connected to the hotspot, scan the QR code with your phone's camera.
-It works once and expires in two minutes. The regular **Settings** QR code
-just opens settings.
+updates, park and open **Settings → Phone → Trust a browser** on
+the car screen. Join the hotspot, choose **Show trust code** and scan the
+code with your phone's camera. It works once and expires in two minutes.
+Leaving the screen cancels it. The two codes under **Settings on your
+phone** let you join Wi-Fi and open settings without granting private access.
 
 Return using the same browser and address. The browser remembers access
-across reboots for up to a year. To remove access, choose **Forget this
-browser** on the phone or **Network → Forget trusted phones** in the car.
+across reboots for up to a year. To remove access, choose **Phone access → Forget this browser** on the phone or
+**Settings → Phone → Revoke browser access** in the car.
 This leaves Wi-Fi and CarPlay pairing intact.
 
-If the car screen is unavailable, choose **Trust this phone → Use the
+If the car screen is unavailable, choose **Phone access → Trust this phone → Use the
 owner code instead** on the phone. Enter the code from card preparation.
 This temporary session lasts 30 minutes or until reboot.
 
 ### Using the dashboard
 
-The Pi uses a saved Wi-Fi network only during a parked update check or
-installation. It returns to hotspot mode afterward. The settings page is
-available only on the hotspot.
+The dashboard and phone share [five settings groups](docs/design/settings.png).
+While parked, you can change every CarPlay preference from either screen.
+Use the phone for uploading artwork, downloading files and installing software.
 
-Try **Automatic** touch mapping first. If taps miss their targets, park
-and keep Android Auto open. From your
-phone choose **Diagnostics → Calibrate touch**. Tap the center of each
-ring on the car screen. Tarmac saves the result for that display setup
-and uses it for the dashboard, pairing screen and CarPlay.
+**Start or resume CarPlay.** Tap **Open CarPlay**. On your iPhone, keep
+Wi-Fi and Bluetooth on, select Tarmac in Bluetooth settings and allow
+CarPlay. If pairing stalls, choose **Can’t connect?** or **Back to menu**.
+Tap the Tarmac app in CarPlay to open Home, then **Resume CarPlay** to
+return. The clock appears once your phone provides local time.
 
-**Theme → Automatic** follows the radio's day/night signal. **Day** and
-**Night** override it. Tarmac uses this choice for its screens and for
-the appearance it requests from CarPlay.
+**Find a setting.** Open **Settings** to see CarPlay controls right away.
+Pick another section on the left. Swipe the list or tap the arrows on the
+right. Tap a switch row or a choice to save it. Back from an editor returns
+to the same spot. Back from any section leaves Settings.
 
-To keep the gauges and screen bright while Tarmac switches colors, turn on
-**Settings → Sunset to sunrise** on the dashboard. You can also enable it
-under **Display and controls** on your phone and save. This optional
-schedule uses vehicle GPS and time offline. It changes only the dashboard
-and pairing screen. They fall back to **Theme** while waiting for a fix.
-Check **System → Display theme** or **Diagnostics → Live status** on
-your phone to see which mode is in use.
+**Check the current setup.** In **Settings → Device**, scroll through
+**Visible display** to see the video frame, crop, touch grid, mapping,
+trim, calibration and assisted touch. The same card shows the requested
+CarPlay layout, video limits, appearance, audio, app, names and trip
+preferences. Scroll farther for device status, maintenance and reset.
 
-Tap **Tarmac** in CarPlay to open the dashboard. The pinned **CarPlay**
-button takes you back. Performance, trips and vehicle diagnostics appear
-when an OBD adapter connects. Find CPU temperature in °C under **System**.
+**Choose how it starts.** Under **Settings → CarPlay** you can start
+automatically when the radio connects. Tap **Stay in Tarmac** during the
+five-second delay to skip automatic start this time. The Subaru profile
+starts manually.
 
-While parked, open **Diagnostics → Live video & audio** on the phone.
-Scroll on the car display for several seconds to measure video in motion.
-The counters show incoming, sent and acknowledged pictures. The display
-may show fewer frames. If text stays blurry, try **Display recovery →
-Refresh picture** to request a new full frame without restarting video.
+**Fit CarPlay to your screen.** In **CarPlay → Sidebar & control size** choose
+the sidebar position and preview any of six control sizes from 75% to 150%.
+If buttons are clipped, open **Display → Screen edges** to adjust the top
+and bottom by one or ten pixels. Auto uses the radio margins. **Remember
+this screen** saves sidebar, size and edges separately for displays with
+different dimensions, margins or touch grids. Turning it off asks for
+confirmation if the saved layout differs from the shared one.
 
-The default music setting lets the iPhone choose AAC or PCM. To compare,
-play the same downloaded track at the same volume, enable **Settings →
-Music → Offer only uncompressed music (PCM)**, save and reconnect CarPlay.
-Check **Phone audio** to see what the phone actually sent. Turn the option
-off and reconnect if audio stops or video becomes less smooth.
+**Tune video and touch.** In **Display**, scroll down to choose a
+maximum resolution, frame rate and Uconnect compatibility. Resolution
+and compatibility changes require an adapter restart. Reconnect CarPlay
+to apply the frame rate, layout or **Touch → Assisted touch**.
+
+**Customize the CarPlay app.** Scroll to **CarPlay app** in **CarPlay**, then
+edit the name, choose Tarmac, Day, Night or a previously uploaded icon,
+or hide the shortcut. **Use your own image** opens phone setup. Choosing
+a built-in icon keeps your upload. If you hide the shortcut, restore it
+from the phone's CarPlay settings and reconnect.
+
+**Restore defaults.** Under **Settings → Device → Reset settings**, confirm
+to reset CarPlay, theme, app name, artwork and this display's saved layout.
+Pairings, trusted browsers, network names, maintenance Wi-Fi, calibration,
+other display profiles and trips stay saved.
+
+**Rename the adapter.** Open **Settings → Phone** on the dashboard or
+**Phone access → Wi-Fi & Bluetooth names** in a trusted browser. Edit
+the hotspot or Bluetooth name. Names change on the next boot.
+If you change the hotspot name, rejoin it with your existing password.
+
+**Use This trip.** Time, distance and average speed work with usable vehicle
+GPS and speed. **Break reminder** shows a quiet reminder in Tarmac only.
+Park before changing settings. Tarmac closes setup when it detects motion.
+A missing or zero speed reading does not verify that the car is parked.
+
+**Open the gauges.** When an OBD-II adapter connects, **Gauges** replaces
+**Display** in the middle of Home. Tap it for the speedometer, tachometer
+and live engine readings. **This trip → Vehicle gauges** also works while
+parked. If the adapter disconnects, Tarmac returns to the screen you came
+from and restores the Display shortcut.
+
+**Est. gear** uses road speed and engine RPM. The arrows suggest a shift.
+The estimate can be wrong, especially with an automatic or CVT. A dash
+means no usable reading. Check the car’s own instruments for the actual
+gear. The cluster also shows G-force, estimated power and torque, throttle,
+fuel, coolant and battery voltage. If oil temperature is unavailable,
+**Intake** appears when the adapter reports it.
+
+While moving, the dials stay visible and the tabs give way to the trip
+summary and clock. While parked, **Records** has peak speed and G-force,
+acceleration times, the engine type selector and performance reset. These
+records update in memory even during Private drive. They clear when you
+reset performance or restart Tarmac.
+
+**Control what gets saved.** Choose **This trip → Private drive** before
+moving to pause new trip recording until you resume it or restart the Pi.
+Earlier checkpoints remain. CarPlay, live GPS and diagnostic logs still work.
+In a trusted browser, **Phone access** lets you download recorded routes
+as GPX. **Where I parked** saves a text file with an optional GPS position
+and a note such as a garage level. Download it before powering off the Pi.
+
+**Adjust the display.** Open **Settings → Display**. When OBD-II is
+disconnected, you can also use **Display** on Home. **Auto** follows
+the radio's day/night signal. **Day** and **Night** override it.
+**Sunset to sunrise** uses vehicle GPS and time offline to switch the
+dashboard and pairing screen independently of the CarPlay request.
+While waiting for a fix, Tarmac uses the selected theme. The radio
+controls backlight brightness.
+
+**Recover while parked.** On the dashboard, open **Settings → Touch**
+and try **Calibrate touch** if taps miss. **Manual mapping** lets
+you test a different coordinate system or shift taps left or right. If you
+cannot reach **Keep mapping**, wait 15 seconds for the old mapping to
+return. For a blurry picture, open **Help → Blank or blurry screen**
+and choose **Refresh & resume** while your phone is connected. **Restart video** briefly interrupts the picture.
+
+If the screen is blank or hard to tap, join the hotspot on your phone and
+open **Troubleshooting**. Keep Android Auto open.
+
+- **Taps miss their target** opens touch calibration. Try Automatic first.
+  If taps miss, tap the center of each ring once. Tarmac remembers the
+  calibration for that display setup.
+- **Picture is soft or black** offers **Refresh picture** for blur and
+  **Restart video** if the screen stays black. Scroll for several seconds
+  to check live frame rates. Radio acknowledgments confirm delivery only.
+- **Music cuts out** shows live stream details. Under **CarPlay → Music
+  quality**, Automatic lets the iPhone choose AAC or PCM. To compare, try
+  uncompressed music, save, reconnect and play the same track at the same
+  volume. Check **Phone audio** and restore Automatic if playback stutters.
+
+**Prepare for updates.** In **Settings → Device → Maintenance Wi-Fi**, add,
+replace or forget a trusted 2.4 GHz WPA2 network. The Pi uses that network
+only during maintenance. CarPlay keeps its own hotspot. On older OS images
+without this menu, use a trusted browser to set up the network.
 
 If call quality is poor, [check the call format and volume controls](docs/IMPREZA.md#checking-call-audio-and-volume)
-while parked. **Settings → Phone calls** lets you try uncompressed audio
+while parked. **Settings → CarPlay → Phone calls** lets you try uncompressed audio
 in both directions between Tarmac and the iPhone. Save and reconnect
 CarPlay after each change.
 
@@ -103,7 +186,7 @@ CarPlay after each change.
 After a [one-time A/B image install](os/README.md), park, use stable external
 power and disconnect USB data. Join **Tarmac**, open
 [Software updates](https://tarmac.local/maintenance) and save a 2.4 GHz
-WPA2 network with internet access. Rejoin Tarmac when the hotspot returns.
+WPA2 network with internet access if you haven't already. Rejoin Tarmac when the hotspot returns.
 
 - **Update apps** replaces the four bridge applications together. The
   supervisor stays up and restores the previous set if the trial fails.

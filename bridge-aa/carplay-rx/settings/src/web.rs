@@ -39,8 +39,52 @@ fn bridge_dir() -> PathBuf {
         .unwrap_or_else(|| "/run/carfluxoid".into())
 }
 fn save(name: &str, data: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    save_for_layout(name, data, None)
+}
+fn save_for_layout(name: &str, data: &[u8], expected: Option<&str>) -> std::io::Result<()> {
     let _guard = SETTINGS_WRITE.lock().unwrap();
+    // Resolve once at write time. Never use the browser's ID as a path.
+    let profile = if name == "options.txt" {
+        current_display().map(tarmac_config::layout_name).filter(|file| dir().join(file).is_file())
+    } else {
+        None
+    };
+    if expected.is_some_and(|id| id != profile.as_deref().unwrap_or("shared")) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    if let Some(file) = profile {
+        // Keep this screen's overrides out of other cars' defaults.
+        let text = std::str::from_utf8(data).map_err(std::io::Error::other)?;
+        let base = match std::fs::read_to_string(dir().join(name)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            result => result?,
+        };
+        let mut global = tarmac_config::layout_text(&base);
+        for line in text.lines() {
+            if let Some((key, _)) = line.split_once('=')
+                && !tarmac_config::is_layout_key(key.trim())
+            {
+                global.push_str(line);
+                global.push('\n');
+            }
+        }
+        save_locked(&file, tarmac_config::layout_text(text).as_bytes())?;
+        return save_locked(name, global.as_bytes());
+    }
+    save_locked(name, data)?;
+    if name == "logo.png" {
+        // A new upload becomes the active icon even after choosing a preset.
+        let choice = dir().join(tarmac_config::ICON_CHOICE);
+        if choice.try_exists()? {
+            std::fs::remove_file(choice)?;
+            std::fs::File::open(dir())?.sync_all()?;
+        }
+    }
+    Ok(())
+}
+
+fn save_locked(name: &str, data: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let d = dir();
     match std::fs::create_dir(&d) {
         Ok(()) => {}
@@ -68,26 +112,9 @@ fn save(name: &str, data: &[u8]) -> std::io::Result<()> {
 }
 fn reset() -> std::io::Result<()> {
     let _guard = SETTINGS_WRITE.lock().unwrap();
-    let d = dir();
-    if d.try_exists()? {
-        for name in [
-            "logo.png",
-            "name.txt",
-            "app-name.txt",
-            "options.txt",
-            SOLAR_FILE,
-            tarmac_config::PCM_CALLS_FILE,
-            PHONE_PLAY_PAUSE_FILE,
-        ] {
-            match std::fs::remove_file(d.join(name)) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                result => result?,
-            }
-        }
-        std::fs::File::open(d)?.sync_all()?;
-    }
-    Ok(())
+    tarmac_config::reset_in(&dir(), current_display())
 }
+
 fn read_trimmed(path: impl AsRef<Path>) -> Option<String> {
     std::fs::read_to_string(path)
         .ok()
@@ -472,11 +499,34 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
             "text/plain; charset=utf-8",
             oem_name().as_bytes(),
         ),
+        ("GET", "/api/names") => {
+            let wifi = read_trimmed(dir().join("wifi-name.txt")).unwrap_or_else(|| "Tarmac".into());
+            let names = serde_json::json!({"wifi": wifi, "bluetooth": tarmac_config::bluetooth_name()});
+            reply(&mut s, "200 OK", "application/json", names.to_string().as_bytes());
+        }
+        ("PUT", "/api/names") => {
+            // Only the authenticated supervisor route can rename a radio.
+            // Keep the same filename allowlist and input rules as the car.
+            let change = std::str::from_utf8(body).ok()
+                .and_then(|text| text.split_once('='))
+                .filter(|(_, value)| tarmac_config::valid_radio_name(value));
+            match change {
+                Some((kind @ ("wifi" | "bluetooth"), value)) => {
+                    if save(&format!("{kind}-name.txt"), format!("{value}\n").as_bytes()).is_ok() {
+                        reply(&mut s, "200 OK", "text/plain", b"OK");
+                    } else {
+                        reply(&mut s, "507 Insufficient Storage", "text/plain", b"Could not save the name.");
+                    }
+                }
+                _ => reply(&mut s, "400 Bad Request", "text/plain",
+                    b"Start with a letter or number. Use 1-32 English letters, numbers, spaces, dots, dashes or underscores."),
+            }
+        }
         ("GET", "/options") => reply(
             &mut s,
             "200 OK",
             "application/json",
-            options_json().as_bytes(),
+            options_json(current_display()).as_bytes(),
         ),
         ("GET", "/api/media") => reply(
             &mut s,
@@ -541,8 +591,13 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
             if !valid {
                 reply(&mut s, "400 Bad Request", "text/plain", b"Invalid options");
             } else {
-                match save(file, body) {
+                let expected = query.strip_prefix("layout=").filter(|_| file == "options.txt");
+                match save_for_layout(file, body, expected) {
                     Ok(()) => reply(&mut s, "200 OK", "text/plain", b"OK"),
+                    Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => reply(
+                        &mut s, "409 Conflict", "text/plain",
+                        b"The active screen changed. Reload to check its layout before saving.",
+                    ),
                     Err(e) => {
                         eprintln!("WEB_SETTINGS_SAVE {path}: {e}");
                         reply(
@@ -744,6 +799,14 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
                 "application/json; charset=utf-8",
                 crate::obd::live_json().as_bytes(),
             );
+        }
+        // Private like trip exports. The supervisor only permits authenticated
+        // browsers to reach this route. Never include it in /api/display.
+        ("GET", "/api/parking") => {
+            let position = crate::obd::read_car_gps().map(|fix| serde_json::json!({
+                "lat": fix.lat, "lon": fix.lon, "age": fix.gps_age_s,
+            }));
+            reply(&mut s, "200 OK", "application/json", serde_json::json!(position).to_string().as_bytes());
         }
         ("GET", "/api/trips") => reply(
             &mut s,

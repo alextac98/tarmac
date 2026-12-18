@@ -58,14 +58,17 @@ impl Platform for HeadlessPlatform {
 
 fn load_logo_image(settings_dir: &Path) -> Option<slint::Image> {
     let bytes = fs::read(settings_dir.join("logo.png")).ok()?;
-    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?;
-    if img.width() > 512 || img.height() > 512 {
-        return None;
-    }
+    let img = tarmac_config::decode_logo(&bytes)?;
     let rgba = img.to_rgba8();
     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(rgba.width(), rgba.height());
     buf.make_mut_bytes().copy_from_slice(rgba.as_raw());
     Some(slint::Image::from_rgba8(buf))
+}
+
+fn refresh_logo(ui: &DashboardWindow, folder: &Path) {
+    let logo = load_logo_image(folder);
+    ui.set_has_car_logo(logo.is_some());
+    ui.set_car_logo(logo.unwrap_or_default());
 }
 
 fn night_status(night: Option<bool>, dry_run: bool) -> &'static str {
@@ -77,13 +80,78 @@ fn night_status(night: Option<bool>, dry_run: bool) -> &'static str {
     }
 }
 
+fn car_settings(ctrl: &DashboardController) -> CarSettings {
+    let options = ctrl.options();
+    CarSettings {
+        auto_start: options.auto_start,
+        pcm_music: options.pcm_music,
+        pcm_calls: options.pcm_calls,
+        phone_play_pause: tarmac_config::phone_play_pause_in(&ctrl.paths.settings),
+        sidebar: options.sidebar.as_str().into(),
+        scale_percent: options.scale_percent.to_string().into(),
+        resolution: options.max_resolution.to_string().into(),
+        fps: options.fps.to_string().into(),
+        inset_top: options.inset_top.map_or(-1, i32::from),
+        inset_bottom: options.inset_bottom.map_or(-1, i32::from),
+        radio_top: i32::from(ctrl.display.margin_h / 2),
+        radio_bottom: i32::from(ctrl.display.margin_h.div_ceil(2)),
+        canvas_height: i32::from(ctrl.display.height),
+        canvas_width: i32::from(ctrl.display.width),
+        view_width: i32::from(ctrl.display.video_view().1),
+        left_margin: i32::from(ctrl.display.margin_w / 2),
+        right_margin: i32::from(ctrl.display.margin_w.div_ceil(2)),
+        touch_grid: ctrl.display.touch.map(|(w, h)| format!("{w} × {h}")).unwrap_or_default().into(),
+        compatibility: options.h264_poc2,
+        assisted: options.assist_buttons,
+        show_app: options.return_button,
+        app_name: tarmac_config::oem_name_in(&ctrl.paths.settings).into(),
+        icon: tarmac_config::icon_choice(&ctrl.paths.settings).into(),
+    }
+}
+
+fn touch_status(ctrl: &DashboardController) -> TouchStatus {
+    let (mode, trim, testing) = ctrl.touch_mapping();
+    let (calibration, saved) = ctrl.calibration_status();
+    TouchStatus {
+        mode, trim, testing, saved, preview: ctrl.dry_run, calibration: calibration.into(),
+    }
+}
+
 fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     let tel = ctrl.telemetry();
     let (inset_x, inset_y) = ctrl.display.safe_insets();
     ui.set_waiting_mode(waiting);
     ui.set_active_page(ctrl.active_page.clone().into());
+    ui.set_page_title(ctrl.page_title().into());
+    ui.set_resumable(ctrl.resumable());
+    ui.set_pending_start(ctrl.pending_start());
+    ui.set_moving(ctrl.moving());
+    let mut car = car_settings(ctrl);
+    // The --logo preview flag supplies an image without a settings file.
+    if ctrl.dry_run && ui.get_has_car_logo() {
+        car.icon = tarmac_config::icon_choice_with_upload(&ctrl.paths.settings, true).into();
+    }
+    ui.set_car(car);
+    ui.set_touch_status(touch_status(ctrl));
+    if let Some((step, x, y)) = ctrl.preview_target() {
+        ui.set_target_x(x);
+        ui.set_target_y(y);
+        ui.set_calibration_step(step);
+    } else {
+        ui.set_calibration_step(0);
+    }
+    ui.set_private_drive(ctrl.private_drive());
+    ui.set_remembered(ctrl.remembers_layout());
+    ui.set_break_minutes(ctrl.break_minutes as i32);
+    let trip = ctrl.trip_hud();
+    ui.set_perf_trip_active(trip.active);
+    ui.set_perf_trip_dist(trip.distance.into());
+    ui.set_perf_trip_dur(trip.duration.into());
+    ui.set_trip_speed(trip.speed.into());
+    ui.set_reminder(trip.reminder.into());
     let (theme, lighting) = ctrl.lighting();
     ui.set_day_mode(lighting.dashboard == Some(false));
+    ui.set_requested_mode(tarmac_config::mode_label(lighting.requested).into());
     ui.set_theme(theme.into());
     ui.set_solar_status(lighting.solar.into());
     ui.set_night_status(night_status(lighting.dashboard, ctrl.dry_run).into());
@@ -102,19 +170,24 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     }
     ui.set_notice(ctrl.notice.clone().into());
 
-    ui.set_auto_start(ctrl.auto_start_enabled());
-    ui.set_sidebar(ctrl.option("sidebar", "left").into());
-    ui.set_fps(ctrl.option("fps", "30").into());
-    ui.set_scale_percent(ctrl.option("scale_percent", "85").into());
     ui.set_wifi_name(ctrl.radio_name("wifi").into());
     ui.set_bluetooth_name(ctrl.radio_name("bluetooth").into());
 
     ui.set_edit_target(ctrl.edit_target.clone().into());
-    ui.set_draft(ctrl.draft.clone().into());
+    ui.set_preview(ctrl.dry_run);
+    ui.set_station_available(ctrl.station_saved.is_some());
+    ui.set_station_saved(ctrl.station_saved.unwrap_or(false));
+    ui.set_symbols(ctrl.symbols);
+    ui.set_draft(if ctrl.edit_target == "password" {
+        "*".repeat(ctrl.draft.len())
+    } else {
+        ctrl.draft.clone()
+    }.into());
     ui.set_shift(ctrl.shift);
 
-    let obd = ctrl.obd_hud();
+    let (obd, perf) = ctrl.vehicle_hud();
     ui.set_obd_connected(obd.connected);
+    ui.set_obd_simulated(obd.simulated);
     ui.set_obd_dpf_regen(obd.dpf_regen);
     ui.set_obd_status(obd.status.into());
     ui.set_obd_rpm(obd.rpm.into());
@@ -126,6 +199,14 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     ui.set_obd_boost(obd.boost.into());
     ui.set_obd_boost_ratio(obd.boost_ratio);
     ui.set_obd_coolant(obd.coolant.into());
+    ui.set_coolant_f(obd.coolant_f);
+    ui.set_intake_temp(obd.intake_temp);
+    ui.set_secondary_temp_f(obd.secondary_temp_f.unwrap_or_default() as f32);
+    ui.set_secondary_temp(match obd.secondary_temp_f {
+        Some(t) => format!("{t:.0} °F").into(),
+        None => "—".into(),
+    });
+    ui.set_battery_v(obd.battery_v);
     ui.set_obd_fuel(obd.fuel.into());
     ui.set_obd_fuel_ratio(obd.fuel_ratio);
     ui.set_obd_battery(obd.battery.into());
@@ -133,13 +214,13 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     ui.set_obd_rail_egr(obd.rail_egr.into());
     ui.set_obd_dtc_summary(obd.dtc_summary.into());
 
-    let perf = ctrl.perf_hud();
     ui.set_perf_fuel_type(perf.fuel_type.into());
     ui.set_perf_rpm_num(perf.rpm_num.into());
     ui.set_perf_rpm_ratio(perf.rpm_ratio);
     ui.set_perf_shift_urgent(perf.shift_urgent);
     ui.set_perf_shift_reason(perf.shift_reason.into());
     ui.set_perf_speed_num(perf.speed_num.into());
+    ui.set_speed_mph(perf.speed_mph);
     ui.set_perf_power_hp(perf.power_hp.into());
     ui.set_perf_torque_lb_ft(perf.torque_lb_ft.into());
     ui.set_perf_pedal_pct(perf.pedal_pct.into());
@@ -164,9 +245,6 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     ui.set_perf_avg_mpg(perf.avg_mpg.into());
     ui.set_perf_range_miles(perf.range_miles.into());
     ui.set_perf_eco_score(perf.eco_score.into());
-    ui.set_perf_trip_active(perf.trip_active);
-    ui.set_perf_trip_dist(perf.trip_dist.into());
-    ui.set_perf_trip_dur(perf.trip_dur.into());
     ui.set_perf_dpf_soot(perf.dpf_soot.into());
     ui.set_perf_dpf_temp(perf.dpf_temp.into());
     ui.set_perf_rail_psi(perf.rail_psi.into());
@@ -177,7 +255,10 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     ui.set_perf_dtc_list(perf.dtc_list.into());
     ui.set_dtc_clear_armed(ctrl.dtc_clear_armed);
     ui.set_diag_feedback(ctrl.diag_feedback.clone().into());
-    ui.set_clock_time(ctrl.clock_time().into());
+    let (clock, period, date) = ctrl.clock();
+    ui.set_clock_time(clock.into());
+    ui.set_clock_period(period.into());
+    ui.set_calendar_date(date.into());
 
     let flash = ctrl.active_alert_flash();
     ui.set_alert_flash_active(flash.active);
@@ -212,7 +293,7 @@ fn refresh_qr_codes(ui: &DashboardWindow, ctrl: &DashboardController) {
     // App-only upgrades can run on an OS without dashboard pairing.
     ui.set_can_manage_trust(ctrl.dry_run || ctrl.paths.supervisor.join("trust.sock").exists());
     let host = ui.get_web_url();
-    if !host.is_empty() && let Some(m) = qr::QrMatrix::encode(&format!("https://{host}")) {
+    if !host.is_empty() && let Some(m) = qr::QrMatrix::encode(&format!("https://{host}{}", ctrl.phone_section())) {
         ui.set_qr_web_image(m.to_slint_image(5));
         ui.set_has_qr_web(true);
     }
@@ -277,6 +358,50 @@ fn wire_callbacks(
         }
     };
 
+    // Mutations are followed by one state sync and one menu encode.
+    let change = {
+        let ctrl = ctrl.clone();
+        let dirty = dirty.clone();
+        let refresh = refresh.clone();
+        move |edit: &dyn Fn(&mut DashboardController)| {
+            let mut c = ctrl.borrow_mut();
+            edit(&mut c);
+            refresh(&c, false);
+            *dirty.borrow_mut() = true;
+        }
+    };
+    {
+        let change = change.clone();
+        ui.on_set_music(move |pcm| change(&|c| c.set_option("pcm_music", if pcm { "true" } else { "false" })));
+    }
+    {
+        let change = change.clone();
+        ui.on_stay(move || change(&|c| {
+            c.cancel_pending_auto_start();
+            c.notice = "Auto-start skipped for this drive".into();
+        }));
+    }
+    {
+        let change = change.clone();
+        ui.on_wait_help(move || change(&|c| {
+            c.shell_action(8);
+            c.navigate("home");
+            if !c.moving() { c.navigate("connection"); }
+        }));
+    }
+    {
+        let change = change.clone();
+        ui.on_set_break(move |mins| change(&|c| c.set_break(mins as u32)));
+    }
+    {
+        let change = change.clone();
+        ui.on_remember(move |on| change(&|c| c.remember_layout(on)));
+    }
+    {
+        let change = change.clone();
+        ui.on_set_private(move |enabled| change(&|c| c.set_private_drive(enabled)));
+    }
+
     {
         let ctrl = ctrl.clone();
         let dirty = dirty.clone();
@@ -284,17 +409,19 @@ fn wire_callbacks(
         let network_ui = ui.as_weak();
         ui.on_navigate(move |page| {
             let mut c = ctrl.borrow_mut();
-            c.cancel_pending_auto_start();
-            c.notice.clear();
-            c.active_page = page.to_string();
-            c.leave_disconnected_obd();
-            c.dtc_clear_armed = false;
+            let opens_section = c.opens_section(page.as_str());
+            c.navigate(page.as_str());
+            c.restrict_setup();
             if let Some(ui) = network_ui.upgrade() {
+                // Preserve the scrolled section on Back from a task or keyboard.
+                if opens_section {
+                    ui.set_settings_y(0.);
+                }
                 cancel_pairing(&ui, &mut c);
                 ui.set_trust_notice("".into());
                 ui.set_phones_forgotten(false);
                 match c.active_page.as_str() {
-                    "network" => refresh_qr_codes(&ui, &c),
+                    "network" | "join" | "web" => refresh_qr_codes(&ui, &c),
                     "trust" => show_pairing_code(&ui, &mut c),
                     _ => {}
                 }
@@ -320,58 +447,47 @@ fn wire_callbacks(
             }
         });
     }
+    // Recheck at release as well as when drawing the parked tabs. A new
+    // speed sample or disconnect can arrive while a finger is down.
+    let parked_vehicle_action = {
+        let change = change.clone();
+        move |action: &dyn Fn(&mut DashboardController)| change(&|c| {
+            c.leave_disconnected_obd();
+            if c.active_page == "perf" && !c.moving() {
+                action(c);
+            } else {
+                c.restrict_setup();
+            }
+        })
+    };
     {
-        let ctrl = ctrl.clone();
-        let dirty = dirty.clone();
-        let refresh = refresh.clone();
-        ui.on_reset_perf(move || {
-            let c = ctrl.borrow();
-            c.reset_perf();
-            refresh(&c, false);
-            *dirty.borrow_mut() = true;
-        });
+        let parked = parked_vehicle_action.clone();
+        ui.on_reset_perf(move || parked(&|c| c.reset_perf()));
     }
     {
-        let ctrl = ctrl.clone();
-        let dirty = dirty.clone();
-        let refresh = refresh.clone();
-        ui.on_toggle_fuel_type(move || {
-            let c = ctrl.borrow();
-            c.toggle_fuel_type();
-            refresh(&c, false);
-            *dirty.borrow_mut() = true;
-        });
+        let parked = parked_vehicle_action.clone();
+        ui.on_toggle_fuel_type(move || parked(&|c| c.toggle_fuel_type()));
     }
     {
-        let ctrl = ctrl.clone();
-        let dirty = dirty.clone();
-        let refresh = refresh.clone();
-        ui.on_set_perf_tab(move |tab| {
-            let mut c = ctrl.borrow_mut();
+        let parked = parked_vehicle_action.clone();
+        ui.on_set_perf_tab(move |tab| parked(&|c| {
             c.perf_tab = tab.to_string();
             c.dtc_clear_armed = false;
-            refresh(&c, false);
-            *dirty.borrow_mut() = true;
-        });
+            c.diag_feedback.clear();
+        }));
     }
     {
-        let ctrl = ctrl.clone();
-        let dirty = dirty.clone();
-        let refresh = refresh.clone();
-        ui.on_diag_read_dtcs(move || {
-            let mut c = ctrl.borrow_mut();
+        let parked = parked_vehicle_action.clone();
+        ui.on_diag_read_dtcs(move || parked(&|c| {
+            if !c.diagnostics_available() { return; }
             c.dtc_clear_armed = false;
             c.request_obd_post("/api/obd/dtc/read", "Requested ECU trouble codes…");
-            refresh(&c, false);
-            *dirty.borrow_mut() = true;
-        });
+        }));
     }
     {
-        let ctrl = ctrl.clone();
-        let dirty = dirty.clone();
-        let refresh = refresh.clone();
-        ui.on_diag_clear_dtcs(move || {
-            let mut c = ctrl.borrow_mut();
+        let parked = parked_vehicle_action.clone();
+        ui.on_diag_clear_dtcs(move || parked(&|c| {
+            if !c.diagnostics_available() { return; }
             if !c.dtc_clear_armed {
                 c.dtc_clear_armed = true;
                 c.diag_feedback = "Tap again to clear trouble codes (Mode 04).".into();
@@ -379,32 +495,13 @@ fn wire_callbacks(
                 c.dtc_clear_armed = false;
                 c.request_obd_post("/api/obd/dtc/clear", "Sent request to clear trouble codes (Mode 04).");
             }
-            refresh(&c, false);
-            *dirty.borrow_mut() = true;
-        });
+        }));
     }
     {
-        let ctrl = ctrl.clone();
-        let dirty = dirty.clone();
-        let refresh = refresh.clone();
-        ui.on_dismiss_alert(move || {
-            let mut c = ctrl.borrow_mut();
-            c.dismiss_alert_flash();
-            refresh(&c, false);
-            *dirty.borrow_mut() = true;
-        });
+        let change = change.clone();
+        ui.on_dismiss_alert(move || change(&|c| c.dismiss_alert_flash()));
     }
-    {
-        let ctrl = ctrl.clone();
-        let dirty = dirty.clone();
-        let refresh = refresh.clone();
-        ui.on_test_alert_flash(move || {
-            let mut c = ctrl.borrow_mut();
-            c.trigger_test_flash();
-            refresh(&c, false);
-            *dirty.borrow_mut() = true;
-        });
-    }
+    ui.on_test_alert_flash(move || parked_vehicle_action(&|c| c.trigger_test_flash()));
     {
         let ctrl = ctrl.clone();
         let dirty = dirty.clone();
@@ -424,7 +521,7 @@ fn wire_callbacks(
         ui.on_restart_carplay(move || {
             let mut c = ctrl.borrow_mut();
             c.start_carplay(true);
-            refresh(&c, false);
+            refresh(&c, c.dry_run && !c.maintenance_active());
             *dirty.borrow_mut() = true;
         });
     }
@@ -435,7 +532,7 @@ fn wire_callbacks(
         ui.on_wait_back(move || {
             let mut c = ctrl.borrow_mut();
             c.cancel_pending_auto_start();
-            c.active_page = "home".into();
+            c.navigate("home");
             c.shell_action(8);
             refresh(&c, false);
             *dirty.borrow_mut() = true;
@@ -491,15 +588,45 @@ fn wire_callbacks(
         });
     }
     {
-        let ctrl = ctrl.clone();
-        let dirty = dirty.clone();
-        let refresh = refresh.clone();
-        ui.on_set_fps(move |val| {
-            let mut c = ctrl.borrow_mut();
-            c.set_option("fps", val.as_str());
-            refresh(&c, false);
-            *dirty.borrow_mut() = true;
-        });
+        let change = change.clone();
+        ui.on_save_option(move |key, val| change(&|c| c.set_option(key.as_str(), val.as_str())));
+    }
+    {
+        let change = change.clone();
+        ui.on_choose_icon(move |icon| change(&|c| c.choose_icon(icon.as_str())));
+    }
+    {
+        let change = change.clone();
+        ui.on_recover(move |action| change(&|c| c.recover(action.as_str())));
+    }
+    {
+        let change = change.clone();
+        ui.on_test_mapping(move |mode, trim| change(&|c| c.test_mapping(mode, trim)));
+    }
+    {
+        let change = change.clone();
+        ui.on_forget_station(move || change(&|c| c.forget_station()));
+    }
+    {
+        let change = change.clone();
+        ui.on_key_symbols(move || change(&|c| c.symbols = !c.symbols));
+    }
+    {
+        let change = change.clone();
+        ui.on_preview_tap(move |hit| change(&|c| c.preview_tap(hit)));
+    }
+    {
+        let change = change.clone();
+        let weak = ui.as_weak();
+        ui.on_reset_settings(move || change(&|c| {
+            c.reset_settings();
+            if !c.paths.settings.join("logo.png").is_file()
+                && let Some(ui) = weak.upgrade()
+            {
+                ui.set_has_car_logo(false);
+                ui.set_car_logo(slint::Image::default());
+            }
+        }));
     }
     {
         let ctrl = ctrl.clone();
@@ -530,7 +657,8 @@ fn wire_callbacks(
         ui.on_key_press(move |ch| {
             let mut c = ctrl.borrow_mut();
             c.notice.clear();
-            if c.draft.chars().count() < 32 {
+            let limit = if c.edit_target == "password" { 63 } else { 32 };
+            if c.draft.chars().count() < limit {
                 c.draft.push_str(ch.as_str());
             }
             refresh(&c, false);
@@ -579,7 +707,7 @@ fn wire_callbacks(
         ui.on_key_cancel(move || {
             let mut c = ctrl.borrow_mut();
             c.notice.clear();
-            c.active_page = "network".into();
+            c.navigate("back");
             refresh(&c, false);
             *dirty.borrow_mut() = true;
         });
@@ -996,10 +1124,7 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
         std::env::var("TARMAC_MDNS").as_deref() == Ok("1"),
     );
     ui.set_web_url(host.into());
-    if let Some(logo) = load_logo_image(&paths.settings) {
-        ui.set_car_logo(logo);
-        ui.set_has_car_logo(true);
-    }
+    refresh_logo(&ui, &paths.settings);
     wire_callbacks(&ui, ctrl.clone(), dirty.clone());
     refresh_qr_codes(&ui, &ctrl.borrow());
     sync_ui(&ui, &ctrl.borrow(), false);
@@ -1033,6 +1158,8 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
                    cfg_cache: &mut HashMap<(u32, u32), (Vec<u8>, i32)>,
                    encoder: &mut Option<PersistentH264Encoder>| {
         ctrl.leave_disconnected_obd();
+        ctrl.update_break();
+        ctrl.restrict_setup();
         ctrl.display = ctrl.negotiated_display();
         let (w, h) = ctrl.display.canvas();
         let ref_h264 = ctrl.paths.assets.join(format!("attente-{w}x{h}.h264"));
@@ -1083,6 +1210,7 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
     );
     *dirty.borrow_mut() = false;
 
+    let mut last_scroll = (Instant::now(), ui.get_settings_y());
     let mut rx = [0u8; 32];
     loop {
         if let Ok(n) = server.recv(&mut rx) {
@@ -1112,17 +1240,28 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
                     }
                 }
             } else if let Ok(report) = rx[..n].try_into() {
-                dispatch_touch(&ui, &window, &mut pixel_buf, report);
+                if ctrl.borrow_mut().restrict_setup() {
+                    *dirty.borrow_mut() = true;
+                } else {
+                    dispatch_touch(&ui, &window, &mut pixel_buf, report);
+                }
             }
         }
 
+        // Advance Flickable's drag recognition and inertia even when no new
+        // reports arrive. Coalesce movement without delaying button actions.
         let mut need_publish = *dirty.borrow();
+        if ui.get_in_settings() {
+            slint::platform::update_timers_and_animations();
+            need_publish |= last_scroll.0.elapsed() >= Duration::from_millis(60)
+                && ui.get_settings_y() != last_scroll.1;
+        }
         {
             let mut c = ctrl.borrow_mut();
             if c.check_carplay_job() {
                 need_publish = true;
             }
-            if c.maybe_auto_start() {
+            if c.maybe_auto_start() || c.pending_start() != ui.get_pending_start() {
                 need_publish = true;
             }
             if c.active_page != "trust" && ui.get_has_qr_trust() {
@@ -1134,36 +1273,37 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
             }
         }
 
-        // Live dynamic refresh (~12-15 FPS cap on Perf, ~0.8 FPS on Home) whenever obd.json updates
+        // Vehicle gauges use live samples. Home only needs visible changes.
         let page_now = ctrl.borrow().active_page.clone();
-        let min_interval = if page_now == "perf" {
-            Duration::from_millis(60)
-        } else if page_now == "home" {
-            Duration::from_millis(1200)
-        } else {
-            Duration::from_secs(3600)
-        };
-        // Defer hidden dashboard encodes on the Pi. Keep the old mtime so
-        // the first visible pass picks up pending changes. Alerts below
-        // still render immediately over phone video.
-        if ui.get_obd_connected()
-            && (page_now == "perf" || page_now == "home")
-            && last_obd_publish.elapsed() >= min_interval
+        if page_now == "perf" && last_obd_publish.elapsed() >= Duration::from_millis(60)
             && !streaming.exists()
         {
-            let cur_obd_mtime = fs::metadata(paths.bridge.join("obd.json"))
-                .and_then(|m| m.modified())
-                .ok();
-            if cur_obd_mtime != last_obd_mtime {
-                last_obd_mtime = cur_obd_mtime;
+            let mtime = fs::metadata(paths.bridge.join("obd.json"))
+                .and_then(|m| m.modified()).ok();
+            if mtime != last_obd_mtime {
+                last_obd_mtime = mtime;
                 last_obd_publish = Instant::now();
                 need_publish = true;
             }
+        } else if matches!(page_now.as_str(), "home" | "trip")
+            && last_obd_publish.elapsed() >= Duration::from_secs(1)
+        {
+            last_obd_publish = Instant::now();
+            let mut c = ctrl.borrow_mut();
+            c.update_break();
+            if !streaming.exists() {
+                let trip = c.trip_hud();
+                need_publish |= trip.active != ui.get_perf_trip_active()
+                    || trip.distance != ui.get_perf_trip_dist().as_str()
+                    || trip.duration != ui.get_perf_trip_dur().as_str()
+                    || (page_now == "trip" && trip.speed != ui.get_trip_speed().as_str())
+                    || trip.reminder != ui.get_reminder().as_str();
+            }
         }
 
-        // Continuous background alert-flash check (works even while CarPlay is active!)
+        // Track performance and alerts independently of screen redraws.
         let alert_ctrl_ev = {
-            let (_, ev) = ctrl.borrow().poll_alert_flash();
+            let (_, ev) = ctrl.borrow().poll_vehicle();
             ev
         };
         if let Some(ev) = alert_ctrl_ev {
@@ -1198,9 +1338,30 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
                     need_publish = true;
                 }
             }
+            let cur_logo_mtime = fs::metadata(paths.settings.join("logo.png"))
+                .and_then(|m| m.modified()).ok();
+            if cur_logo_mtime != last_logo_mtime {
+                last_logo_mtime = cur_logo_mtime;
+                refresh_logo(&ui, &paths.settings);
+                need_publish = true;
+            }
             let active = c.maintenance_active();
             let (theme, lighting) = c.lighting();
-            if c.obd_connected() != ui.get_obd_connected()
+            if c.restrict_setup()
+                || c.refresh_station()
+                || c.remembers_layout() != ui.get_remembered()
+                || c.private_drive() != ui.get_private_drive()
+                || c.break_minutes as i32 != ui.get_break_minutes()
+                || c.radio_name("wifi") != ui.get_wifi_name().as_str()
+                || c.radio_name("bluetooth") != ui.get_bluetooth_name().as_str()
+                || (c.active_page == "home" && c.clock().0 != ui.get_clock_time().as_str())
+                || c.resumable() != ui.get_resumable()
+                || c.moving() != ui.get_moving()
+                || c.obd_connected() != ui.get_obd_connected()
+                || (c.active_page == "trip" && c.gps_available() != (ui.get_gps_status() == "Vehicle fix"))
+                || car_settings(&c) != ui.get_car()
+                || touch_status(&c) != ui.get_touch_status()
+                || tarmac_config::mode_label(lighting.requested) != ui.get_requested_mode().as_str()
                 || theme != ui.get_theme().as_str()
                 || lighting.solar != ui.get_solar_status().as_str()
                 || night_status(lighting.dashboard, c.dry_run) != ui.get_night_status().as_str()
@@ -1212,25 +1373,9 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
             }
         }
 
-        // Refresh live telemetry (CPU temp / GPS) every 15 s when on Home/System
         if last_telemetry_refresh.elapsed() >= Duration::from_secs(15) && !streaming.exists() {
             last_telemetry_refresh = Instant::now();
-            let cur_logo_mtime = fs::metadata(paths.settings.join("logo.png"))
-                .and_then(|m| m.modified())
-                .ok();
-            if cur_logo_mtime != last_logo_mtime {
-                last_logo_mtime = cur_logo_mtime;
-                if let Some(logo) = load_logo_image(&paths.settings) {
-                    ui.set_car_logo(logo);
-                    ui.set_has_car_logo(true);
-                }
-                need_publish = true;
-            } else {
-                let page = ctrl.borrow().active_page.clone();
-                if page == "home" || page == "system" {
-                    need_publish = true;
-                }
-            }
+            need_publish |= ctrl.borrow().active_page == "system";
         }
 
         if need_publish {
@@ -1242,6 +1387,7 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
                 &mut cfg_cache,
                 &mut encoder,
             );
+            last_scroll = (Instant::now(), ui.get_settings_y());
             *dirty.borrow_mut() = false;
         }
     }
@@ -1287,14 +1433,50 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         ("10_impreza_1080.png", "home", false, "1920 1080 926 0"),
         ("11_impreza_wait_1080.png", "home", true, "1920 1080 926 0"),
         ("12_impreza_settings_1080.png", "settings", false, "1920 1080 926 0"),
-        ("13_sport.png", "corsa", false, "800 480 0 0"),
-        ("14_trip.png", "voyage", false, "800 480 0 0"),
+        ("13_records.png", "records", false, "800 480 0 0"),
+        ("14_gauges.png", "voyage", false, "800 480 0 0"),
         ("15_diagnostics.png", "sante", false, "800 480 0 0"),
-        ("16_network_pi_os.png", "network", false, "800 480 0 0"),
-        ("17_network_ip.png", "network", false, "800 480 0 0"),
+        ("16_network_pi_os.png", "web", false, "800 480 0 0"),
+        ("17_network_ip.png", "web", false, "800 480 0 0"),
         ("18_trust.png", "trust", false, "800 480 0 0"),
         ("19_forget.png", "forget", false, "800 480 0 0"),
         ("20_impreza_trust.png", "trust", false, "1920 1080 926 0"),
+        ("21_layout.png", "layout", false, "800 480 0 0"),
+        ("22_layout_tall.png", "layout", false, "1920 1080 926 0"),
+        ("23_display.png", "display", false, "800 480 0 0"),
+        ("24_trip.png", "trip", false, "800 480 0 0"),
+        ("25_home_day.png", "home", false, "800 480 0 0"),
+        ("26_join.png", "join", false, "800 480 0 0"),
+        ("27_phone_tall.png", "network", false, "1920 1080 926 0"),
+        ("28_trip_tall.png", "trip", false, "1920 1080 926 0"),
+        ("29_device_day.png", "system", false, "800 480 0 0"),
+        ("30_carplay_short.png", "settings", false, "800 480 0 30"),
+        ("31_profile.png", "profile", false, "800 480 0 0"),
+        ("32_connection.png", "connection", false, "800 480 0 0"),
+        ("33_privacy.png", "trip", false, "800 480 0 0"),
+        ("34_break.png", "trip", false, "800 480 0 30"),
+        ("35_help.png", "help", false, "800 480 0 0"),
+        ("36_video.png", "display", false, "800 480 0 30"),
+        ("37_edges.png", "display", false, "800 480 0 0"),
+        ("38_app.png", "settings", false, "800 480 0 0"),
+        ("39_icons.png", "icons", false, "800 480 0 0"),
+        ("40_reset.png", "reset", false, "800 480 0 0"),
+        ("41_video_tall.png", "display", false, "1920 1080 926 0"),
+        ("42_touch.png", "touch", false, "800 480 0 0"),
+        ("43_mapping.png", "mapping", false, "800 480 0 0"),
+        ("44_calibrate.png", "calibrate", false, "800 480 0 0"),
+        ("45_layout_short.png", "layout", false, "800 480 0 30"),
+        ("46_station.png", "station", false, "800 480 0 0"),
+        ("47_symbols.png", "keyboard", false, "800 480 0 0"),
+        ("48_touch_tall.png", "touch", false, "1920 1080 926 0"),
+        ("49_device_tall.png", "system", false, "1920 1080 926 0 800 450"),
+        ("50_home_obd.png", "home", false, "800 480 0 0"),
+        ("51_gauges_tall.png", "voyage", false, "1920 1080 926 0"),
+        ("52_gauges_day.png", "voyage", false, "800 480 0 30"),
+        ("53_gauges_moving.png", "voyage", false, "800 480 0 0"),
+        ("54_gauges_partial.png", "voyage", false, "800 480 184 0"),
+        ("55_trip_obd_night.png", "trip", false, "1920 1080 926 0"),
+        ("56_trip_obd_day.png", "trip", false, "1920 1080 926 0"),
         ("attente-800x480.png", "home", true, "800 480 0 0"),
         ("attente-1280x720.png", "home", true, "1280 720 0 0"),
         ("attente-1920x1080.png", "home", true, "1920 1080 0 0"),
@@ -1303,27 +1485,90 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
     for (filename, page, waiting, geometry) in shots {
         let host = settings_host(!filename.ends_with("_pi_os.png"), !filename.ends_with("_ip.png"));
         ui.set_web_url(host.into());
-        if page == "network" {
+        if matches!(page, "network" | "join" | "web") {
             refresh_qr_codes(&ui, &ctrl);
         } else if page == "trust" {
             show_pairing_code(&ui, &mut ctrl);
         }
         ctrl.display = DisplayGeometry::parse(geometry).expect("screenshot geometry");
-        if matches!(page, "corsa" | "voyage" | "sante") {
+        if matches!(page, "records" | "voyage" | "sante") {
             ctrl.active_page = "perf".into();
             ctrl.perf_tab = page.into();
         } else {
             ctrl.active_page = page.into();
         }
         if page == "keyboard" {
-            ctrl.edit_target = "wifi".into();
+            ctrl.symbols = filename == "47_symbols.png";
+            ctrl.edit_target = if ctrl.symbols { "password" } else { "wifi" }.into();
             ctrl.draft = ctrl.radio_name("wifi");
         }
         sync_ui(&ui, &ctrl, waiting);
+        ui.set_settings_y(0.);
         ui.set_static_wait(filename.starts_with("attente-"));
-        ui.set_obd_connected(ctrl.active_page == "perf");
-        ui.set_day_mode(false);
+        ui.set_obd_connected(ctrl.active_page == "perf" || filename.contains("_obd"));
+        if ctrl.active_page == "perf" {
+            ui.set_obd_status("OBD-II connected".into());
+            let diesel = filename == "52_gauges_day.png";
+            if filename == "53_gauges_moving.png" {
+                ui.set_moving(true);
+                ui.set_perf_trip_active(true);
+                ui.set_perf_trip_dist("18.4 mi".into());
+                ui.set_perf_trip_dur("32 min".into());
+            }
+            ui.set_perf_fuel_type(if diesel { "diesel" } else { "petrol" }.into());
+            ui.set_obd_coolant("198 °F".into());
+            ui.set_coolant_f(198.);
+            ui.set_obd_battery("14.2 V".into());
+            ui.set_battery_v(14.2);
+            ui.set_obd_fuel("71 %".into());
+            ui.set_obd_fuel_ratio(0.71);
+            ui.set_obd_rpm("2860 rpm".into());
+            ui.set_obd_gear("4".into());
+            ui.set_obd_shift_hint("up".into());
+            ui.set_perf_g_total_text("0.26 g".into());
+            ui.set_perf_g_lon(0.21);
+            ui.set_perf_g_lat(-0.15);
+            ui.set_perf_pedal_pct("36 %".into());
+            ui.set_perf_pedal_ratio(0.36);
+            ui.set_perf_power_hp("112 hp".into());
+            ui.set_perf_torque_lb_ft("206 lb-ft".into());
+            ui.set_perf_vmax("68 mph".into());
+            ui.set_perf_g_peak_text("0.47 g".into());
+            ui.set_perf_rpm_num("2,860".into());
+            ui.set_perf_rpm_ratio(2860. / if diesel { 5000. } else { 7000. });
+            if filename != "54_gauges_partial.png" {
+                ui.set_obd_speed("58 mph".into());
+                ui.set_perf_speed_num("58".into());
+                ui.set_speed_mph(58.);
+                ui.set_perf_oil_temp("171 °F".into());
+                ui.set_secondary_temp("171 °F".into());
+                ui.set_secondary_temp_f(171.);
+            }
+        }
+        ui.set_day_mode(filename.ends_with("_day.png"));
+        if matches!(page, "home" | "trip") && !waiting {
+            ui.set_private_drive(filename == "33_privacy.png");
+            ui.set_perf_trip_active(!ui.get_private_drive());
+            if filename == "34_break.png" {
+                ui.set_obd_connected(true);
+                ui.set_break_minutes(90);
+                ui.set_reminder("58 min to break".into());
+            }
+            ui.set_perf_trip_dist("18.4 mi".into());
+            ui.set_perf_trip_dur("32 min".into());
+            ui.set_trip_speed("   ·   34 mph avg".into());
+            ui.set_resumable(true);
+        }
 
+        let offset = match filename {
+            "36_video.png" => 286.,
+            "29_device_day.png" | "37_edges.png" | "38_app.png" => 4096.,
+            _ => 0.,
+        };
+        if offset > 0. {
+            render_rgb24(&window, ctrl.display, &mut pixel_buf);
+            ui.set_settings_y(-offset);
+        }
         let rgb = render_rgb24(&window, ctrl.display, &mut pixel_buf);
         let img = image::RgbImage::from_raw(ctrl.display.width.into(), ctrl.display.height.into(), rgb)
             .ok_or_else(|| "failed to build RgbImage".to_string())?;
@@ -1337,7 +1582,7 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
 
 /// Interactive 800x480 native desktop preview window (macOS / Linux desktop).
 /// Polls `/tmp/tarmac-preview-settings/obd.json` & `video.sock.display` at 10 Hz
-/// so `scripts/obd-sim.py` can drive the real Uconnect OBD Sport screen interactively.
+/// so `scripts/obd-sim.py` can drive the live instrument cluster interactively.
 #[cfg(feature = "preview")]
 pub fn run_preview(logo_path: Option<&Path>) -> Result<(), String> {
     let tmp = std::env::temp_dir().join("tarmac-preview-settings");
@@ -1387,8 +1632,10 @@ pub fn run_preview(logo_path: Option<&Path>) -> Result<(), String> {
             if let Some(w) = ui_weak.upgrade() {
                 let mut c = ctrl_poll.borrow_mut();
                 c.leave_disconnected_obd();
-                let _ = c.poll_alert_flash();
-                sync_ui(&w, &c, false);
+                c.update_break();
+                c.restrict_setup();
+                let _ = c.poll_vehicle();
+                sync_ui(&w, &c, w.get_waiting_mode());
             }
         },
     );
@@ -1552,23 +1799,53 @@ mod display_tests {
                 tap(20.0, 330.0 * scale, 0, &mut buf);
                 assert_eq!(ui.get_active_page(), "home");
             }
-            // Near the bottom of System. Scaling Y by 480 / height misses
-            // this button on a 16:9 frame.
-            tap(left + 42.0 * scale, 330.0 * scale, 0, &mut buf);
-            assert_eq!(ui.get_active_page(), "system", "{description}");
+            // The outer shortcuts stay fixed when the adapter connects.
+            let bottom = h as f32 - 51.0 * scale;
+            let right = w as f32 - left;
+            tap(right - 110.0 * scale, bottom, 0, &mut buf);
+            assert_eq!(ui.get_active_page(), "settings", "{description}");
             render_rgb24(&window, display, &mut buf);
-            tap(left + 330.0 * scale, h as f32 - 42.0 * scale, 0, &mut buf);
+            if description == "800 480 0 0" {
+                // The gesture starts on the layout switch. A drag must scroll
+                // without firing the switch when the driver lifts a finger.
+                let changes = Rc::new(std::cell::Cell::new(0));
+                ui.on_remember({
+                    let changes = changes.clone();
+                    move |_| changes.set(changes.get() + 1)
+                });
+                tap(660., 344., 0, &mut buf);
+                assert_eq!(changes.get(), 1);
+                let [xl, xh] = 660u16.to_le_bytes();
+                for (action, y) in [(0, 344u16), (2, 310), (2, 225), (1, 225)] {
+                    let [yl, yh] = y.to_le_bytes();
+                    slint::platform::update_timers_and_animations();
+                    dispatch_touch(&ui, &window, &mut buf, [action, xl, xh, yl, yh]);
+                }
+                render_rgb24(&window, display, &mut buf);
+                assert!(ui.get_settings_y() < -60., "drag must scroll settings");
+                assert_eq!(changes.get(), 1, "scrolling must not toggle a switch");
+            }
+            let logical_h = h as f32 / scale;
+            let (top, bottom_pad) = if logical_h >= 720. { (112., 30.) } else { (81., 18.) };
+            let phone_y = top + (logical_h - top - bottom_pad).min(504.) * 3.5 / 6.;
+            tap(left + 90. * scale, phone_y * scale, 0, &mut buf);
             assert_eq!(ui.get_active_page(), "network", "{description}");
+            render_rgb24(&window, display, &mut buf);
 
             let before = starts.get();
-            tap(left + 42.0 * scale, h as f32 - 36.0 * scale, 0, &mut buf);
+            tap(right - 100.0 * scale, 55.0 * scale, 0, &mut buf);
             assert_eq!(starts.get(), before + 1, "{description}");
             for connected in [true, false] {
                 ui.set_obd_connected(connected);
                 ui.set_active_page("home".into());
                 render_rgb24(&window, display, &mut buf);
-                tap(left + 42.0 * scale, 112.0 * scale, 0, &mut buf);
-                assert_eq!(ui.get_active_page(), if connected { "perf" } else { "settings" });
+                tap(left + 108.0 * scale, bottom, 0, &mut buf);
+                assert_eq!(ui.get_active_page(), "trip");
+                ui.set_active_page("home".into());
+                render_rgb24(&window, display, &mut buf);
+                tap(w as f32 / 2., bottom, 0, &mut buf);
+                assert_eq!(ui.get_active_page(), if connected { "perf" } else { "display" }, "{description}");
+                ui.set_active_page("trip".into());
             }
 
             ui.set_waiting_mode(true);

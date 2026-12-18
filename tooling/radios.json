@@ -11,6 +11,7 @@
       "id": "starlink-116",
       "name": "Subaru STARLINK 11.6″",
       "note": "Measured on the 2024 Impreza RS",
+      "defaultTouchGrid": [800, 450],
       "modes": [[1920, 1080, 926, 0], [800, 480, 184, 0]],
       "cars": [
         ["Subaru Impreza RS", 2024, 2024],

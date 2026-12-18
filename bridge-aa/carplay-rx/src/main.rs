@@ -609,7 +609,8 @@ impl AirPlayReceiverSink for Receiver {
   Ok(())
  }
  async fn negotiate_features(&mut self,offered:&[catplay_carplay::msg::ControllerFeature])->Vec<catplay_carplay::msg::ControllerFeature>{
-  let enabled=self.projection.negotiate(self.geometry(),&config::options(),offered,self.is_airplay);
+  let geometry=self.geometry();
+  let enabled=self.projection.negotiate(geometry,&config::options_for(Some(geometry)),offered,self.is_airplay);
   eprintln!("CP_FEATURES offered={offered:?} enabled={enabled:?}");
   enabled
  }
@@ -638,8 +639,8 @@ impl AirPlayReceiverSink for Receiver {
   Ok(catplay_carplay::rtsp_frame::RtspResponse::new(None,catplay_carplay::rtsp_frame::HttpStatus::Ok))
  }
  async fn on_info(&mut self,info:&mut InfoMessageResponse){
-  let options=config::options();
   let geometry=self.geometry();
+  let options=config::options_for(Some(geometry));
   let (w,h)=(geometry.width,geometry.height);
   configure_audio(info,options.pcm_music && !self.is_airplay,options.pcm_calls && !self.is_airplay);
   if self.is_airplay {
@@ -764,7 +765,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
   use catplay_carplay::rtsp_frame::{HttpStatus,RtspResponse};
   use std::io::Write;
   let mut info=InfoMessageResponse::default();
-  let options=config::options();
+  let geometry=std::env::var("AA_VIDEO_SOCKET").ok().and_then(|s|display::Geometry::read(&s));
+  let options=config::options_for(geometry);
   catplay_carplay::carplay_rx::sink::AirPlayReceiver::setup_audio_defaults(&mut info);
   configure_audio(&mut info,options.pcm_music,options.pcm_calls);
   configure_oem_icon(&mut info,&options);

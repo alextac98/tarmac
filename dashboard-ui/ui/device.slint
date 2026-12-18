@@ -1,0 +1,78 @@
+import { CarSettings } from "advanced.slint";
+import { TouchStatus } from "touch.slint";
+import { Label, Palette } from "controls.slint";
+import { Divider, Group, Reading, Section } from "settings.slint";
+
+// Report the radio's negotiated geometry separately from the preferences
+// requested on the next CarPlay connection.
+export component DisplaySummary inherits Group {
+    in property <CarSettings> car;
+    in property <TouchStatus> touch;
+    in property <string> visible-size;
+    in property <string> theme;
+    in property <string> solar;
+    in property <string> current-mode;
+    in property <string> requested;
+    in property <bool> remembered;
+    in property <string> icon-name;
+    in property <string> wifi-name;
+    in property <string> bluetooth-name;
+    in property <bool> private-drive;
+    in property <int> break-minutes;
+    private property <bool> visible-map: root.touch.mode == 3 || (root.touch.mode == 0 && !root.touch.saved);
+    private property <string> mapping: root.touch.mode == 0 ? (root.touch.saved ? "Auto · Calibrated" : "Auto · Visible area")
+        : root.touch.mode == 1 ? (root.car.touch-grid == "" ? "Radio grid · Video fallback" : "Radio grid")
+        : root.touch.mode == 2 ? "Video pixels" : "Visible area";
+    pure function edge(inset: int, margin: int) -> string {
+        return inset < 0 ? "Auto (" + margin + " px)" : inset + " px";
+    }
+
+    HorizontalLayout {
+        height: 40px;
+        Label { text: "Visible display"; font-size: 21px; horizontal-stretch: 1; }
+        Label { text: root.visible-size; font-size: 24px; color: Palette.accent; }
+    }
+    Reading { label: "Full video frame"; value: root.car.canvas-width + " × " + root.car.canvas-height; }
+    Reading { label: "Left / right crop"; value: root.car.left-margin + " / " + root.car.right-margin + " px"; }
+    Reading { label: "Top / bottom crop"; value: root.car.radio-top + " / " + root.car.radio-bottom + " px"; }
+    Divider {}
+    Section { height: 29px; text: "Touch input"; }
+    Reading { label: "Radio touch grid"; value: root.car.touch-grid == "" ? "Not reported" : root.car.touch-grid; }
+    Reading { label: "Mapping"; value: root.mapping; }
+    Reading { label: "Horizontal trim"; value: root.touch.mode == 3 ? (root.touch.trim > 0 ? "+" : "") + root.touch.trim + " px" : "None"; }
+    if root.visible-map: Reading { label: "Offset (x, y)"; value: (root.car.left-margin + root.touch.trim) + ", " + root.car.radio-top + " px"; }
+    Reading { label: "Calibration"; value: root.touch.saved ? (root.touch.mode == 0 ? "Saved · In use" : "Saved · Inactive") : "None saved"; }
+    Reading { label: "CarPlay touch"; value: root.car.assisted ? "Assisted" : "Direct"; }
+    Divider {}
+    Section { text: "CarPlay layout"; }
+    Reading { label: "Layout profile"; value: root.remembered ? "This screen" : "Shared"; }
+    Reading { label: "Requested view"; value: root.car.view-width + " × " + root.car.canvas-height; }
+    Reading { label: "Top edge"; value: root.edge(root.car.inset-top, root.car.radio-top); }
+    Reading { label: "Bottom edge"; value: root.edge(root.car.inset-bottom, root.car.radio-bottom); }
+    Reading { label: "Sidebar"; value: root.car.sidebar == "left" ? "Left" : root.car.sidebar == "right" ? "Right" : "Bottom"; }
+    Reading { label: "Control size"; value: root.car.scale-percent + "%"; }
+    Divider {}
+    Section { text: "Video & appearance"; }
+    Reading { label: "Resolution limit"; value: root.car.resolution == "0" ? "Automatic" : root.car.resolution + "p"; }
+    Reading { label: "Frame rate limit"; value: root.car.fps + " fps"; }
+    Reading { label: "Uconnect mode"; value: root.car.compatibility ? "On" : "Off"; }
+    Reading { label: "Theme"; value: root.theme == "auto" ? "Auto" : root.theme == "day" ? "Day" : "Night"; }
+    Reading { label: "Sunset to sunrise"; value: root.solar == "active" ? "Active" : root.solar == "waiting" ? "Waiting for GPS and time" : "Off"; }
+    Reading { label: "Dashboard"; value: root.current-mode; }
+    Reading { label: "CarPlay request"; value: root.requested; }
+    Divider {}
+    Section { text: "Startup, audio & app"; }
+    Reading { label: "Start automatically"; value: root.car.auto-start ? "On" : "Off"; }
+    Reading { label: "Music quality"; value: root.car.pcm-music ? "PCM only" : "Auto"; }
+    Reading { label: "Call audio"; value: root.car.pcm-calls ? "PCM only" : "Auto"; }
+    Reading { label: "Play/pause between calls"; value: root.car.phone-play-pause ? "On" : "Off"; }
+    Reading { label: "Show app"; value: root.car.show-app ? "On" : "Off"; }
+    Reading { label: "App name"; value: root.car.app-name; }
+    Reading { label: "App icon"; value: root.icon-name; }
+    Divider {}
+    Section { text: "Phone & trip preferences"; }
+    Reading { label: "Hotspot name"; value: root.wifi-name; }
+    Reading { label: "Bluetooth name"; value: root.bluetooth-name; }
+    Reading { label: "Private drive"; value: root.private-drive ? "On" : "Off"; }
+    Reading { label: "Break reminder"; value: root.break-minutes == 0 ? "Off" : root.break-minutes + " min"; }
+}

@@ -147,7 +147,21 @@ try:
   assert req('PUT','/name','Peugeot')[0]==200
   assert req('PUT','/logo.png',logo)[0]==200
   assert req('GET','/logo.png')==(200,logo)
+ # Dashboard icon selection preserves the previous upload. A new phone
+ # upload takes priority even if a preset was selected on the car display.
+ choice=Path(folder,'app-icon.txt')
+ for preset in ['day','night']:
+  choice.write_text(preset)
+  expected=Path('/input/bridge-aa/carplay-rx/assets',preset+'-icon.png').read_bytes()
+  assert req('GET','/logo.png')==(200,expected)
+  assert Path(folder,'logo.png').read_bytes()==logo
+ choice.write_text('upload')
+ assert req('GET','/logo.png')==(200,logo)
+ choice.write_text('night')
  assert req('PUT','/logo.png',b'not PNG')[0]==400
+ assert choice.read_text()=='night'
+ assert req('PUT','/logo.png',logo)[0]==200
+ assert not choice.exists() and req('GET','/logo.png')==(200,logo)
  assert req('PUT','/name','bad\nname')[0]==400
  assert req('PUT','/name','Fiat',{'Origin':'http://other.invalid'})[0]==403
  assert req('GET','/name')==(200,b'Peugeot')
@@ -157,6 +171,15 @@ try:
  assert b'Sign out' in page and b'"/session"' in page
  assert b'href="/pair"' in page and b'"/api/display"' in page
  assert b'http://' not in page and b'https://' not in page
+ for destination in (b'carplay',b'display',b'access',b'help',b'updates'):
+  assert b'href="#'+destination+b'"' in page
+ assert b'Where I parked' in page and b'"/api/parking"' in page
+ assert json.loads(req('GET','/api/names')[1])==dict(bluetooth='Tarmac',wifi='Tarmac')
+ assert req('PUT','/api/names','wifi=Travel 2')[0]==200
+ assert req('PUT','/api/names','bluetooth=My-Car')[0]==200
+ for bad in ['../wifi=test','app=test','wifi=','bluetooth=bad/name','wifi=x\nssid=evil','wifi='+'a'*33]:
+  assert req('PUT','/api/names',bad)[0]==400
+ assert json.loads(req('GET','/api/names')[1])==dict(bluetooth='My-Car',wifi='Travel 2')
  assert req('DELETE','/session')[0]==404
  assert req('GET','/owner.css')[0]==200
  assert req('GET','/health',headers={'Host':'127.0.0.1:8080'})==(200,b'Tarmac settings ready')
@@ -202,6 +225,72 @@ try:
  assert 'Tarmac · Live OBD-II Simulator'.encode() in req('GET','/sim')[1]
  defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','dashboard_solar':False,'assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False,'pcm_calls':False,'phone_play_pause':True}
  assert json.loads(req('GET','/options')[1])==defaults
+ # Separate layouts must not leak into global defaults or a different touch grid.
+ layout=Path(folder,'layout-v1-800-480-0-32-800-450.txt')
+ layout.write_text('sidebar=right\nscale_percent=115\ninset_top=17\ninset_bottom=auto\n')
+ assert 'layout_id' not in json.loads(req('GET','/options')[1])
+ display_file.write_text('800 480 0 32 800 450\n')
+ assert json.loads(req('GET','/options')[1])['layout_id']==layout.name
+ assert json.loads(req('GET','/options')[1])==dict(defaults,layout_id=layout.name,sidebar='right',scale_percent=115,inset_top='17')
+ # The screen may change after the browser's last GET, e.g. during a logo upload.
+ form='/options?layout='+layout.name
+ assert req('PUT','/options?layout=shared','sidebar=bottom')[0]==409
+ assert req('PUT',form,'sidebar=bottom\nscale_percent=125\ninset_top=17\nfps=20')[0]==200
+ assert json.loads(req('GET','/options')[1])==dict(defaults,layout_id=layout.name,sidebar='bottom',scale_percent=125,inset_top='17',fps=20)
+ display_file.write_text('800 480 0 32\n')
+ assert req('PUT',form,'sidebar=right\nfps=30')[0]==409
+ assert json.loads(req('GET','/options')[1])==dict(defaults,fps=20)
+ layout.unlink()
+ # The loopback service is behind the supervisor's private-route check.
+ gps=Path(bridge_folder,'video.sock.gps.json')
+ for invalid in [dict(lat=0,lon=0),dict(lat=122,lon=-55),dict(lat=40,lon=1,gps_age_s=14)]:
+  gps.write_text(json.dumps(invalid))
+  assert json.loads(req('GET','/api/parking')[1]) is None
+ marker=Path(bridge_folder,'private-drive')
+ marker.touch()
+ gps.write_text(json.dumps(dict(lat=47.61,lon=-122.33,speed_kmh=12,gps_age_s=2)))
+ position=json.loads(req('GET','/api/parking')[1])
+ assert position['lat']==47.61 and position['lon']==-122.33 and 2<=position['age']<=12
+ assert b'47.61' not in req('GET','/api/display')[1]
+ def wait_snapshot(test):
+  for _ in range(50):
+   snapshot=Path(bridge_folder,'obd.json')
+   if snapshot.is_file() and test(json.loads(snapshot.read_text())): return
+   time.sleep(.05)
+  raise AssertionError('trip worker did not update')
+ motion=Path(bridge_folder,'video.sock.vehicle-moving')
+ wait_snapshot(lambda s:s.get('gps') and not s.get('active_trip') and motion.exists())
+ marker.unlink()
+ wait_snapshot(lambda s:s.get('active_trip') and not s['connected'])
+ marker.touch()
+ wait_snapshot(lambda s:not s.get('active_trip'))
+ assert json.loads(req('GET','/api/trips')[1])==[]
+ gps.write_text(json.dumps(dict(lat=47.61,lon=-122.33,speed_kmh=0.4,gps_age_s=0)))
+ wait_snapshot(lambda s:s.get('gps',{}).get('speed_kmh')==0.4 and not motion.exists())
+ os.utime(gps,(time.time()-30,)*2)
+ assert json.loads(req('GET','/api/parking')[1]) is None
+ gps.unlink()
+ marker.unlink()
+ # Closing a simulator tab without stopping must not leave the car moving.
+ sim='/api/obd/sim'
+ assert req('POST',sim,'{"rpm":2200,"speed_kmh":60}')[0]==200
+ wait_snapshot(lambda s:s['transport']=='sim' and s.get('speed_kmh')==60)
+ time.sleep(15)
+ wait_snapshot(lambda s:not s['connected'] and not s.get('speed_kmh') and not motion.exists())
+ assert not json.loads(req('GET','/api/obd/live')[1]).get('active_trip')
+ assert json.loads(req('GET','/api/trips')[1])==[]
+ assert req('POST',sim,'{"rpm":800}')[0]==200
+ assert not json.loads(req('GET','/api/obd/live')[1]).get('speed_kmh')
+ assert json.loads(req('POST','/api/obd/uds/scan')[1])['transport']=='sim'
+ assert not json.loads(req('POST',sim+'/stop')[1])['connected']
+ assert req('POST',sim,'{"speed_kmh":0}')[0]==200
+ marker.touch()
+ gps.write_text(json.dumps(dict(lat=47.61,lon=-122.33,speed_kmh=2,gps_age_s=0)))
+ wait_snapshot(lambda s:s['transport']!='sim' and motion.exists())
+ assert req('POST',sim,'{"speed_kmh":0}')[0]==400
+ gps.unlink()
+ wait_snapshot(lambda s:not motion.exists())
+ marker.unlink()
  profile=Path(__file__).resolve().parents[2]/'profiles/subaru-impreza-rs/options.txt'
  assert req('PUT','/options',profile.read_bytes())[0]==200
  assert json.loads(req('GET','/options')[1])==dict(defaults,max_resolution=480,touch=True,assist_buttons=False,auto_start=False)
@@ -345,7 +434,15 @@ try:
   assert all(st==200 for st,_ in pool.map(lambda name: req('PUT','/name',name),names))
  assert req('GET','/name')[1].decode() in names
  assert req('PUT',calls_path,'true')[0]==200
+ choice.write_text('day')
+ display_file.write_text('800 480 0 32 800 450\n')
+ layout.write_text('sidebar=right\n')
+ other=Path(folder,'layout-v1-800-480-0-0-800-450.txt')
+ other.write_text('sidebar=bottom\n')
  assert req('POST','/reset')[0]==200
+ assert not choice.exists() and not layout.exists() and not Path(folder,'logo.png').exists()
+ assert other.read_text()=='sidebar=bottom\n'
+ assert Path(folder,'wifi-name.txt').read_text().strip()=='Travel 2'
  assert not Path(folder,'dashboard-solar.txt').exists()
  assert not Path(folder,'pcm-calls.txt').exists()
  assert not Path(folder,'phone-play-pause.txt').exists()

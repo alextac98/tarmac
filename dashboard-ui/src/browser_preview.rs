@@ -16,8 +16,13 @@ fn preview_display(dir: &Path) -> Result<DisplayGeometry, Box<dyn std::error::Er
         .split_whitespace()
         .map(str::parse::<u16>)
         .collect::<Result<Vec<_>, _>>()?;
-    let [width, height, margin_w, margin_h] = fields[..] else {
+    let [width, height, margin_w, margin_h, ref grid @ ..] = fields[..] else {
         return Err("invalid preview display".into());
+    };
+    let touch = match *grid {
+        [] => None,
+        [x, y] if x > 1 && y > 1 => Some((x, y)),
+        _ => return Err("invalid preview touch grid".into()),
     };
     if width > 3840
         || height > 2160
@@ -31,7 +36,7 @@ fn preview_display(dir: &Path) -> Result<DisplayGeometry, Box<dyn std::error::Er
         height,
         margin_w,
         margin_h,
-        touch: None,
+        touch,
     })
 }
 
@@ -49,13 +54,19 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     wire_callbacks(&ui, ctrl.clone(), Rc::new(RefCell::new(false)));
     refresh_qr_codes(&ui, &ctrl.borrow());
 
+    let mut last_logo_mtime = None;
     let mut pixels = Vec::new();
     let mut output = io::stdout().lock();
     // One line per frame. A tap refers to the visible area of the previous
     // frame. The bridge normally adds the hidden margins before dispatch.
     for line in io::stdin().lock().lines() {
         let line = line?;
-        if let Some((x, y)) = line.split_once(' ') {
+        if let Some(delta) = line.strip_prefix("scroll ") {
+            if ui.get_in_settings() {
+                let pixels = delta.parse::<i16>()?;
+                ui.set_settings_y(ui.get_settings_y() - f32::from(pixels) / ctrl.borrow().display.scale());
+            }
+        } else if let Some((x, y)) = line.split_once(' ') {
             let display = ctrl.borrow().display;
             let (w, h) = display.visible_size();
             let (x, y) = (x.parse::<u16>()?, y.parse::<u16>()?);
@@ -71,9 +82,16 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
         let mut c = ctrl.borrow_mut();
         c.leave_disconnected_obd();
-        c.poll_alert_flash();
+        c.update_break();
+        c.restrict_setup();
+        c.poll_vehicle();
         let display = preview_display(dir)?;
         c.display = display;
+        let logo_mtime = fs::metadata(dir.join("logo.png")).and_then(|m| m.modified()).ok();
+        if logo_mtime != last_logo_mtime {
+            refresh_logo(&ui, dir);
+            last_logo_mtime = logo_mtime;
+        }
         let waiting = ui.get_waiting_mode();
         sync_ui(&ui, &c, waiting);
         let rgb = render_rgb24(&window, display, &mut pixels);

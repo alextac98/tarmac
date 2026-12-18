@@ -1,0 +1,85 @@
+import { Action, Label, Hint, Glyph, Symbols } from "controls.slint";
+
+export component LayoutPreview inherits Rectangle {
+    in property <string> sidebar;
+    in property <string> scale-percent;
+    in property <bool> tall;
+    callback set-side(string);
+    callback set-size(string);
+    private property <bool> bottom: root.sidebar == "bottom";
+    private property <length> unit: root.scale-percent.to-float() * 0.19px;
+
+
+    map := Rectangle {
+        x: root.tall ? (parent.width - self.width)/2 : 0px;
+        y: root.tall ? clamp((parent.height - 645px)/2, 0px, 30px) : (parent.height - self.height)/2 - 16px;
+        width: root.tall ? self.height * 1.8 : 310px;
+        height: root.tall ? clamp(parent.height - 380px, 160px, 255px) : 190px;
+        clip: true;
+        background: #101e2b;
+        Rectangle {
+            x: root.sidebar == "left" ? 2 * root.unit : 0px;
+            width: parent.width - (root.bottom ? 0px : 2 * root.unit);
+            height: parent.height - (root.bottom ? 2 * root.unit : 0px);
+            background: #324655;
+            Path {
+                width: parent.width; height: parent.height;
+                viewbox-width: 200; viewbox-height: 150; stroke: #526b7c; stroke-width: 6px; fill: transparent;
+                commands: "M0 81 200 34M0 124 213 74M28 0 68 150M167 0 204 146M119 0 160 148M80 0 121 151";
+            }
+            Path {
+                width: parent.width; height: parent.height;
+                viewbox-width: 200; viewbox-height: 150; stroke: #63b5ff; stroke-width: 7px; fill: transparent;
+                commands: "M115 150 95 59 200 34";
+            }
+            Path {
+                width: parent.width; height: parent.height;
+                viewbox-width: 200; viewbox-height: 150; stroke: white; stroke-width: 3px; fill: #228fff;
+                commands: "M108 98l17 24-13-2-11 8Z";
+            }
+            Rectangle {
+                x: 10px; y: 10px; width: 8 * root.unit; height: 2.3 * root.unit;
+                border-radius: 9px; background: #0b6055;
+                Label { text: "↱  Lake Rd"; font-size: root.unit; color: white; horizontal-alignment: center; }
+            }
+        }
+        for icon[i] in [Symbols.route, Symbols.sound, Symbols.phone]: Glyph {
+            commands: icon; tint: #b9d9ef; width: root.unit;
+            x: root.bottom ? (i + 0.5) * parent.width / 3 - self.width / 2 : root.sidebar == "left" ? 0.5 * root.unit : parent.width - 1.5 * root.unit;
+            y: root.bottom ? parent.height - 1.5 * root.unit : (i + 0.5) * parent.height / 3 - self.height / 2;
+        }
+    }
+    Hint {
+        x: map.x; y: map.y + map.height + 7px; width: map.width;
+        height: 30px; horizontal-alignment: center;
+        text: "Example · " + root.scale-percent + "%";
+    }
+    VerticalLayout {
+        x: root.tall ? 0px : map.width + 22px;
+        width: parent.width - self.x;
+        y: root.tall ? map.y + map.height + 44px : 0px;
+        height: parent.height - self.y;
+        alignment: center;
+        spacing: root.tall ? 16px : 8px;
+        Label { text: "Sidebar position"; }
+        HorizontalLayout {
+            height: root.tall ? 72px : 60px; spacing: 6px;
+            Action { label: "Left"; primary: root.sidebar == "left"; clicked => { root.set-side("left"); } }
+            Action { label: "Right"; primary: root.sidebar == "right"; clicked => { root.set-side("right"); } }
+            Action { label: "Bottom"; primary: root.bottom; clicked => { root.set-side("bottom"); } }
+        }
+        Label { text: "Control size"; }
+        HorizontalLayout {
+            height: root.tall ? 72px : 60px; spacing: 6px;
+            for size in ["75", "85", "100"]: Action {
+                label: size + "%"; primary: root.scale-percent == size; clicked => { root.set-size(size); }
+            }
+        }
+        HorizontalLayout {
+            height: root.tall ? 72px : 60px; spacing: 6px;
+            for size in ["115", "125", "150"]: Action {
+                label: size + "%"; primary: root.scale-percent == size; clicked => { root.set-size(size); }
+            }
+        }
+    }
+}

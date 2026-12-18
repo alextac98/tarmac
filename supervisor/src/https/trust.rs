@@ -170,6 +170,36 @@ impl Owner {
         Ok("ok".into())
     }
 
+    // The local dashboard has the same network editor as a trusted browser.
+    // Only a configured flag goes back. Never return credentials or accept
+    // update operations on this socket.
+    fn dashboard_network(&self, command: u8, socket: &mut UnixStream) -> Result<&'static str> {
+        match command {
+            b'N' => {
+                return Ok(if self.controller.status.lock().unwrap().configured {
+                    "saved"
+                } else {
+                    "empty"
+                });
+            }
+            b'D' => self.controller.network(None)?,
+            b'W' => {
+                let mut length = [0];
+                socket
+                    .read_exact(&mut length)
+                    .map_err(|_| "Missing length")?;
+                let mut body = vec![0; length[0] as usize];
+                socket
+                    .read_exact(&mut body)
+                    .map_err(|_| "Missing network")?;
+                let network = serde_json::from_slice(&body).map_err(|_| "Invalid network")?;
+                self.controller.network(Some(network))?;
+            }
+            _ => return Err("Unknown dashboard request.".into()),
+        }
+        Ok("ok")
+    }
+
     pub(super) fn serve_dashboard(&self) -> std::io::Result<()> {
         let path = self.controller.store.run.join("trust.sock");
         let _ = fs::remove_file(&path);
@@ -191,6 +221,11 @@ impl Owner {
             }
             if command[0] == b'P' {
                 let _ = self.start_pairing(client);
+            } else if matches!(command[0], b'N' | b'W' | b'D') {
+                let reply = self
+                    .dashboard_network(command[0], &mut client)
+                    .unwrap_or("error");
+                let _ = client.write_all(reply.as_bytes());
             } else if let Ok(reply) = self.dashboard(command[0]) {
                 let _ = client.write_all(reply.as_bytes());
             }

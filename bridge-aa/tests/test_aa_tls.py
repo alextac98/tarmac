@@ -118,7 +118,7 @@ class AndroidAutoTLS(unittest.TestCase):
         self.assertIn(b"Certificate:", self.child.stderr.read())
 
     def discover(self, subaru=False, with_input=False, with_night=False, with_audio=False,
-                 with_mic=False, preroll=0, with_phone=False, diagnostic=False):
+                 with_mic=False, preroll=0, with_phone=False, diagnostic=False, with_gps=False):
         if "AA_TEST_TLS_DIR" in os.environ:
             directory = Path(os.environ["AA_TEST_TLS_DIR"]).resolve()
         else:
@@ -157,8 +157,8 @@ class AndroidAutoTLS(unittest.TestCase):
         discovery = bytes.fromhex(f"0006 0a1a 08{self.video_channel:02x} 1a16 0803 2207 0803 1002 189e07 2205 0801 18b801 2202 0802")
         if with_input:
             discovery += bytes.fromhex("0a1d 0802 2219 0a0b 5457587e7f818004848004 120a 08a006 10c203 1801 2000")
-        if with_night:
-            discovery += bytes.fromhex("0a08 0806 1204 0a02 080a")
+        if with_night or with_gps:
+            discovery += bytes.fromhex("0a08 0806 1204 0a02 " + ("0801" if with_gps else "080a"))
         if with_audio:
             # Stereo PCM16 at 48 kHz, the Subaru's primary media offer.
             discovery += bytes.fromhex("0a12 0803 1a0e 0801 1003 1a08 0880f702 1010 1802")
@@ -169,7 +169,7 @@ class AndroidAutoTLS(unittest.TestCase):
         client.write(discovery)
         self.send(outgoing.read(), flags=11)
         channels = [1, 2] if with_input else [2]
-        channels += [ch for ch, enabled in [(3, with_audio), (4, with_mic), (12, with_phone), (6, with_night)] if enabled]
+        channels += [ch for ch, enabled in [(3, with_audio), (4, with_mic), (12, with_phone), (6, with_night or with_gps)] if enabled]
         for ch in channels:
             incoming.write(self.receive(ch, 15))
             self.assertEqual(client.read(), bytes.fromhex(f"0007 0800 10{ch:02x}"))
@@ -181,11 +181,11 @@ class AndroidAutoTLS(unittest.TestCase):
             self.assertEqual(client.read(), bytes.fromhex("8002 0854 0857 0858 087e 087f 08848004"))
             client.write(bytes.fromhex("8003 0800"))
             self.send(outgoing.read(), 11, channel=2)
-        if with_night:
+        if with_night or with_gps:
             client.write(bytes.fromhex("0008 0800"))
             self.send(outgoing.read(), 15, channel=6)
             incoming.write(self.receive(6, 11))
-            self.assertEqual(client.read(), bytes.fromhex("8001 080a 1000"))
+            self.assertEqual(client.read(), bytes.fromhex("8001 0801 10e807" if with_gps else "8001 080a 1000"))
         return client, incoming, outgoing
 
     def test_subaru_phone_key_without_phone_channel(self):
@@ -484,7 +484,7 @@ class AndroidAutoTLS(unittest.TestCase):
         idrs = [n for n in nals(fixture) if n[0] & 31 == 5]
         self.assertEqual(menu, START + idrs[0])
         if retry_setup:
-            # System sits 52 px from the visible left edge at y=410. The
+            # Use a point 52 px from the visible left edge at y=410. The
             # very first press overlaps the advertised 800x450 grid.
             with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ui:
                 ui.bind(str(self.root / "input.sock"))
@@ -502,6 +502,8 @@ class AndroidAutoTLS(unittest.TestCase):
             # delivering the only phone keyframe on the independent socket.
             self.wait_for_event("CARPLAY_WAITING")
             marker = self.root / "video.sock.streaming"
+            resumable = self.root / "video.sock.resumable"
+            self.assertFalse(resumable.exists())
             self.assertFalse(marker.exists())
             if retry_setup:
                 (self.root / f"dashboard-wait-{size}.h264").write_bytes(fixture)
@@ -559,6 +561,7 @@ class AndroidAutoTLS(unittest.TestCase):
 
             self.wait_for_event("CARPLAY_FIRST_FRAME")
             self.assertTrue(marker.exists())
+            self.assertTrue(resumable.exists())
             if retry_setup:
                 # A late teardown from the previous attempt must not close live.
                 control.sendto(b"\x04", str(self.root / "video.sock.control"))
@@ -682,6 +685,7 @@ class AndroidAutoTLS(unittest.TestCase):
                 live.close()
                 self.wait_for_event("CARPLAY_DISCONNECTED screen=menu")
                 self.assertFalse(marker.exists())
+                self.assertFalse(resumable.exists())
                 self.assertEqual(read_video(), initial)
                 # Menu pictures alternate IDR IDs. Cancel already showed
                 # the second one in the waiting-retry case.
@@ -692,6 +696,7 @@ class AndroidAutoTLS(unittest.TestCase):
             self.assertEqual(client.read(), bytes.fromhex("0010"))
             self.assertEqual(self.child.wait(timeout=5), 0)
             self.assertFalse(display.exists())
+            self.assertFalse(resumable.exists())
             self.assertFalse(marker.exists())
             self.assertIn("CARPLAY_FIRST_FRAME", (self.root / "session.log").read_text())
 
@@ -702,7 +707,7 @@ class AndroidAutoTLS(unittest.TestCase):
         (self.root / "dashboard-1920x1080.h264").write_bytes(fixture)
         (self.root / "options.txt").write_text("max_resolution=0\n")
         path = self.root / "touch-v1-1920x1080-926x0-800x450.txt"
-        peer, incoming, outgoing = self.discover(False, True)
+        peer, incoming, outgoing = self.discover(False, True, with_gps=True)
         status = self.root / "video.sock.calibration"
 
         def send(message, ch=1, flags=11):
@@ -750,6 +755,27 @@ class AndroidAutoTLS(unittest.TestCase):
             def control(event):
                 ui.sendto(bytes([event]), str(self.root / "video.sock.control"))
 
+            mapping = self.root / "video.sock.touch-map"
+            self.assertEqual(mapping.read_text().strip(), "0 0 0")
+            for decision in (22, 21):
+                ui.sendto(bytes([20, 3, 83]), str(self.root / "video.sock.control"))
+                self.wait_for_event("AA_TOUCH_TRIAL mode=visible trim=-17")
+                control(decision)
+                self.wait_for_event(f"AA_TOUCH_TRIAL kept={int(decision == 21)}")
+                self.assertEqual(mapping.read_text().strip(), "3 -17 0" if decision == 21 else "0 0 0")
+            control(12)  # A phone command also updates the dashboard status.
+            self.wait_for_event("AA_TOUCH_MAP mode=auto detected=0")
+            self.assertEqual(mapping.read_text().strip(), "0 0 0")
+            # The GPS/OBD worker can detect movement without an AA speed channel.
+            motion = self.root / "video.sock.vehicle-moving"
+            ui.sendto(bytes([20, 1, 100]), str(self.root / "video.sock.control"))
+            self.wait_for_event("AA_TOUCH_TRIAL mode=grid")
+            motion.touch()
+            control(21)
+            control(16)
+            self.wait_for_event("AA_CALIBRATION state=moving saved=0")
+            self.assertEqual(mapping.read_text().strip(), "0 0 0")
+            motion.unlink()
             # First tap, without calibration, even inside the reported 800x450 grid.
             touch(52, 410)
             for action in (0, 2, 1):
@@ -771,12 +797,15 @@ class AndroidAutoTLS(unittest.TestCase):
                 touch(x, y)
                 for pressed in (1, 1, 0):
                     self.assertEqual(phone.recv(16), struct.pack("<BHH", pressed, x + 463, y))
-            for outcome in ("saved", "invalid", "cancelled"):
+            for outcome in ("saved", "invalid", "cancelled", "moving"):
                 control(16)
                 for step, (x, y) in enumerate([(587, 180), (1332, 180), (960, 899)], 1):
                     self.assertEqual(ui.recv(32), struct.pack("<BB4H", 192, step, 1920, 1080, x, y))
                     if outcome == "cancelled":
                         control(17)
+                        break
+                    if outcome == "moving":
+                        motion.touch()
                         break
                     (self.root / f"calibration-{step}-1920x1080.h264").write_bytes(fixture)
                     send("8004 0801 1001")
@@ -784,6 +813,7 @@ class AndroidAutoTLS(unittest.TestCase):
                     # A deliberately different origin proves a saved fit takes priority.
                     touch(x - 443 if outcome == "saved" else 400, y)
                 self.wait_for_event(f"AA_CALIBRATION state={outcome} saved=1")
+                motion.unlink(missing_ok=True)
                 self.assertEqual(path.read_text(), "144 889 360 1798\n")
                 self.assertFalse(select.select([ui], [], [], 0)[0])
                 send("8004 0801 1001")
@@ -792,6 +822,23 @@ class AndroidAutoTLS(unittest.TestCase):
                 touch(52, 410)
                 for pressed in (1, 1, 0):
                     self.assertEqual(phone.recv(16), struct.pack("<BHH", pressed, 495, 410))
+            # GPS goes straight to the radio bridge. The adapter worker may be
+            # blocked on Bluetooth and its last movement marker already stale.
+            motion.touch()
+            os.utime(motion, (time.time() - 22,) * 2)
+            control(16)
+            self.assertEqual(ui.recv(32)[:2], bytes([192, 1]))
+            send("8003 0a07 1001 1802 30b817", ch=6)  # 3 m/s
+            self.assertEqual(phone.recv(32)[0], 0x27)
+            self.wait_for_event("AA_CALIBRATION state=moving saved=1", count=2)
+            self.assertTrue((self.root / "video.sock.moving").is_file())
+            control(16)
+            self.wait_for_event("AA_CALIBRATION state=moving saved=1", count=3)
+            send("8003 0a06 1001 1802 3064", ch=6)  # 0.1 m/s, parked drift
+            send("8004 0801 1001")
+            self.assertEqual({phone.recv(32)[0], phone.recv(32)[0]}, {0x10, 0x27})
+            send_phone()
+            self.assertFalse((self.root / "video.sock.moving").exists())
             control(18)
             self.wait_for_event("AA_CALIBRATION state=cleared saved=0")
             self.assertFalse(path.exists())
@@ -802,6 +849,7 @@ class AndroidAutoTLS(unittest.TestCase):
             self.assertEqual(peer.read(), bytes.fromhex("0010"))
             self.assertEqual(self.child.wait(timeout=5), 0)
             self.assertFalse(status.exists())
+            self.assertFalse(mapping.exists())
 
     def test_subaru_waiting_retries_home_touch_and_recovery(self):
         self.check_handoff("1920x1080", 0, retry_setup=True)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {matches, modesOf, openDisplayLibrary, savedRadio, validMode, visibleSize} from '../tooling/displays.mjs';
+import {matches, modesOf, openDisplayLibrary, savedRadio, touchGridFor, validMode, visibleSize} from '../tooling/displays.mjs';
 
 const {radios, standard} = JSON.parse(readFileSync(new URL('../tooling/radios.json', import.meta.url)));
 const ids = query => matches(radios, query).map(({radio}) => radio.id);
@@ -65,6 +65,14 @@ test('same-size radios stay distinct and unknown geometries use marked samples',
   const starlink = matches(radios, 'Impreza')[0].radio;
   assert.deepEqual(modesOf(starlink, standard).map(visibleSize),
     ['994 × 1080', '616 × 480', '1280 × 720', '800 × 480', '1920 × 1080']);
+});
+
+test('only the measured STARLINK mode supplies a touch grid', () => {
+  const starlink = matches(radios, 'Impreza')[0].radio;
+  assert.deepEqual(touchGridFor(starlink, [...starlink.modes[0]]), [800, 450]);
+  assert.equal(touchGridFor(starlink, starlink.modes[1]), undefined);
+  assert.equal(touchGridFor(starlink, [1920, 1080, 0, 0]), undefined);
+  assert.equal(touchGridFor(radios.find(r => r.id === 'generic'), starlink.modes[0]), undefined);
 });
 
 test('named custom radios support aliases and bounded two-axis margins', () => {

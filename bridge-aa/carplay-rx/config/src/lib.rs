@@ -2,7 +2,18 @@
 //! This crate has no network listeners, protocol runtime or UI dependencies.
 pub mod display;
 pub mod lighting;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Trust even slow wheel movement, but allow for GPS drift while parked.
+pub fn vehicle_moving(connected: bool, speed_kmh: Option<f64>, gps_kmh: Option<f64>) -> bool {
+    (connected && speed_kmh.is_some_and(|v| v > 0.0)) || gps_kmh.is_some_and(|v| v >= 2.0)
+}
+
+/// Seconds since boot stay stable when GPS corrects the Pi's system time.
+pub fn uptime_secs() -> Option<u64> {
+    let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
+    uptime.split_once('.')?.0.parse().ok()
+}
 
 /// AA NightModeData is the radio's choice of appearance. A missing
 /// reading is distinct from an explicit request for daytime colors.
@@ -41,7 +52,11 @@ pub fn dir() -> PathBuf {
 pub const PHONE_PLAY_PAUSE_FILE: &str = "phone-play-pause.txt";
 
 pub fn phone_play_pause() -> bool {
-    match std::fs::read_to_string(dir().join(PHONE_PLAY_PAUSE_FILE)) {
+    phone_play_pause_in(&dir())
+}
+
+pub fn phone_play_pause_in(folder: &Path) -> bool {
+    match std::fs::read_to_string(folder.join(PHONE_PLAY_PAUSE_FILE)) {
         Ok(value) => value.trim() == "true",
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     }
@@ -55,12 +70,16 @@ pub fn bluetooth_name() -> String {
         .unwrap_or_else(|| "Tarmac".into())
 }
 pub fn oem_name() -> String {
+    oem_name_in(&dir())
+}
+
+pub fn oem_name_in(folder: &Path) -> String {
     // The old settings form saved its placeholder "Car" on every edit.
     // Preserve custom names, including an explicit "Car" saved in the new UI.
-    std::fs::read_to_string(dir().join("app-name.txt"))
+    std::fs::read_to_string(folder.join("app-name.txt"))
         .ok()
         .or_else(|| {
-            std::fs::read_to_string(dir().join("name.txt"))
+            std::fs::read_to_string(folder.join("name.txt"))
                 .ok()
                 .filter(|name| name.trim() != "Car")
         })
@@ -68,8 +87,34 @@ pub fn oem_name() -> String {
         .filter(|s| valid_name(s))
         .unwrap_or_else(|| "Tarmac".into())
 }
+// An icon selection never overwrites the owner's last upload.
+pub const ICON_CHOICE: &str = "app-icon.txt";
+
+pub fn icon_choice(folder: &Path) -> &'static str {
+    icon_choice_with_upload(folder, folder.join("logo.png").is_file())
+}
+
+pub fn icon_choice_with_upload(folder: &Path, available: bool) -> &'static str {
+    let selected = std::fs::read_to_string(folder.join(ICON_CHOICE)).unwrap_or_default();
+    match selected.trim() {
+        "day" => "day",
+        "night" => "night",
+        "default" => "default",
+        _ if available => "upload",
+        _ => "default",
+    }
+}
+
 pub fn logo() -> (Vec<u8>, &'static str) {
-    let path = dir().join("logo.png");
+    let folder = dir();
+    let stock = include_bytes!("../../assets/car.png");
+    match icon_choice(&folder) {
+        "day" => return (include_bytes!("../../assets/day-icon.png").to_vec(), "day"),
+        "night" => return (include_bytes!("../../assets/night-icon.png").to_vec(), "night"),
+        "default" => return (stock.to_vec(), "default"),
+        _ => {}
+    }
+    let path = folder.join("logo.png");
     let source = match std::fs::read(&path) {
         Ok(png) if decode_logo(&png).is_some() => return (png, "custom"),
         Ok(_) => "invalid",
@@ -79,7 +124,7 @@ pub fn logo() -> (Vec<u8>, &'static str) {
             "unreadable"
         }
     };
-    (include_bytes!("../../assets/car.png").to_vec(), source)
+    (stock.to_vec(), source)
 }
 pub fn decode_logo(data: &[u8]) -> Option<image::DynamicImage> {
     dimensions(data)?;
@@ -110,7 +155,7 @@ pub enum BarPosition {
     Bottom,
 }
 impl BarPosition {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Left => "left",
             Self::Right => "right",
@@ -224,19 +269,84 @@ fn parse_options(text: &str) -> Result<Options, ()> {
 // unknown keys. Include the separate preference in the CarPlay revision.
 pub const PCM_CALLS_FILE: &str = "pcm-calls.txt";
 pub fn options() -> Options {
-    let d = dir();
-    let mut options = std::fs::read_to_string(d.join("options.txt"))
+    options_in(&dir(), None)
+}
+
+fn global_options(folder: &Path) -> Options {
+    let mut options = std::fs::read_to_string(folder.join("options.txt"))
         .ok()
         .and_then(|s| parse_options(&s).ok())
         .unwrap_or_default();
-    options.pcm_calls = std::fs::read_to_string(d.join(PCM_CALLS_FILE))
+    options.pcm_calls = std::fs::read_to_string(folder.join(PCM_CALLS_FILE))
         .is_ok_and(|s| s.trim() == "true");
     options
 }
-pub fn options_json() -> String {
-    let o = options();
+/// Display profiles store only layout choices, never resolution negotiation
+/// or device-wide settings. Equal canvas, crop and input grids share a profile.
+pub fn layout_name(g: display::DisplayGeometry) -> String {
+    let (touch_w, touch_h) = g.touch.unwrap_or_default();
+    format!("layout-v1-{}-{}-{}-{}-{}-{}.txt",
+        g.width, g.height, g.margin_w, g.margin_h, touch_w, touch_h)
+}
+
+pub fn is_layout_key(key: &str) -> bool {
+    matches!(key, "scale_percent" | "sidebar" | "inset_top" | "inset_bottom")
+}
+
+pub fn layout_text(text: &str) -> String {
+    let settings = parse_options(text).unwrap_or_default();
+    format!("scale_percent={}\nsidebar={}\ninset_top={}\ninset_bottom={}\n",
+        settings.scale_percent, settings.sidebar.as_str(),
+        inset_json(settings.inset_top), inset_json(settings.inset_bottom))
+}
+
+pub fn options_for(geometry: Option<display::DisplayGeometry>) -> Options {
+    options_in(&dir(), geometry)
+}
+
+pub fn options_in(folder: &Path, geometry: Option<display::DisplayGeometry>) -> Options {
+    let mut settings = global_options(folder);
+    if let Some(g) = geometry
+        && let Ok(text) = std::fs::read_to_string(folder.join(layout_name(g)))
+        && let Ok(profile) = parse_options(&text)
+    {
+        settings.scale_percent = profile.scale_percent;
+        settings.sidebar = profile.sidebar;
+        settings.inset_top = profile.inset_top;
+        settings.inset_bottom = profile.inset_bottom;
+    }
+    settings
+}
+
+/// Reset the same preferences on the dashboard and phone. Preserve pairings,
+/// trust, device names, calibration, trip history and other screen profiles.
+pub fn reset_in(folder: &Path, geometry: Option<display::DisplayGeometry>) -> std::io::Result<()> {
+    use std::fs;
+    if !folder.try_exists()? {
+        return Ok(());
+    }
+    let preferences = ["logo.png", ICON_CHOICE, "name.txt", "app-name.txt", "options.txt",
+        lighting::SOLAR_FILE, PCM_CALLS_FILE, PHONE_PLAY_PAUSE_FILE];
+    let profile = geometry.map(layout_name);
+    for name in preferences.into_iter().chain(profile.as_deref()) {
+        match fs::remove_file(folder.join(name)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            result => result?,
+        }
+    }
+    fs::File::open(folder)?.sync_all()
+}
+
+pub fn options_json(geometry: Option<display::DisplayGeometry>) -> String {
+    let o = options_for(geometry);
+    // A form opened with a separate layout must never copy its controls
+    // into global defaults if the radio disconnects before Save.
+    let profile = geometry.map(layout_name)
+        .filter(|name| dir().join(name).is_file())
+        .map(|name| format!(r#","layout_id":"{name}""#))
+        .unwrap_or_default();
     format!(
-        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{},"pcm_calls":{},"phone_play_pause":{}}}"#,
+        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{},"pcm_calls":{},"phone_play_pause":{}{}}}"#,
         o.sidebar.as_str(),
         o.return_button,
         o.fps,
@@ -251,7 +361,8 @@ pub fn options_json() -> String {
         o.auto_start,
         o.pcm_music,
         o.pcm_calls,
-        phone_play_pause()
+        phone_play_pause(),
+        profile
     )
 }
 fn dimensions(b: &[u8]) -> Option<(u32, u32)> {
@@ -269,6 +380,19 @@ fn dimensions(b: &[u8]) -> Option<(u32, u32)> {
     }
     Some((w, h))
 }
+pub fn valid_radio_name(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes.len() > 32 {
+        return false;
+    }
+    if !bytes[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'_' | b'-'))
+}
+
 pub fn valid_name(s: &str) -> bool {
     !s.trim().is_empty() && s.chars().count() <= 32 && !s.chars().any(char::is_control)
 }
