@@ -72,6 +72,12 @@ fn event(line: &str, phone: bool) -> Option<String> {
         (true, "CP_NIGHT_MODE") => &["phase", "theme", "mode"],
         (false, "AA_TOUCH_DISPLAY") => &["input", "canvas"],
         (false, "AA_INPUT_BINDING_STATUS") => &["status"],
+        (false, "AA_CALL_OFFER") => &["answer", "end", "hook", "tel", "cluster"],
+        (false, "AA_CALL_CHANNEL") => &["ready"],
+        (false, "AA_CALL_KEY") => &["key", "long", "forwarded"],
+        (true, "CP_CALL_SUBSCRIBE") => &["sent"],
+        (true, "CP_CALL_HID") => &["button", "tracked"],
+        (true, "CP_CALL_PLAY_PAUSE") => &[],
         (false, "AA_TOUCH") => &["action", "target", "valid", "sent", "map", "result"],
         (false, "AA_CALIBRATION") => &["state", "saved"],
         (false, "AA_TOUCH_MAP") => &["mode", "detected", "shift"],
@@ -143,7 +149,12 @@ fn event(line: &str, phone: bool) -> Option<String> {
                 "closed" | "timeout" | "keepalive" | "teardown" | "io" | "idle" | "other"
             ),
             "source" | "target" | "screen" => matches!(*value, "menu" | "waiting" | "phone"),
-            "night" | "forwarded" | "up" | "down" | "call" | "open" | "voice" => matches!(*value, "0" | "1"),
+            "night" | "forwarded" | "up" | "down" | "call" | "open" | "voice"
+            | "answer" | "end" | "hook" | "tel" | "cluster" | "long"
+            | "ready" | "tracked" => matches!(*value, "0" | "1"),
+            "sent" if name == "CP_CALL_SUBSCRIBE" => matches!(*value, "0" | "1"),
+            "key" => matches!(*value, "answer" | "end" | "hook" | "tel" | "cluster"),
+            "button" => matches!(*value, "1" | "3"),
             "theme" => matches!(*value, "auto" | "day" | "night"),
             "phase" => matches!(*value, "info" | "live"),
             "mode" if name == "CP_NIGHT_MODE" => matches!(*value, "day" | "night" | "unknown"),
@@ -191,6 +202,7 @@ fn summarize(log: &str, phone: bool) -> String {
     let mut audio = std::collections::VecDeque::new();
     let mut microphone = std::collections::VecDeque::new();
     let mut volume = std::collections::VecDeque::new();
+    let mut calls = std::collections::VecDeque::new();
     let mut slow = std::collections::VecDeque::new();
     let mut inputs = 0;
     let mut rejected = 0;
@@ -214,7 +226,12 @@ fn summarize(log: &str, phone: bool) -> String {
         } else if row.starts_with("CP_SESSION_END recorded=true video=false") {
             before_video += 1;
         }
-        let (queue, limit) = if row.contains("ms AA_MIC_STATS ") {
+        let (queue, limit) = if row.contains("ms AA_CALL_KEY")
+            || row.starts_with("CP_CALL_HID")
+            || row == "CP_CALL_PLAY_PAUSE"
+        {
+            (&mut calls, 8)
+        } else if row.contains("ms AA_MIC_STATS ") {
             (&mut microphone, 3)
         } else if row.contains("ms AA_VOLUME_PRESS ") {
             (&mut volume, 4)
@@ -267,7 +284,7 @@ fn summarize(log: &str, phone: bool) -> String {
             let _ = writeln!(out, "{row}");
         }
     }
-    for row in audio.into_iter().chain(microphone).chain(volume).chain(slow) {
+    for row in calls.into_iter().chain(audio).chain(microphone).chain(volume).chain(slow) {
         let _ = writeln!(out, "{row}");
     }
     if !rates.is_empty() {
@@ -344,8 +361,11 @@ fn capture() -> Snapshot {
     let theme = options.theme;
     let _ = writeln!(
         details,
-        "Saved preferences max_fps={} pcm_music={} pcm_calls={}",
-        options.fps, options.pcm_music, options.pcm_calls
+        "Saved preferences max_fps={} pcm_music={} pcm_calls={} phone_play_pause={}",
+        options.fps,
+        options.pcm_music,
+        options.pcm_calls,
+        tarmac_config::phone_play_pause()
     );
     let lighting = tarmac_config::lighting::Lighting::read(&bridge, &tarmac_config::dir(), &theme);
     let _ = writeln!(
@@ -621,6 +641,31 @@ mod tests {
         let cp = summarize("CP_MIC_READY rate=24000 channels=1 name=PRIVATE\nCP_AUDIO route=call codec=opus hz=24000 channels=1", true);
         assert!(cp.contains("rate=24000 channels=1") && cp.contains("route=call codec=opus"));
         assert!(!aa.contains("PRIVATE") && !cp.contains("PRIVATE"));
+    }
+
+    #[test]
+    fn phone_buttons_are_bounded_and_exclude_caller_data() {
+        let mut log =
+            "5 AA_CALL_OFFER tel=1 cluster=0 answer=0 end=0 hook=0 caller=PRIVATE\n".to_string();
+        log.push_str(
+            &"7 AA_CALL_KEY key=tel long=0 forwarded=1 id=PRIVATE\n8 AUDIO_STATS sent=905\n"
+                .repeat(32),
+        );
+        log.push_str("9 AA_CALL_KEY key=PRIVATE long=999 forwarded=999\n");
+        let report = summarize(&log, false);
+        assert!(report.contains("tel=1 cluster=0"));
+        assert!(report.contains("key=tel long=0 forwarded=1"));
+        assert!(report.contains("sent=905"));
+        assert_eq!(report.matches("AA_CALL_KEY").count(), 8);
+        let cp = summarize(
+            "CP_CALL_SUBSCRIBE sent=1\nCP_CALL_HID button=3 name=PRIVATE\nCP_CALL_HID button=999\nCP_CALL_PLAY_PAUSE title=PRIVATE\nCP_AUDIO route=music",
+            true,
+        );
+        assert!(cp.lines().any(|line| line == "CP_CALL_PLAY_PAUSE"));
+        assert!(cp.contains("CP_CALL_HID button=3"));
+        for text in [report, cp] {
+            assert!(!text.contains("PRIVATE") && !text.contains("999"));
+        }
     }
 
     #[test]

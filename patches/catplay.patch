@@ -1,5 +1,5 @@
 diff --git a/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs b/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs
-index 97a52b4..bda9646 100644
+index 97a52b4..fcef956 100644
 --- a/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs
 +++ b/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs
 @@ -2,7 +2,7 @@ use async_trait::async_trait;
@@ -23,7 +23,16 @@ index 97a52b4..bda9646 100644
  
      handle: Option<AirPlayReceiverHandleRef>,
  }
-@@ -161,6 +161,10 @@ impl EventSink<RtspReceiverEvent<'_>, RtspReceiverEventResult> for AirPlayReceiv
+@@ -154,13 +154,17 @@
+ impl EventSink<RtspReceiverEvent<'_>, RtspReceiverEventResult> for AirPlayReceiver {
+     async fn on_event<'a>(&mut self, event: RtspReceiverEvent<'a>) -> RtspReceiverEventResult {
+         #[cfg(debug_assertions)]
+-        trace!("Received event: {event:?}");
+-
++        trace!("Received RTSP event");
++
+         match event {
+             RtspReceiverEvent::SetBindIp(bind_ip) => self.bind_ip = bind_ip,
              RtspReceiverEvent::SetPeerIp(peer_ip) => self.peer_ip = peer_ip,
              RtspReceiverEvent::Request { request, response } => {
                  if let Err(err) = self.process_request(request, response).await {
@@ -206,6 +215,24 @@ index 97a52b4..bda9646 100644
  
          let (keep_alive_socket, keep_alive_bind) = UdpHelper::bind(bind_ip, KeepAliveServer::new())?;
  
+@@ -956,7 +1012,7 @@ impl AirPlayReceiver {
+     async fn respond_command(&mut self, req: &RtspRequest, resp: &mut RtspResponse) -> RtspResult<()> {
+         match Command::deserialize_caching(&req.payload, &mut self.serializer) {
+             Err(err) => {
+-                warn!("Failed to deserialize command: {err:?}");
++                warn!("Failed to deserialize command");
+                 let status = match err {
+                     CommandError::UnknownCommand(_) => HttpStatus::NotImplemented,
+                     CommandError::InvalidPayload(_) => HttpStatus::BadRequest,
+@@ -970,7 +1026,7 @@ impl AirPlayReceiver {
+                 Ok(())
+             }
+             Ok(v) => {
+-                warn!("Received command: {v:?}");
++                debug!("Received command: {:?}", v.get_type());
+                 let next = self.handle_command(v).await?;
+                 *resp = next;
+                 resp.cseq = req.cseq; // User does not have to know the correct CSeq so we have to correct it
 @@ -995,6 +1051,9 @@ impl AirPlayReceiver {
                  Ok(RtspResponse::new(None, HttpStatus::Ok))
              }
@@ -477,6 +504,21 @@ index bd489fd..c8e8390 100644
      #[tokio::test]
      async fn latency_wakes_player_without_another_datagram() {
          let playback = Arc::new(Mutex::new(Playback::default()));
+diff --git a/carplay/catplay_carplay/src/rtsp_frame/rtsp_request.rs b/carplay/catplay_carplay/src/rtsp_frame/rtsp_request.rs
+--- a/carplay/catplay_carplay/src/rtsp_frame/rtsp_request.rs
++++ b/carplay/catplay_carplay/src/rtsp_frame/rtsp_request.rs
+@@ -143,6 +143,11 @@
+
+         writeln!(f, "{} {} {}", self.method, self.url, self.proto)?;
+
++        // CarPlay /command carries iAP2 data. Keep the request line
++        // but omit headers, hex dump and decoded plist from logs.
++        if self.url.as_str() == "/command" {
++            return Ok(());
++        }
+         let mut copy = self.clone();
+         copy.fix_dynamic_headers();
+
 diff --git a/carplay/catplay_carplay/src/screen/rx/screen_rx_session.rs b/carplay/catplay_carplay/src/screen/rx/screen_rx_session.rs
 index f9e1815..9e7ac37 100644
 --- a/carplay/catplay_carplay/src/screen/rx/screen_rx_session.rs
@@ -622,6 +664,80 @@ diff --git a/catplay_carplay_rx_gadget/src/server_wireless.rs b/catplay_carplay_
                      None => LocalState::Inviting.into(),
                      Some(_) => LocalState::Receiving.into(),
                  }
+diff --git a/core/catplay_csm/src/decoder/packets/registry/registry_decode.rs b/core/catplay_csm/src/decoder/packets/registry/registry_decode.rs
+--- a/core/catplay_csm/src/decoder/packets/registry/registry_decode.rs
++++ b/core/catplay_csm/src/decoder/packets/registry/registry_decode.rs
+@@ -12,6 +12,14 @@
+     ///
+     /// Returns None for packets with incomplete header.
+     pub fn decode(&self, data: &[u8]) -> Option<CsmPacketBox> {
++        // The frame parser allows trailing bytes. A call update must fill
++        // the whole frame or a short length could hide a second status.
++        #[cfg(feature = "iap2")]
++        if let [0x40, 0x40, hi, lo, 0x41, 0x55, ..] = data
++            && usize::from(u16::from_be_bytes([*hi, *lo])) != data.len()
++        {
++            return self.create_by_id(0x4155); // Unknown, never Disconnected.
++        }
+         let packet = CsmPacketWithPayload::try_from(data).ok()?;
+         let (header, payload) = packet.split();
+
+diff --git a/core/catplay_csm/src/msg/iap2.rs b/core/catplay_csm/src/msg/iap2.rs
+--- a/core/catplay_csm/src/msg/iap2.rs
++++ b/core/catplay_csm/src/msg/iap2.rs
+@@ -971,6 +971,8 @@
+ // owner: CallStateUpdate
+ enum_type! {
+     pub enum CallStateUpdateStatus {
++        // Missing and unrecognized values must never imply Disconnected.
++        Unknown = 255,
+         /// Disconnected
+         Disconnected = 0,
+         /// Sending
+@@ -3312,6 +3314,35 @@
+     }
+ }
+
++// The generic decoder accepts duplicate fields and reads only the first
++// byte of an enum. A spurious Disconnected can change the wheel button
++// into play/pause. Read only the two requested fields and require an
++// unambiguous update before allowing a call to be cleared.
++#[cfg(feature = "inventory")]
++inventory::submit! {
++    CsmPacketRegistry::as_batch_registration(|registry| {
++        registry.register_types(&[(CallStateUpdate::PACKET_ID, core::any::TypeId::of::<CallStateUpdate>())], |_, data| {
++            let mut call = CallStateUpdate::default();
++            let mut reader = CsmReader::new(data.unwrap_or_default());
++            let mut seen_status = false;
++            let mut valid = true;
++            reader.stream_all(|param| match param.id {
++                2 if !seen_status && param.value.len() == 1 => {
++                    seen_status = true;
++                    call.feed_param(&param);
++                }
++                4 if call.call_uuid.is_none() => call.feed_param(&param),
++                2 | 4 => valid = false,
++                _ => {}
++            });
++            if !valid || reader.take_error().is_some() {
++                call.status = CallStateUpdateStatus::Unknown;
++            }
++            call.into()
++        });
++    })
++}
++
+ packet_type! {
+     @no_register
+     strings = Iap2String;
+@@ -5426,7 +5457,6 @@
+     0x1D05 => CancelIdentification,
+     0x1D06 => IdentificationInformationUpdate,
+     0x4154 => StartCallStateUpdates,
+-    0x4155 => CallStateUpdate,
+     0x4156 => StopCallStateUpdates,
+     0x4157 => StartCommunicationsUpdates,
+     0x4158 => CommunicationsUpdate,
 diff --git a/core/catplay_hap/build.rs b/core/catplay_hap/build.rs
 index cbb8573..5f84902 100644
 --- a/core/catplay_hap/build.rs

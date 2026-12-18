@@ -64,7 +64,7 @@ class AndroidAutoTLS(unittest.TestCase):
         tty.setraw(slave)
         self.device = os.ttyname(slave)
 
-    def start(self, directory, subaru=False, preroll=0):
+    def start(self, directory, subaru=False, preroll=0, diagnostic=False):
         (self.root / "usb_online").write_text("Y")
         mire = ROOT / "assets/mire.h264"
         args = shlex.split(os.environ["AA_PHONE_TEST_COMMAND"])
@@ -78,7 +78,12 @@ class AndroidAutoTLS(unittest.TestCase):
         if subaru:
             env.update(AA_MTP_DISCOVERY="1", AA_VIDEO_RESUME_IN_PLACE="1")
             (self.root / "accessory_active").write_text("Y")
-        self.child = subprocess.Popen(args, stderr=subprocess.PIPE, env=env)
+        if diagnostic:
+            env["AA_DIAGNOSTIC"] = "1"
+            if "/" in args[0]:
+                args[0] = str(Path(args[0]).resolve())
+        self.child = subprocess.Popen(args, stderr=subprocess.PIPE, env=env,
+                                      cwd=self.root if diagnostic else None)
         self.addCleanup(self.stop)
         self.send(bytes.fromhex("0001 0001 0007"))
         self.assertEqual(self.receive(0, 3), bytes.fromhex("0002 0001 0007 0000"))
@@ -113,7 +118,7 @@ class AndroidAutoTLS(unittest.TestCase):
         self.assertIn(b"Certificate:", self.child.stderr.read())
 
     def discover(self, subaru=False, with_input=False, with_night=False, with_audio=False,
-                 with_mic=False, preroll=0):
+                 with_mic=False, preroll=0, with_phone=False, diagnostic=False):
         if "AA_TEST_TLS_DIR" in os.environ:
             directory = Path(os.environ["AA_TEST_TLS_DIR"]).resolve()
         else:
@@ -123,7 +128,7 @@ class AndroidAutoTLS(unittest.TestCase):
                 "-days", "1", "-subj", "/CN=AA fixture",
                 "-keyout", directory / "test-key.pem", "-out", directory / "test-cert.pem",
             ], check=True, capture_output=True)
-        self.start(directory, subaru, preroll)
+        self.start(directory, subaru, preroll, diagnostic)
 
         # The mock display trusts only the test certificate, with no DNS name on USB.
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -157,12 +162,14 @@ class AndroidAutoTLS(unittest.TestCase):
         if with_audio:
             # Stereo PCM16 at 48 kHz, the Subaru's primary media offer.
             discovery += bytes.fromhex("0a12 0803 1a0e 0801 1003 1a08 0880f702 1010 1802")
+        if with_phone:
+            discovery += bytes.fromhex("0a04 080c 5200")  # Optional PhoneStatusService
         if with_mic:
             discovery += bytes.fromhex("0a0f 0804 2a0b 0801 1207 08807d 1010 1801")
         client.write(discovery)
         self.send(outgoing.read(), flags=11)
         channels = [1, 2] if with_input else [2]
-        channels += [ch for ch, enabled in [(3, with_audio), (4, with_mic), (6, with_night)] if enabled]
+        channels += [ch for ch, enabled in [(3, with_audio), (4, with_mic), (12, with_phone), (6, with_night)] if enabled]
         for ch in channels:
             incoming.write(self.receive(ch, 15))
             self.assertEqual(client.read(), bytes.fromhex(f"0007 0800 10{ch:02x}"))
@@ -170,7 +177,8 @@ class AndroidAutoTLS(unittest.TestCase):
             client.write(bytes.fromhex("0008 0800"))
             self.send(outgoing.read(), 15, channel=2)
             incoming.write(self.receive(2, 11))
-            self.assertEqual(client.read()[:2], bytes.fromhex("8002"))
+            # The recorded Subaru offer has TEL but no separate CALL or ENDCALL.
+            self.assertEqual(client.read(), bytes.fromhex("8002 0854 0857 0858 087e 087f 08848004"))
             client.write(bytes.fromhex("8003 0800"))
             self.send(outgoing.read(), 11, channel=2)
         if with_night:
@@ -179,6 +187,87 @@ class AndroidAutoTLS(unittest.TestCase):
             incoming.write(self.receive(6, 11))
             self.assertEqual(client.read(), bytes.fromhex("8001 080a 1000"))
         return client, incoming, outgoing
+
+    def test_subaru_phone_key_without_phone_channel(self):
+        client, _, outgoing = self.discover(True, with_input=True)
+        self.wait_for_event("AA_CALL_OFFER answer=0 end=0 hook=0 tel=1 cluster=0")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as phone:
+            phone.bind(str(self.root / "video.sock.touch"))
+            phone.settimeout(2)
+            client.write(bytes.fromhex("8001 2214 0a08 08848004 1001 1800 0a08 08848004 1000 1800"))
+            self.send(outgoing.read(), 11, channel=2)
+            self.assertEqual(phone.recv(16), b"\x21\x80")
+            self.assertEqual(phone.recv(16), b"\x21\x00")
+
+    def test_phone_packets_are_private_in_diagnostic_mode(self):
+        client, incoming, outgoing = self.discover(True, with_phone=True, diagnostic=True)
+        phone = bytes.fromhex("8002 1207") + b"PRIVATE"
+        self.send(phone, channel=12)  # Unexpected unencrypted input.
+        client.write(phone)
+        self.send(outgoing.read(), 11, channel=12)
+        client.write(bytes.fromhex("000b 0801"))
+        self.send(outgoing.read(), 11)
+        incoming.write(self.receive(0, 11))
+        self.assertEqual(client.read(), bytes.fromhex("000c 0801"))
+        self.child.kill()
+        stderr = self.child.communicate(timeout=5)[1]
+        self.assertIn(b"AA_MODE=diagnostic", stderr)
+        for data in (stderr, (self.root / "session.log").read_bytes(),
+                     (self.root / "aa-rx.bin").read_bytes()):
+            self.assertTrue(data)
+            self.assertNotIn(b"PRIVATE", data)
+            self.assertNotIn(b"PRIVATE".hex().encode(), data)
+        self.assertFalse((self.root / "usb-rx.bin").exists())
+
+    def test_shared_phone_key_and_optional_phone_channel(self):
+        client, incoming, outgoing = self.discover(True, with_input=True, with_phone=True)
+
+        def send(channel, message, flags=11):
+            client.write(bytes.fromhex(message))
+            self.send(outgoing.read(), flags, channel=channel)
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as phone:
+            phone.bind(str(self.root / "video.sock.touch"))
+            phone.settimeout(2)
+            send(2, "8001 220c 0a0a 08848004 1001 1800 2001")
+            self.assertEqual(phone.recv(16), b"\x21\x03")
+            send(12, "0008 0800", 15)
+            self.wait_for_event("AA_CALL_CHANNEL ready=1")
+            send(12, "8002 0a02 0807")  # idle, no redial
+            # Synchronize the USB reader before the independent control
+            # socket announces a ringing call.
+            send(0, "000b 0801")
+            incoming.write(self.receive(0, 11))
+            self.assertEqual(client.read(), bytes.fromhex("000c 0801"))
+            self.assertFalse(select.select([phone], [], [], 0)[0])
+            control = str(self.root / "video.sock.control")
+            for state in (4, 1, 2, 0):
+                phone.sendto(bytes([0x32, state]), control)
+                incoming.write(self.receive(12, 11))
+                expected = bytes([10, 4, 8, state, 16, 0]) if state else bytes()
+                self.assertEqual(client.read(), b"\x80\x01" + expected)
+                if state == 4:
+                    phone.sendto(bytes([0x32, 4]), control)  # Duplicate and invalid updates are silent.
+                    phone.sendto(bytes([0x32, 99]), control)
+                    send(12, "8002 0a02 0802")  # navigation
+                    send(12, "8002 0a02 0807 1204 00")  # truncated packet
+                    send(12, "8002 0a02 0807 0a02 0807")  # duplicate actions
+                    send(12, "8002 1207 50524956415445")  # No action, only a number.
+                    send(12, "8003 1a07 50524956415445")  # Never trace unknown phone messages.
+                    send(12, "8002 0a02 0807 1207 50524956415445")
+                    self.assertEqual(phone.recv(16), b"\x21\x81")
+            # Simulate a receiver disconnect in the middle of a call.
+            phone.sendto(b"\x32\x01", control)
+            incoming.write(self.receive(12, 11))
+            self.assertEqual(client.read(), bytes.fromhex("8001 0a04 0801 1000"))
+            phone.sendto(b"\x04", control)
+            incoming.write(self.receive(12, 11))
+            self.assertEqual(client.read(), bytes.fromhex("8001"))
+            self.assertFalse(select.select([phone], [], [], 0)[0])
+            trace = (self.root / "session.log").read_text()
+            self.assertIn("AA_CALL_KEY key=cluster long=0 forwarded=1", trace)
+            self.assertEqual(trace.count("AA_CALL_KEY key=cluster"), 1)
+            self.assertNotIn("50524956415445", trace)
 
     def test_stereo_pcm_through_encrypted_radio_channel(self):
         client, incoming, outgoing = self.discover(True, with_audio=True)

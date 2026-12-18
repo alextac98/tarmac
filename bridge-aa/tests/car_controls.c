@@ -183,15 +183,27 @@ int main(void){
  const unsigned char enter[]={34,6,10,4,8,0x42,16,1};
  forward_car_controls(enter,sizeof enter);
  expect_report(receiver,0x23,1);
+ const unsigned char answer[]={34,6,10,4,8,5,16,1};
+ forward_car_controls(answer,sizeof answer);
+ expect_report(receiver,0x21,1);
  const unsigned char hook[]={34,6,10,4,8,0x4f,16,1};
  forward_car_controls(hook,sizeof hook);
- expect_report(receiver,0x21,1);
+ expect_report(receiver,0x21,0x80);
  const unsigned char tel[]={34,8,10,6,8,0x84,0x80,4,16,1};
  forward_car_controls(tel,sizeof tel);
- expect_report(receiver,0x21,1);
+ expect_report(receiver,0x21,0x80);
  const unsigned char tel_long[]={34,10,10,8,8,0x84,0x80,4,16,1,32,1};
  forward_car_controls(tel_long,sizeof tel_long);
  expect_report(receiver,0x21,3);
+ /* No side effects from malformed input, even with a valid key prefix. */
+ const unsigned char duplicate[]={34,8,10,6,8,5,16,1,8,6};
+ const unsigned char truncated[]={34,7,10,5,8,6,16,1,32};
+ const unsigned char bad_down[]={34,6,10,4,8,6,16,2};
+ const unsigned char wrapped[]={34,10,10,8,8,0x86,0x80,0x80,0x80,0x10,16,1};
+ forward_car_controls(duplicate,sizeof duplicate);
+ forward_car_controls(truncated,sizeof truncated);
+ forward_car_controls(bad_down,sizeof bad_down);
+ forward_car_controls(wrapped,sizeof wrapped);
  const unsigned char wheel[]={50,17,10,15,8,0x80,0x80,4,16,
                               0xfe,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,1};
  forward_car_controls(wheel,sizeof wheel);
@@ -202,7 +214,21 @@ int main(void){
  test_touch(receiver);
  unsigned char pending;
  assert(recv(receiver,&pending,1,MSG_DONTWAIT)==-1&&errno==EAGAIN);
+ /* A screen-only EOF must not disable cluster controls, even before
+  * call audio opens. A crash leaves the socket path but no live peer. */
+ update_phone_status(4);
+ live_disconnected=1;
+ check_live_phone(1000000);
+ live_disconnected=0;
+ assert(phone_state==4);
+ phone_status_ready=1;
+ const unsigned char cluster[]={10,2,8,7};
+ phone_status_input(cluster,sizeof cluster);
+ expect_report(receiver,0x21,0x81);
+ phone_status_ready=0;
  close(receiver);
+ check_live_phone(2000000);
+ assert(!phone_state);
  unlink(address.sun_path);
  puts("Car controls: termination, next track, Siri, signed rotary events and unknown key: PASS");
 }

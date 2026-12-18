@@ -175,6 +175,11 @@
         <section>
           <h2>Music</h2>
           <label class="check">
+            <input id="phone_play_pause" type="checkbox" />
+            Use the phone button for play/pause between calls
+          </label>
+          <small>Tap the shared wheel button to pause or resume when the iPhone reports no calls. Reconnect CarPlay after saving.</small>
+          <label class="check">
             <input id="pcm_music" type="checkbox" />
             Offer only uncompressed music (PCM)
           </label>
@@ -462,6 +467,11 @@
           el("owner_error").textContent = e.message;
         }
       };
+      const switches = {
+        dashboard_solar: "/dashboard-solar",
+        pcm_calls: "/options?field=pcm_calls",
+        phone_play_pause: "/options?field=phone_play_pause",
+      };
       async function load() {
         el("name").value = await (await request("/name")).text();
         const o = await (await request("/options")).json();
@@ -477,7 +487,7 @@
           el(key).value = String(o[key]);
         for (const key of ["return_button", "assist_buttons", "h264_poc2", "auto_start", "pcm_music"])
           el(key).checked = o[key];
-        for (const key of ["dashboard_solar", "pcm_calls"])
+        for (const key of Object.keys(switches))
           el(key).defaultChecked = el(key).checked = o[key];
         el("save").disabled = false;
       }
@@ -562,12 +572,12 @@
             "pcm_music=" + el("pcm_music").checked,
           ].join("\n");
           await request("/options", { method: "PUT", body: options });
-          for (const [key, path] of [["dashboard_solar", "/dashboard-solar"], ["pcm_calls", "/options?field=pcm_calls"]]) {
-            const box = el(key);
-            if (box.checked === box.defaultChecked) continue;
-            const enabled = box.checked;
+          for (const [key, path] of Object.entries(switches)) {
+            const input = el(key);
+            if (input.checked === input.defaultChecked) continue;
+            const enabled = input.checked;
             await request(path, { method: "PUT", body: String(enabled) });
-            box.defaultChecked = enabled;
+            input.defaultChecked = enabled;
           }
           preparedLogo = null;
           el("logo").value = "";

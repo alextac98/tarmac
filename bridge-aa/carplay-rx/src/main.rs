@@ -6,6 +6,7 @@ mod maintenance;
 mod microphone;
 mod voice;
 mod gps_iap2;
+mod calls;
 use std::{io::{Error,ErrorKind,IoSlice},sync::Arc,time::{Duration,Instant}};
 use async_trait::async_trait;
 use catplay_carplay::{carplay_rx::{AirPlayReceiverProfile,AirPlayReceiverSink,sink::{AirPlayServer,AirPlayServerShared}},
@@ -458,6 +459,8 @@ impl AirPlayReceiverSink for Receiver {
   let first_frame=self.projection.first_frame.clone();
   let lighting=self.projection.lighting.clone();
   let night_file=format!("{}.night",self.socket);
+  let control_path=format!("{}.control",self.socket);
+  let call_audio=self.call_state.clone();
   self.input_task=Some(tokio::spawn(async move {
    let _guard=path;
 
@@ -467,6 +470,10 @@ impl AirPlayReceiverSink for Receiver {
    let mut knob_buttons=0;
    let mut media_key=MediaKey::default();
    let mut tel_release:Option<tokio::task::JoinHandle<()>>=None;
+   let mut call_button=calls::CallButton::default();
+   let phone_play_pause=config::phone_play_pause();
+   let mut phone_status=gps.call_state.subscribe();
+   let mut call_cleared=false;
    let mut siri_release:Option<tokio::task::JoinHandle<()>>=None;
    let (w,h)=(geometry.width,geometry.height);
    let touch_hid=touch_device(w,h);
@@ -482,9 +489,17 @@ impl AirPlayReceiverSink for Receiver {
     let n=tokio::select! {
      result=input.recv(&mut packet)=>match result {Ok(n)=>n,Err(_)=>break},
      _=media_key.wait_for_release()=>{packet[..2].copy_from_slice(&[0x20,0]);2},
+     _=phone_status.changed()=>0,
      _=refresh.tick()=>0,
     };
+    if TOUCH_GENERATION.load(std::sync::atomic::Ordering::SeqCst)!=generation{break;}
     if n==0 || (n==2 && packet[0]==0x26) {
+     // Refresh a live call in case the AA bridge restarted. The bridge
+     // filters duplicates. Retry clearing until the local send succeeds.
+     let state=phone_status.borrow_and_update().radio_state();
+     if state!=0 || !call_cleared {
+      call_cleared=input.try_send_to(&[0x32,state],&control_path).is_ok() && state==0;
+     }
      let ready=first_frame.load(std::sync::atomic::Ordering::Acquire);
      let theme=config::options().theme;
      let latest=effective_night_mode(&theme,config::radio_night(&night_file));
@@ -512,17 +527,28 @@ impl AirPlayReceiverSink for Receiver {
       0x20 if state<=12 => {
        media_key.report(state,|button|handle.send_hid_report(Instant::now(),&media_hid,&[button]));
       }
-      0x21 if state<=4 => {
+      0x21 => {
+       let current=phone_status.borrow().with_audio(call_audio.lock().unwrap().active);
+       let key=match call_button.press(state,current,phone_play_pause,now){
+        Some(calls::Button::Media(key))=>{
+         if key==catplay_hid::MediaButton::PlayPause{eprintln!("CP_CALL_PLAY_PAUSE");}
+         media_key.report(u8::from(key),|button|handle.send_hid_report(Instant::now(),&media_hid,&[button]));
+         continue;
+        }
+        Some(calls::Button::Phone(key))=>key,
+        None=>continue,
+       };
+       let button=u8::from(key);
+       if matches!(button,1|3){
+        eprintln!("CP_CALL_HID button={button} tracked={}",u8::from(current.radio_state()!=0));
+       }
        if let Some(t)=tel_release.take(){t.abort();}
-       let report=catplay_hid::TelephonyButtonsReport::new(state.into()).to_bytes();
-       handle.send_hid_report(now,&telephony_hid,&report);
-       if state!=0 {
-        // Auto-release after 50 ms for head units (Uconnect VP2) that send isDown=1 without release.
-        let h2=handle.clone();let t2=telephony_hid.clone();
+       handle.send_hid_report(now,&telephony_hid,&[button]);
+       if button!=0 {
+        let h2=handle.clone();let device=telephony_hid.clone();
         tel_release=Some(tokio::spawn(async move{
          tokio::time::sleep(Duration::from_millis(50)).await;
-         let up=catplay_hid::TelephonyButtonsReport::new(catplay_hid::TelephonyButton::Up).to_bytes();
-         h2.send_hid_report(Instant::now(),&t2,&up);
+         h2.send_hid_report(Instant::now(),&device,&[0]);
         }));
        }
       }
@@ -593,11 +619,19 @@ impl AirPlayReceiverSink for Receiver {
  }
  async fn on_command_raw(&mut self,command:&catplay_carplay::msg::Command)->RtspResult<catplay_carplay::rtsp_frame::RtspResponse>{
   if !self.is_airplay {
+   if let catplay_carplay::msg::Command::ModesChanged(update)=command {
+    // A partial update for Siri or navigation says nothing about phone use.
+    use catplay_carplay::modes::{AppStateEnum,EntityEnum};
+    let modes=update.0.app_states.iter().filter(|app|app.app_state_id==AppStateEnum::PhoneCall);
+    if let Some(busy)=modes.map(|mode|mode.entity!=EntityEnum::None).reduce(|a,b|a||b){
+     self.gps.call_state.send_modify(|phone|phone.in_call_mode=Some(busy));
+    }
+   }
    if let catplay_carplay::msg::Command::RequestUI(request)=command {
     if request.url.as_deref()!=Some("videoplayback:") {
      let control=std::os::unix::net::UnixDatagram::unbound().map_err(|_|RtspError::Closed)?;
      control.send_to(&[1],format!("{}.control",self.socket)).map_err(|_|RtspError::Closed)?;
-     log::info!("CAR_RETURN_REQUESTED url={:?}",request.url);
+     log::info!("CAR_RETURN_REQUESTED");
     }
    }
   }
@@ -799,7 +833,12 @@ async fn start_airplay_server(
 }
 async fn run()->Result<(),Box<dyn std::error::Error>>{
  eprintln!("CP_BOOT 3: initializing logger");
- env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(if std::env::var("AA_DIAGNOSTIC").as_deref()==Ok("1"){"info"}else{"warn"})).init();
+ // The upstream debug and trace loggers dump decoded messages and raw
+ // packets, including call identifiers, even for unsolicited updates.
+ env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(if std::env::var("AA_DIAGNOSTIC").as_deref()==Ok("1"){"info"}else{"warn"}))
+  .filter_module("catplay_iap2_client::tokio::async_client",log::LevelFilter::Error)
+  .filter_module("catplay_iap2_link::LinkLayer[client]",log::LevelFilter::Error)
+  .init();
  eprintln!("CP_BOOT 4: logger ready");
  let args:Vec<_>=std::env::args().collect();
  if args.get(1).map(String::as_str)==Some("--self-test"){
@@ -901,6 +940,27 @@ async fn run()->Result<(),Box<dyn std::error::Error>>{
 }
 #[cfg(test)]mod lifecycle_tests{
  use super::*;
+ #[tokio::test]
+ async fn phone_mode_is_preserved_across_unrelated_updates(){
+  use catplay_carplay::modes::{AppStateChanged,AppStateEnum,EntityEnum,ModesChanged};
+  use catplay_carplay::msg::{Command,CommandModesChanged};
+  let mut receiver=Receiver{call_state:Default::default(),projection:display::Projection::default(),session:None,socket:String::new(),
+   input_task:None,touch_generation:None,handle:None,session_active:false,mfi:None,gps:gps_iap2::GpsHub::new(),is_airplay:false};
+  let status=receiver.gps.call_state.subscribe();
+  assert_eq!(status.borrow().in_call_mode,None);
+  for (app_state_id,entity,expected) in [
+   (AppStateEnum::PhoneCall,EntityEnum::None,false),
+   (AppStateEnum::PhoneCall,EntityEnum::Controller,true),
+   (AppStateEnum::Speech,EntityEnum::None,true),
+   (AppStateEnum::PhoneCall,EntityEnum::None,false),
+  ]{
+   let command=Command::ModesChanged(CommandModesChanged(ModesChanged{
+    app_states:vec![AppStateChanged{app_state_id,entity,speech_mode:None}],..Default::default()
+   }));
+   receiver.on_command_raw(&command).await.unwrap();
+   assert_eq!(status.borrow().in_call_mode,Some(expected));
+  }
+ }
  #[test]fn old_receiver_cannot_remove_new_touch_socket(){
   let base=format!("/tmp/cp-touch-test-{}",std::process::id());let path=format!("{base}.touch");let control_path=format!("{base}.control");
   let control=std::os::unix::net::UnixDatagram::bind(&control_path).unwrap();control.set_read_timeout(Some(Duration::from_secs(1))).unwrap();

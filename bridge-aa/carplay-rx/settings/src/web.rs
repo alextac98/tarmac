@@ -10,7 +10,9 @@ use std::{
     time::Duration,
 };
 use tarmac_config::lighting::{Lighting, SOLAR_FILE};
-use tarmac_config::{decode_logo, dir, logo, oem_name, options_json, valid_name, valid_options};
+use tarmac_config::{
+    PHONE_PLAY_PAUSE_FILE, decode_logo, dir, logo, oem_name, options_json, valid_name, valid_options,
+};
 const HTML: &str = include_str!("../../assets/settings.html");
 const SIM_HTML: &str = include_str!("../../assets/sim.html");
 const APP_VERSION: &str = match option_env!("CARFLUXOID_VERSION") {
@@ -75,6 +77,7 @@ fn reset() -> std::io::Result<()> {
             "options.txt",
             SOLAR_FILE,
             tarmac_config::PCM_CALLS_FILE,
+            PHONE_PLAY_PAUSE_FILE,
         ] {
             match std::fs::remove_file(d.join(name)) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
@@ -525,15 +528,15 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
             }
         }
         ("PUT", "/options" | "/dashboard-solar") => {
-            let (file, valid) = if path == "/options" && query == "field=pcm_calls" {
-                (tarmac_config::PCM_CALLS_FILE, matches!(body, b"true" | b"false"))
-            } else if path == "/dashboard-solar" {
-                (SOLAR_FILE, matches!(body, b"true" | b"false"))
-            } else {
-                (
+            let boolean = matches!(body, b"true" | b"false");
+            let (file, valid) = match (path, query) {
+                ("/dashboard-solar", _) => (SOLAR_FILE, boolean),
+                ("/options", "field=pcm_calls") => (tarmac_config::PCM_CALLS_FILE, boolean),
+                ("/options", "field=phone_play_pause") => (PHONE_PLAY_PAUSE_FILE, boolean),
+                _ => (
                     "options.txt",
                     body.len() <= 1024 && std::str::from_utf8(body).is_ok_and(valid_options),
-                )
+                ),
             };
             if !valid {
                 reply(&mut s, "400 Bad Request", "text/plain", b"Invalid options");
