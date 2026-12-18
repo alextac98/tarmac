@@ -66,6 +66,7 @@ struct Clock {
     frame: u64,
     due: u64,
     last_frame: u64,
+    next_frame: u64,
     last_arrival: u64,
     jitter: u64,
     window: u64,
@@ -82,6 +83,7 @@ impl Clock {
             frame,
             due: now + latency,
             last_frame: frame,
+            next_frame: frame,
             last_arrival: now,
             jitter: 0,
             window: now,
@@ -132,20 +134,14 @@ impl Clock {
         // clock. A burst before Start may be intentional prefill. Keep
         // the first cue and measure subsequent drift from that lead.
         let lead = due.saturating_sub(now + latency);
-        // A timestamp hole consumes no storage itself. If the first
-        // following block cannot be sent until more than a full queue
-        // accumulates, start a new timeline on that block immediately.
-        if expected > QUEUE_SLACK_US
-            && lead + duration_us(BLOCK_FRAMES as u64) > QUEUE_SLACK_US + latency.min(MAX_LEAD_US)
-        {
-            return true;
-        }
         if startup_full && now <= self.due && lead > QUEUE_SLACK_US {
             // Only an oversized source burst can invalidate the initial
             // lead. A late Start or a blocked radio cannot move the clock.
             self.prefill = 0;
         } else if now <= self.due && lead > 40_000 && self.early == 0 {
             self.prefill = self.prefill.max(lead);
+            // Earlier observations used a different lead estimate.
+            self.earliest = i64::MAX;
             return false;
         }
         let ahead = lead.saturating_sub(self.prefill);
@@ -201,6 +197,7 @@ struct Queue {
     started: bool,
     paused: Option<u64>,
     playing: bool,
+    startup_eviction: bool,
     // Do not replay time that has already been committed to the radio.
     committed_until: u64,
     dropped: u64,
@@ -217,6 +214,7 @@ impl Queue {
             started: false,
             paused: None,
             playing: false,
+            startup_eviction: false,
             committed_until: 0,
             dropped: 0,
         }
@@ -225,6 +223,7 @@ impl Queue {
         let block = self.blocks.pop_front().unwrap();
         self.frames -= block.frames();
         if !lost {
+            self.startup_eviction = false;
             self.committed_until = self
                 .clock
                 .as_ref()
@@ -249,15 +248,24 @@ impl Queue {
         // Count the actual playable frames. A timestamp span can include
         // holes, and PCM and AAC callbacks have different block sizes.
         let budget = self.latency + QUEUE_SLACK_US;
-        let startup_full =
-            !self.playing && duration_us(self.frames + (pcm.len() / 4) as u64) > budget;
+        let incoming = (pcm.len() / 4) as u64;
+        let startup_full = !self.playing && duration_us(self.frames + incoming) > budget;
         let discontinuity = match &mut self.clock {
             None => true,
             Some(c) if frame < c.last_frame => true,
-            Some(_) if self.paused.is_some() => false,
+            Some(c) if self.paused.is_some() => {
+                c.last_frame = frame;
+                false
+            }
             Some(c) => {
+                // A hole can add to existing prefill. Use the first real
+                // packet's end and the radio lead to see whether it could
+                // play before new samples evict it, regardless of hole size.
+                let unbufferable = frame > c.next_frame
+                    && c.at(frame + incoming) > now + budget + self.latency.min(MAX_LEAD_US);
                 now - c.last_arrival >= IDLE_US
                     || duration_us(frame - c.last_frame) >= IDLE_US
+                    || unbufferable
                     || c.observe(frame, now, self.latency, startup_full)
             }
         };
@@ -271,7 +279,9 @@ impl Queue {
             self.committed_until = 0;
             self.prepare = true;
             self.playing = false;
+            self.startup_eviction = false;
         }
+        self.clock.as_mut().unwrap().next_frame = frame + incoming;
         for chunk in pcm.chunks(BLOCK_FRAMES * 4) {
             let mut packet = Vec::with_capacity(HEADER + chunk.len());
             packet.resize(HEADER, 0);
@@ -282,6 +292,7 @@ impl Queue {
             self.frames += count;
             // Limit both sample storage and metadata for tiny packets.
             while duration_us(self.frames) > budget || self.blocks.len() > MAX_BLOCKS {
+                self.startup_eviction = !self.playing;
                 self.pop(true);
             }
         }
@@ -335,7 +346,7 @@ impl Queue {
                 self.pop(true);
                 continue;
             }
-            let wake = if !self.playing {
+            let wake = if !self.playing && !self.startup_eviction {
                 // Start is a gate, not another latency period. Guard an
                 // unexpectedly shallow queue, but allow short clips to drain.
                 let target = (60_000 + clock.jitter).min(self.latency);
@@ -345,8 +356,9 @@ impl Queue {
                     due
                 }
             } else {
-                // Once started, share the negotiated reserve with the radio
-                // so a USB or ACK stall can be absorbed there too.
+                // Once Start permits playback, a full queue must also use
+                // the radio's reserve. Waiting for each new head's deadline
+                // can otherwise let the next input evict it forever.
                 due.saturating_sub(MAX_LEAD_US.min(self.latency))
             };
             return if wake > now {
@@ -707,13 +719,15 @@ mod tests {
 
     #[test]
     fn output_pressure_cannot_erase_startup_prefill() {
-        // Packet frames, opening burst, Start delay and mid-song socket stall.
-        for (width, burst, delay, blocked) in [
-            (352, 67, 20, 0),
-            (352, 69, 5, 0),
-            (480, 51, 5, 0),
-            (960, 21, 0, 400),
-            (960, 11, 0, 700),
+        // Include back-to-back arrivals at the exact capacity boundary.
+        for (width, burst, spacing, delay, blocked) in [
+            (352, 67, 50, 20, 0),
+            (352, 69, 50, 5, 0),
+            (480, 51, 50, 5, 0),
+            (960, 21, 50, 0, 400),
+            (960, 11, 50, 0, 700),
+            (960, 26, 0, 0, 0),
+            (352, 69, 0, 0, 0),
         ] {
             let mut q = Queue::new(Duration::from_millis(250));
             let mut input = 0;
@@ -722,7 +736,7 @@ mod tests {
                 let now = ms * 1000;
                 loop {
                     let fast = input.min(burst - 1);
-                    let at = fast * 50 + duration_us((input - fast) * width);
+                    let at = fast * spacing + duration_us((input - fast) * width);
                     if at > now {
                         break;
                     }
@@ -753,6 +767,60 @@ mod tests {
             if blocked == 0 {
                 assert!(q.dropped <= 3);
             }
+        }
+    }
+
+    #[test]
+    fn timestamp_hole_accounts_for_opening_lead_and_actual_packet_size() {
+        let width = 352;
+        let pcm = &PCM[..4 * width as usize];
+        for (prefix, gap, restart) in [(54, 400, true), (27, 735, false)] {
+            let mut q = Queue::new(Duration::from_millis(250));
+            for i in 0..prefix {
+                let at = if restart {
+                    i * 50
+                } else {
+                    duration_us(i * width)
+                };
+                q.push(i * width, pcm, at);
+            }
+            let first = prefix * width + gap * 48;
+            let at = if restart {
+                10_000
+            } else {
+                duration_us(prefix * width)
+            };
+            if restart {
+                // The receiver sends up to 50 ms of silence for this gap.
+                q.push(prefix * width, &[0; 50 * 48 * 4], at);
+            }
+            let mut played = Vec::new();
+            let mut next = 0;
+            for ms in 0..=5000 {
+                let now = ms * 1000;
+                while next < 500 && at + duration_us(next * width) <= now {
+                    q.push(first + next * width, pcm, at + duration_us(next * width));
+                    next += 1;
+                }
+                if ms == 250 {
+                    q.event(AudioPlayerEvent::Start, now);
+                }
+                loop {
+                    match q.action(now) {
+                        Action::Prepare => q.prepare = false,
+                        Action::Play(_) => {
+                            played.push(q.blocks[0].frame);
+                            q.playing = true;
+                            q.pop(false);
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            let kept = if restart { 0 } else { prefix as usize };
+            assert_eq!(played.len(), kept + 500);
+            assert_eq!(played[kept], first);
+            assert_eq!(q.dropped, 0);
         }
     }
 

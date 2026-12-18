@@ -94,6 +94,9 @@ task wakes on deadlines, new data and socket writability. After the first
 packet, it sends up to 250 ms ahead, capped at the negotiated latency.
 This lets the radio play through short USB stalls without adding another
 startup delay. The radio's acknowledgement window limits delivery.
+If the queue has already evicted samples at Start, the first remaining
+block can use that same lead. Otherwise each new packet could displace
+the next block before its scheduled send.
 
 The clock tracks the earliest arrival error in five-second windows and
 limits drift corrections to 250 ppm. A burst before Start can be intentional
@@ -110,8 +113,10 @@ of the opening burst. A late Start or a blocked socket can exhaust the
 queue and cost samples without moving the clock.
 
 Repeated late arrivals without progress, a rewind or a two-second break
-start a fresh buffer. A forward timestamp jump that would exhaust the
-queue before the next block could play also starts a new timeline.
+start a fresh buffer. The receiver checks each timestamp gap against
+the existing lead and the duration of the first packet after the gap.
+If the queue would fill before that packet can be sent, playback
+starts a new timeline.
 In that case the receiver abandons any unsent audio before the jump
 and starts at the first fresh sample. Neither process can measure when
 the Subaru emits sound.
