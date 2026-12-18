@@ -85,6 +85,14 @@ def test_oem_info(command):
  assert (view['originXPixels'],view['originYPixels'],view['widthPixels'],view['heightPixels'])==(464,0,992,1080)
  touch=next(dev for dev in info['hidDevices'] if dev['name']=='Bridge touchscreen')
  assert touch['displayUUID']==display['uuid']
+ # Reports use array indices. Value 3 on the media device is play/pause,
+ # while value 3 on the separate telephony device is hang-up.
+ media=next(dev for dev in info['hidDevices'] if dev['name']=='Bridge media buttons')
+ phone=next(dev for dev in info['hidDevices'] if dev['name']=='Bridge call controls')
+ assert media['uuid']!=phone['uuid']
+ assert media['displayUUID']==phone['displayUUID']==display['uuid']
+ assert bytes.fromhex('050c 0a0000 0ab000 0ab100 0acd00') in media['hidDescriptor']
+ assert bytes.fromhex('050b 0900 0920 0921 0926') in phone['hidDescriptor']
  for axis,maximum in [(0x30,1919),(0x31,1079)]:
   assert bytes([0x09,axis,0x15,0,0x26])+struct.pack('<H',maximum) in touch['hidDescriptor']
  print('CarPlay binary /info advertises the Subaru view area and full touch canvas')
@@ -192,7 +200,7 @@ try:
    assert bridge.recv(128)==bytes([15,100+trim])
  control.unlink()
  assert 'Tarmac · Live OBD-II Simulator'.encode() in req('GET','/sim')[1]
- defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','dashboard_solar':False,'assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False,'pcm_calls':False}
+ defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','dashboard_solar':False,'assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False,'pcm_calls':False,'phone_play_pause':True}
  assert json.loads(req('GET','/options')[1])==defaults
  profile=Path(__file__).resolve().parents[2]/'profiles/subaru-impreza-rs/options.txt'
  assert req('PUT','/options',profile.read_bytes())[0]==200
@@ -212,9 +220,18 @@ try:
   assert Path(folder,'pcm-calls.txt').read_text()==enabled
   assert json.loads(req('GET','/options')[1])['pcm_calls']==(enabled=='true')
   assert json.loads(req('GET','/options')[1])['dashboard_solar']==(enabled=='true')
+ for enabled in ('false','true','false'):
+  assert req('PUT','/options?field=phone_play_pause',enabled)[0]==200
+  assert Path(folder,'options.txt').read_bytes()==profile.read_bytes()
+  assert Path(folder,'phone-play-pause.txt').read_text()==enabled
+  assert json.loads(req('GET','/options')[1])['phone_play_pause']==(enabled=='true')
  assert req('PUT','/options','sidebar=right\nreturn_button=false\ntouch=false\nfps=15\ntheme=night\nassist_buttons=false\nmax_resolution=480\nscale_percent=125\ninset_top=0\ninset_bottom=40\nh264_poc2=0\nauto_start=false\npcm_music=true')[0]==200
- chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','dashboard_solar':True,'assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True,'pcm_calls':True}
+ chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','dashboard_solar':True,'assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True,'pcm_calls':True,'phone_play_pause':False}
  assert json.loads(req('GET','/options')[1])==chosen
+ assert b'id="phone_play_pause"' in page and b'/options?field=phone_play_pause' in page
+ assert b'phone_play_pause=' not in page
+ assert req('PUT','/options?field=phone_play_pause','maybe')[0]==400
+ assert req('PUT','/options','phone_play_pause=false')[0]==400
  assert b'id="dashboard_solar"' in page and b'Sunset to sunrise' in page
  assert req('PUT','/dashboard-solar','yes')[0]==400
  assert req('PUT','/options','dashboard_solar=true')[0]==400
@@ -280,6 +297,7 @@ try:
  report=connection()
  assert b'pcm_music=true pcm_calls=true' in report
  assert b'Appearance radio=night theme=night requested=night' in report
+ assert b'phone_play_pause=false' in report
  assert b'No Android Auto bulk traffic' in report and b'aoa_completed=6' in report
  assert b'MTP_READY -> MTP_CLOSED -> MTP_READY -> MTP_SWITCHED_TO_ACCESSORY' in report
  assert b'CP_RTSP_END reason=closed' in report and b'record_ms=527' in report
@@ -330,6 +348,7 @@ try:
  assert req('POST','/reset')[0]==200
  assert not Path(folder,'dashboard-solar.txt').exists()
  assert not Path(folder,'pcm-calls.txt').exists()
+ assert not Path(folder,'phone-play-pause.txt').exists()
  assert req('GET','/name')==(200,b'Tarmac')
  if os.environ.get('AA_OEM_INFO_TEST_COMMAND'):
   result=subprocess.run(shlex.split(os.environ['AA_OEM_INFO_TEST_COMMAND']),env=web_env,capture_output=True,check=True)

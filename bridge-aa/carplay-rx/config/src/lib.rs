@@ -35,6 +35,18 @@ pub fn dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| "/persist/aa-settings".into())
 }
+
+// Like dashboard-solar.txt, keep new preferences out of options.txt.
+// A single unknown key invalidates the entire file on older OS versions.
+pub const PHONE_PLAY_PAUSE_FILE: &str = "phone-play-pause.txt";
+
+pub fn phone_play_pause() -> bool {
+    match std::fs::read_to_string(dir().join(PHONE_PLAY_PAUSE_FILE)) {
+        Ok(value) => value.trim() == "true",
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 pub fn bluetooth_name() -> String {
     std::fs::read_to_string(dir().join("bluetooth-name.txt"))
         .ok()
@@ -224,7 +236,7 @@ pub fn options() -> Options {
 pub fn options_json() -> String {
     let o = options();
     format!(
-        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{},"pcm_calls":{}}}"#,
+        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{},"pcm_calls":{},"phone_play_pause":{}}}"#,
         o.sidebar.as_str(),
         o.return_button,
         o.fps,
@@ -238,7 +250,8 @@ pub fn options_json() -> String {
         o.h264_poc2,
         o.auto_start,
         o.pcm_music,
-        o.pcm_calls
+        o.pcm_calls,
+        phone_play_pause()
     )
 }
 fn dimensions(b: &[u8]) -> Option<(u32, u32)> {

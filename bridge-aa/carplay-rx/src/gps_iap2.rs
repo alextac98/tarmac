@@ -1,6 +1,7 @@
 //! iAP2-over-AirPlay session forwarding car GPS and vehicle speed (from Android Auto
 //! SensorSourceService) to the iPhone as standard NMEA 0183 LocationInformation sentences.
 
+use crate::calls::{Calls, PhoneStatus};
 use std::{
     sync::{
         Arc, Mutex,
@@ -13,13 +14,13 @@ use async_trait::async_trait;
 use catplay_csm::{
     decoder::{CsmFlag, CsmPacketBox, CsmPacketId},
     msg::{
-        DeviceInformationUpdate, DeviceTimeUpdate, DeviceUUIDUpdate, EngineTypes,
+        CallStateUpdate, DeviceInformationUpdate, DeviceTimeUpdate, DeviceUUIDUpdate, EngineTypes,
         IdentificationInformation, LocationInformation, LocationInformationComponent,
         NowPlayingUpdate, PlaybackStatus, PowerProvidingCapability, SetNowPlayingInformation,
-        StartLocationInformation, StartNowPlayingUpdates,
+        StartCallStateUpdates, StartLocationInformation, StartNowPlayingUpdates,
         StartNowPlayingUpdatesMediaItemAttributes, StartNowPlayingUpdatesPlaybackAttributes,
-        StopLocationInformation, StopNowPlayingUpdates, VehicleInformationComponent,
-        WirelessCarPlayTransportComponent,
+        StopCallStateUpdates, StopLocationInformation, StopNowPlayingUpdates,
+        VehicleInformationComponent, WirelessCarPlayTransportComponent,
     },
 };
 use catplay_iap2_client::{
@@ -207,6 +208,7 @@ struct GpsHubInner {
 #[derive(Clone)]
 pub struct GpsHub {
     inner: Arc<Mutex<GpsHubInner>>,
+    pub call_state: tokio::sync::watch::Sender<PhoneStatus>,
 }
 
 impl Default for GpsHub {
@@ -218,6 +220,7 @@ impl Default for GpsHub {
 impl GpsHub {
     pub fn new() -> Self {
         Self {
+            call_state: tokio::sync::watch::Sender::new(PhoneStatus::default()),
             inner: Arc::new(Mutex::new(GpsHubInner {
                 handle: None,
                 status_path: None,
@@ -451,11 +454,12 @@ pub struct GpsIap2Session {
     mfi: Option<MfiDeficeRef>,
     id: IdentificationInformation,
     hub: GpsHub,
+    calls: Calls,
     socket: String,
     now_playing: Option<NowPlayingUpdate>,
     last_meta_packet: Vec<u8>,
     last_logged_meta: (u8, String, String, String),
-    now_playing_started: bool,
+    subscriptions_started: bool,
     now_playing_received: Arc<AtomicBool>,
     session_alive: Arc<AtomicBool>,
 }
@@ -463,6 +467,9 @@ pub struct GpsIap2Session {
 impl Drop for GpsIap2Session {
     fn drop(&mut self) {
         self.session_alive.store(false, Ordering::SeqCst);
+        self.hub
+            .call_state
+            .send_modify(PhoneStatus::end_subscription);
         self.hub.clear_handle();
         eprintln!("CP_IAP2_DROPPED");
     }
@@ -476,14 +483,30 @@ impl GpsIap2Session {
             mfi,
             id,
             hub,
+            calls: Calls::default(),
             socket,
             now_playing: None,
             last_meta_packet: Vec::new(),
             last_logged_meta: (0, String::new(), String::new(), String::new()),
-            now_playing_started: false,
+            subscriptions_started: false,
             now_playing_received: Arc::new(AtomicBool::new(false)),
             session_alive: Arc::new(AtomicBool::new(true)),
         }
+    }
+
+    fn call_request() -> StartCallStateUpdates {
+        StartCallStateUpdates {
+            status: CsmFlag::Yes,
+            call_uuid: CsmFlag::Yes,
+            ..Default::default()
+        }
+    }
+
+    fn update_call(&mut self, call: &CallStateUpdate) {
+        let state = self.calls.update(call);
+        self.hub
+            .call_state
+            .send_modify(|phone| phone.call = Some(state));
     }
 
     fn start_now_playing_request() -> StartNowPlayingUpdates {
@@ -574,6 +597,8 @@ impl GpsIap2Session {
             StartNowPlayingUpdates::PACKET_ID,
             StopNowPlayingUpdates::PACKET_ID,
             SetNowPlayingInformation::PACKET_ID,
+            StartCallStateUpdates::PACKET_ID,
+            StopCallStateUpdates::PACKET_ID,
         ]);
         id.messages_received_from_device = IdentificationInformation::pack_ids(&[
             StartLocationInformation::PACKET_ID,
@@ -582,6 +607,7 @@ impl GpsIap2Session {
             DeviceUUIDUpdate::PACKET_ID,
             DeviceTimeUpdate::PACKET_ID,
             NowPlayingUpdate::PACKET_ID,
+            CallStateUpdate::PACKET_ID,
         ]);
         id.power_providing_capability = PowerProvidingCapability::None;
         id.maximum_current_drawn_from_device = 0;
@@ -638,6 +664,10 @@ impl CsmSession for GpsIap2Session {
         {
             return Ok(());
         }
+        if let Some(call) = packet.cast::<CallStateUpdate>() {
+            self.update_call(call);
+            return Ok(());
+        }
         if let Some(np) = packet.cast::<NowPlayingUpdate>() {
             self.forward_now_playing(np.clone());
             return Ok(());
@@ -658,8 +688,10 @@ impl CsmSession for GpsIap2Session {
             if accepted {
                 self.hub.set_status("Waiting for iPhone");
                 eprintln!("CP_IAP2_IDENTIFIED gps=enabled now_playing=enabled");
-                if !self.now_playing_started {
-                    self.now_playing_started = true;
+                if !self.subscriptions_started {
+                    self.subscriptions_started = true;
+                    let subscribed = handle.send(&Self::call_request()).is_ok();
+                    eprintln!("CP_CALL_SUBSCRIBE sent={}", u8::from(subscribed));
                     match handle.send(&Self::start_now_playing_request()) {
                         Ok(()) => eprintln!("CP_NOW_PLAYING_SUBSCRIBED"),
                         Err(err) => eprintln!("CP_NOW_PLAYING_SUBSCRIBE failed: {err:?}"),
@@ -688,7 +720,8 @@ impl CsmSession for GpsIap2Session {
             }
             return Ok(());
         }
-        eprintln!("CP_IAP2_RX unhandled={packet:?}");
+        // Unrecognized packets may still contain private phone data.
+        eprintln!("CP_IAP2_RX unhandled");
         Ok(())
     }
 }
@@ -779,6 +812,106 @@ mod tests {
         spd[0] = 0x28;
         spd[1..5].copy_from_slice(&13_889i32.to_le_bytes());
         assert!((parse_speed_packet(&spd).unwrap() - 13.889).abs() < 1e-6);
+    }
+
+    #[test]
+    fn call_subscription_requests_only_status_and_opaque_id() {
+        let id = GpsIap2Session::build_identification("Tarmac");
+        assert!(id.wants_tx(StartCallStateUpdates::PACKET_ID));
+        assert!(id.wants_tx(StopCallStateUpdates::PACKET_ID));
+        assert!(id.wants_rx(CallStateUpdate::PACKET_ID));
+        let registry = catplay_csm::decoder::CsmPacketRegistry::static_registry();
+        let msg = registry.encode(&GpsIap2Session::call_request()).unwrap();
+        assert_eq!(msg, [0x40, 0x40, 0, 14, 0x41, 0x54, 0, 4, 0, 2, 0, 4, 0, 4]);
+        let packet = registry
+            .decode(&[0x40, 0x40, 0, 11, 0x41, 0x55, 0, 5, 0, 2, 4])
+            .unwrap();
+        let hub = GpsHub::new();
+        let socket = format!("/tmp/call-test-{}", std::process::id());
+        let mut session = GpsIap2Session::new(None, "Tarmac".into(), hub.clone(), socket);
+        session.update_call(packet.cast::<CallStateUpdate>().unwrap());
+        assert_eq!(
+            hub.call_state.borrow().call,
+            Some(crate::calls::CallState::Active)
+        );
+        drop(session);
+        assert_eq!(hub.call_state.borrow().call, None);
+    }
+
+    #[test]
+    fn command_logs_omit_raw_and_decoded_iap2_payloads() {
+        use catplay_carplay::rtsp_frame::RtspRequest;
+        let req = RtspRequest::post("/command", &b"PRIVATE_CALL_ID"[..]);
+        let trace = req.to_string();
+        assert!(trace.contains("/command"));
+        assert!(!trace.contains("PRIVATE") && !trace.contains("Payload"));
+    }
+
+    #[test]
+    fn call_decoder_keeps_only_status_and_id() {
+        let registry = catplay_csm::decoder::CsmPacketRegistry::static_registry();
+        let fields = [
+            0, 6, 0, 0, b'1', 0, // number
+            0, 6, 0, 1, b'A', 0, // name
+            0, 5, 0, 2, 2, // ringing
+            0, 6, 0, 4, b'B', 0, // call identifier
+        ];
+        let mut msg = vec![0x40, 0x40, 0, 6 + fields.len() as u8, 0x41, 0x55];
+        msg.extend_from_slice(&fields);
+        let packet = registry.decode(&msg).unwrap();
+        let call = packet.cast::<CallStateUpdate>().unwrap();
+        assert!(call.remote_id.is_none() && call.display_name.is_none());
+        assert_eq!(call.call_uuid.as_deref(), Some("B"));
+        assert_eq!(
+            Calls::default().update(call),
+            crate::calls::CallState::Ringing
+        );
+    }
+
+    #[test]
+    fn mismatched_frame_length_cannot_hide_a_ringing_call() {
+        use crate::calls::CallState;
+        let registry = catplay_csm::decoder::CsmPacketRegistry::static_registry();
+        let mut calls = Calls::default();
+        let mut decode = |msg: &[u8]| {
+            let packet = registry.decode(msg).unwrap();
+            calls.update(packet.cast::<CallStateUpdate>().unwrap())
+        };
+        let ring = [0x40, 0x40, 0, 11, 0x41, 0x55, 0, 5, 0, 2, 2];
+        assert_eq!(decode(&ring), CallState::Ringing);
+        for length in [11, 17, 5] {
+            let frame = [
+                0x40, 0x40, 0, length, 0x41, 0x55, 0, 5, 0, 2, 0, 0, 5, 0, 2, 2,
+            ];
+            assert_eq!(decode(&frame), CallState::Unknown);
+        }
+        assert_eq!(decode(&ring), CallState::Ringing);
+    }
+
+    #[test]
+    fn only_explicit_disconnect_is_idle_on_the_wire() {
+        use crate::calls::CallState;
+        let registry = catplay_csm::decoder::CsmPacketRegistry::static_registry();
+        let mut calls = Calls::default();
+        for (fields, expected) in [
+            (&[0, 5, 0, 2, 2][..], CallState::Ringing),
+            (&[], CallState::Unknown),
+            (&[0, 4, 0, 2], CallState::Unknown),
+            (&[0, 5, 0, 2, 77], CallState::Unknown),
+            (&[0, 5, 0, 2, 4], CallState::Active),
+            (&[0, 6, 0, 2, 0, 4], CallState::Unknown),
+            (&[0, 5, 0, 2, 4, 0, 5, 0, 2, 0], CallState::Unknown),
+            (&[0, 5, 0, 2, 0, 0, 6, 0, 4, 1], CallState::Unknown),
+            (&[0, 5, 0, 2, 0, 0, 4, 0, 4, 0, 4, 0, 4], CallState::Unknown),
+            (&[0, 5, 0, 2, 6], CallState::Disconnecting),
+            (&[0, 5, 0, 2, 0], CallState::Idle),
+        ] {
+            let mut msg = vec![0x40, 0x40, 0, 6 + fields.len() as u8, 0x41, 0x55];
+            msg.extend_from_slice(fields);
+            let packet = registry.decode(&msg).unwrap();
+            let state = calls.update(packet.cast::<CallStateUpdate>().unwrap());
+            assert_eq!(state, expected);
+        }
     }
 
     #[test]

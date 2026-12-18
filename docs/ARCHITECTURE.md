@@ -31,11 +31,32 @@ device tree, supervisor, recovery page and factory application set.
 | `ch=7` | SensorSource | HU → Pi | `NIGHT_MODE` (`10`), `LOCATION` (`1`), `SPEED` (`3`) |
 | `ch=9` | Bluetooth | HU → Pi | Head unit Bluetooth MAC extracted from SDR (`video.sock.btmac`) |
 | `ch=11` | MediaPlaybackStatus | Pi → HU | Playback state (`0x8001`) and NowPlaying track metadata (`0x8003`) |
+| If offered | PhoneStatus | Bi-dir | Foreground call state (`0x8001`) and cluster phone button (`0x8002`) |
 
 ### 3. Wireless CarPlay Receiver (`bridge-aa/carplay-rx/`)
 - Built on the pinned `catplay/` stack with `patches/catplay.patch` (4-worker Tokio runtime, RTP reorder recovery, non-blocking iAP2 flush, isolated iAP2 error handling).
 - **`main.rs`**: AirPlay/CarPlay RTSP session, video passthrough to `video.sock`, main & guidance (`AltAudio`, 3:1 48 kHz stereo → 16 kHz mono decimation) audio sinks, HID touch/media/telephony/rotary/Siri forwarding, OEM icon + safe-area viewport negotiation.
 - **`gps_iap2.rs`**: iAP2-over-AirPlay session (`GpsIap2Session` + `GpsHub`) converting car GPS & speed into NMEA 0183 (`$GPGGA`, `$GPRMC`, `$PASCD`), syncing UTC clock from `DeviceTimeUpdate`, and subscribing to `NowPlayingUpdate`.
+- [Call controls](../bridge-aa/carplay-rx/src/calls.rs) use iAP2 call
+  status and a per-call identifier held in memory. A waiting call takes
+  priority over an active call. The local input report `0x21 0x80` denotes
+  a shared TEL or headset button. By default it toggles media playback
+  when iAP2 or CarPlay reports an idle phone. A call reported by either
+  source, an open telephony stream, a pending disconnect or an unknown
+  iAP2 status blocks the shortcut. Settings stores this preference in
+  `phone-play-pause.txt` so older releases can still parse `options.txt`
+  after rollback. The receiver releases the same HID device even if a
+  call arrives mid-press.
+  Cluster call actions use `0x21 0x81` and always stay on the phone path.
+  For shared phone actions the receiver sends HID Drop for an active or
+  outgoing call and Hook Switch otherwise. Dedicated keys carry their HID
+  indices directly. The receiver sends only the foreground state to
+  `video.sock.control` as `0x32` followed by clear (0),
+  active (1), held (2) or incoming (4). The bridge accepts the cluster
+  CALL action only with a call present and never forwards caller details.
+  In diagnostic mode the bridge excludes the phone channel from frame
+  captures. It disables raw USB capture when a live receiver is configured
+  because the USB reader cannot identify individual channels.
 - [Microphone capture](../bridge-aa/carplay-rx/src/microphone.rs) feeds CarPlay’s `AudioRecorderControl` only when CarPlay opens recording. The microphone and mono call playback share a [windowed sinc resampler](../bridge-aa/carplay-rx/src/voice.rs). Matching rates pass through unchanged.
 - [Session admission](../bridge-aa/carplay-rx/src/maintenance.rs) withdraws
   the idle marker before accepting a session. The supervisor can check the

@@ -242,6 +242,46 @@ device addresses and packet data. Review them before sharing.
    (`phase=live`). These record what Tarmac requested, without confirming
    what the iPhone rendered.
 
+### Steering-wheel calls
+
+While parked, start a track in CarPlay. With no call in progress, tap the
+shared phone button once to pause and again to resume. This is on by
+default. For phone controls only, turn off **Settings → Music → Use the
+phone button for play/pause between calls**, save and reconnect CarPlay.
+The shortcut requires an idle signal from the iPhone. If call status is
+unknown, the key keeps its phone function.
+
+While parked with CarPlay open, have someone call you. Try a short press
+to answer, then press the end button once the call connects. If the car
+sends one shared phone key, use a short press for both. Avoid holding
+the button to decline a call. Some radios send a short press before the
+long press, which could answer and then hang up. Between calls that
+first press could toggle playback. Check the on-screen CarPlay controls
+as well if a wheel button fails.
+
+Confirm a single press answers without immediately hanging up. Check
+that music stays paused while the call rings, connects or is on hold.
+Once the call has ended, try the playback shortcut again. If the radio
+shows a call, check that it clears on disconnect and that Tarmac sends
+no caller name or number to the cluster.
+
+The Subaru input offer recorded here includes the shared phone key
+(`TEL`, 0x10004) without separate answer and end codes. The offer alone
+cannot tell us which physical buttons the radio passes through. Download
+the connection report soon after testing and note which button you tried.
+
+- `AA_CALL_OFFER` lists the available inputs. `cluster=1` means the radio
+  also offers a phone status channel. Check for `AA_CALL_CHANNEL ready=1`.
+- `AA_CALL_KEY` records a press the bridge received. `forwarded=1` means
+  it reached the local receiver socket. If no press appears, the radio
+  may be handling that button itself.
+- `CP_CALL_SUBSCRIBE sent=1` means Tarmac requested call updates.
+  `CP_CALL_PLAY_PAUSE` records a playback toggle. `CP_CALL_HID` records
+  a phone command. Button 1 is the hook switch and 3 is hang-up.
+  `tracked=1` means the iPhone supplied details about a current call.
+  Look for `tracked=1` on the press that answers a ringing call. Check
+  the phone to confirm the action took effect.
+
 ### Checking call audio and volume
 
 While parked, leave **Offer only uncompressed call audio (PCM)** off for

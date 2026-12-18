@@ -38,6 +38,7 @@ static int buffered_test;
 static int diagnostic;
 #define TRACE(...) do { if(diagnostic) fprintf(stderr,__VA_ARGS__); } while(0)
 static int fd, out_fd, usb_mode, ep0=-1, handshake=1, rx_ch, tx_ch, tx_flags=11;
+static int phone_status_channel=-1,phone_status_ready;
 static unsigned char usb_buffer[CAP];
 static size_t usb_pos,usb_len;
 static unsigned char wire[CAP], plain[CAP], incoming[CAP];
@@ -116,7 +117,10 @@ static int receive(int *ch,int *flags,unsigned char *p,size_t *n){
  *ch=h[0];*flags=h[1];*n=((size_t)h[2]<<8)|h[3];
  /* This first prototype accepts complete AA messages only. */
  if((*flags&3)!=3){fprintf(stderr,"Fragmented input unsupported: flags=%02x\n",*flags);return -1;}
- int result=all(0,p,*n);if(!result)capture_frame(*ch,*flags,p,*n);
+ int result=all(0,p,*n);
+ /* Skip both frame capture and diagnostic hex dumps for phone traffic. */
+ if(*ch==phone_status_channel)return result;
+ if(!result)capture_frame(*ch,*flags,p,*n);
  if(diagnostic&&!handshake&&result==0){
   static unsigned sequence;static uint32_t previous;uint32_t hash=2166136261u;
   for(size_t k=0;k<*n;k++)hash=(hash^p[k])*16777619u;
@@ -283,12 +287,28 @@ static void audio_on_config(const unsigned char *body,size_t len){
  fprintf(stderr,"AUDIO_READY 48000 stereo PCM16 window=%d\n",audio_max_unacked);session_trace("AUDIO_READY window=%d",audio_max_unacked);
 }
 static int media_status_channel=-1,media_status_ready;
-static int find_media_status(const unsigned char *p,size_t n){
+static unsigned phone_state;
+static int find_status_service(const unsigned char *p,size_t n,unsigned service){
  size_t i=0,l;unsigned t;uint64_t v;const unsigned char *b;
  while(i<n){if(field(p,n,&i,&t,&v,&b,&l))return -1;if(t!=1||!b)continue;
   int id=(int)value(b,l,1,0);size_t j=0,sl;unsigned st;uint64_t sv;const unsigned char *sb;
-  while(j<l){if(field(b,l,&j,&st,&sv,&sb,&sl))return -1;if(st==9&&sb&&id>0&&id<256)return id;}
+  while(j<l){if(field(b,l,&j,&st,&sv,&sb,&sl))return -1;if(st==service&&sb&&id>0&&id<256)return id;}
  }return -1;
+}
+static int find_media_status(const unsigned char *p,size_t n){return find_status_service(p,n,9);}
+
+/* PhoneStatus (0x8001). An empty call list clears the radio. Only the
+ * foreground state and a zero duration cross the USB link. */
+static void publish_phone_status(void){
+ if(!phone_status_ready)return;
+ unsigned char call[]={0x0a,4,8,(unsigned char)phone_state,16,0};
+ send_msg(phone_status_channel,11,0x8001,call,phone_state?sizeof call:0);
+}
+static void update_phone_status(unsigned state){
+ if(state!=0&&state!=1&&state!=2&&state!=4)return;
+ if(state==phone_state)return;
+ phone_state=state;
+ publish_phone_status();
 }
 static int sensor_channel=-1,car_night_mode=-1;
 static uint32_t sensor_mask;
@@ -866,6 +886,28 @@ static int forward_input_report(const unsigned char *report,size_t len){
  return sent==(ssize_t)len;
 }
 
+/* 0x80 is local to the bridge. Only the receiver knows whether a shared
+ * button should answer a ringing call or end an established one. */
+enum { CALL_SHARED=0x80, CALL_CLUSTER=0x81 };
+static void phone_status_input(const unsigned char *p,size_t n){
+ if(!phone_status_ready||!phone_state)return;
+ /* PhoneStatusInput.input.action = CALL. Ignore cluster navigation and
+  * never dial a number or log optional caller details from the radio. */
+ int call=0;
+ size_t at=0,len;unsigned tag;uint64_t v;const unsigned char *input;
+ while(at<n){
+  if(field(p,n,&at,&tag,&v,&input,&len))return;
+  if(tag!=1)continue;
+  if(call||!input||len!=2||input[0]!=8||input[1]!=7)return;
+  call=1;
+ }
+ if(!call)return;
+ /* Keep cluster call actions distinct from the remappable physical key. */
+ const unsigned char report[]={0x21,CALL_CLUSTER};
+ int sent=forward_input_report(report,sizeof report);
+ session_trace("AA_CALL_KEY key=cluster long=0 forwarded=%d",sent);
+}
+
 /* Android Auto key binding -> CarPlay input socket report. */
 static const struct {
  unsigned code;
@@ -875,11 +917,11 @@ static const struct {
  {0x05,0x21,1}, {0x06,0x21,3},
  {0x13,0x24,1}, {0x14,0x24,2}, {0x15,0x24,3}, {0x16,0x24,4}, {0x17,0x23,1},
  {0x18,0x20,7}, {0x19,0x20,8},
- {0x42,0x23,1}, {0x4f,0x21,1},
+ {0x42,0x23,1}, {0x4f,0x21,CALL_SHARED},
  {0x54,0x22,1}, {0x55,0x20,3}, {0x56,0x20,10}, {0x57,0x20,4}, {0x58,0x20,5},
  {0x59,0x20,11}, {0x5a,0x20,12}, {0x5b,0x21,4},
  {0x7e,0x20,1}, {0x7f,0x20,2}, {0xa4,0x20,9}, {0xdb,0x22,1}, {0xe7,0x22,1},
- {0x10004,0x21,1},
+ {0x10004,0x21,CALL_SHARED},
 };
 enum { AA_SCROLL_WHEEL=65536 };
 enum { INPUT_BINDING_COUNT=sizeof input_bindings/sizeof *input_bindings };
@@ -999,6 +1041,27 @@ static size_t encode_input_bindings(unsigned char *bindings,uint64_t offered){
  return length;
 }
 
+/* Check the complete key before acting. A duplicated code, truncated long
+ * press or out-of-range key must never be read as an answer or hang-up. */
+static int parse_key_event(const unsigned char *event,size_t size,unsigned *code,int *down,int *long_press){
+ unsigned seen=0;
+ *down=*long_press=0;
+ for(size_t i=0;i<size;){
+  unsigned tag,wire_type=event[i]&7;size_t len;uint64_t v;const unsigned char *b;
+  if(field(event,size,&i,&tag,&v,&b,&len))return 0;
+  if(tag!=1&&tag!=2&&tag!=4)continue;
+  if(wire_type||(seen&tag))return 0;
+  seen|=tag;
+  if(tag==1){
+   if(v>UINT32_MAX)return 0;
+   *code=(unsigned)v;
+  }else{
+   if(v>1)return 0;
+   if(tag==2)*down=(int)v;else *long_press=(int)v;
+  }
+ }
+ return seen&1;
+}
 static void forward_car_controls(const unsigned char *p,size_t n){
  size_t offset=0,length;
  unsigned tag;
@@ -1013,10 +1076,9 @@ static void forward_car_controls(const unsigned char *p,size_t n){
   while(cursor<length){
    if(field(events,length,&cursor,&tag,&number,&event,&event_size))return;
    if(tag!=1||!event)continue;
-   unsigned code=(unsigned)value(event,event_size,1,0);
-   uint64_t state=value(event,event_size,2,0);
    if(event_type!=4){
-    int32_t delta=(int32_t)(uint32_t)state;
+    unsigned code=(unsigned)value(event,event_size,1,0);
+    int32_t delta=(int32_t)(uint32_t)value(event,event_size,2,0);
     if(event_type==6&&code==AA_SCROLL_WHEEL){
      int bounded=delta<-127?-127:delta>127?127:delta;
      if(bounded){
@@ -1031,22 +1093,26 @@ static void forward_car_controls(const unsigned char *p,size_t n){
     }
     continue;
    }
+   unsigned code=0;
+   int state,long_press;
+   if(!parse_key_event(event,event_size,&code,&state,&long_press))continue;
    size_t i=0;
    for(;i<sizeof input_bindings/sizeof *input_bindings;i++)if(input_bindings[i].code==code)break;
    int mapped=i<sizeof input_bindings/sizeof *input_bindings;
-   int long_press=value(event,event_size,4,0)!=0;
    int forwarded=0;
    if(mapped){
     /* Uconnect VP2 reports VR long-press (0x54, down=1, long=1) without a matching release; signal tap (2).
-     * Long-press on the steering-wheel green Call key (0x10004 -> HookSwitch) hangs up via Telephony Drop (3). */
+     * Long-press on the steering-wheel Call key requests Telephony Drop (3). */
     unsigned char val=0;
     if(state){
      if(input_bindings[i].type==0x22&&long_press)val=2;
-     else if(input_bindings[i].type==0x21&&input_bindings[i].button==1&&long_press)val=3;
+     else if(input_bindings[i].type==0x21&&input_bindings[i].button!=4&&long_press)val=3;
      else val=input_bindings[i].button;
     }
     unsigned char report[]={input_bindings[i].type,val};
     forwarded=forward_input_report(report,sizeof report);
+    if(state&&input_bindings[i].type==0x21&&val!=4)
+     session_trace("AA_CALL_KEY key=%s long=%d forwarded=%d",code==5?"answer":code==6?"end":code==0x4f?"hook":"tel",long_press,forwarded);
    }
    if(state&&(code==0x18||code==0x19)){
     session_trace("AA_VOLUME_PRESS up=%d forwarded=%d call=%d",code==0x18,forwarded,audio_call);
@@ -1416,6 +1482,17 @@ static void stop_live_audio(void){
  audio_call=0;audio_prime_until=0;
  guidance_stop("carplay_disconnected");
  mic_wanted=0;microphone_request();
+}
+/* Closing just the screen leaves the phone session alive. Even a ringing
+ * call without audio needs cleanup if the receiver subsequently exits. */
+static void check_live_phone(uint64_t now){
+ static uint64_t check_at;
+ if(!phone_state||live_peer>=0){check_at=0;return;}
+ if(!live_disconnected&&now<check_at)return;
+ int input=receiver_input_socket();
+ if(input<0){update_phone_status(0);check_at=0;return;}
+ close(input);
+ check_at=now+1000000;
 }
 static void check_live_audio(uint64_t now){
  /* RTSP can tear down just the screen. With no video peer left to give
@@ -2010,8 +2087,14 @@ int main(int argc,char **argv){
  audio_preroll_us=parse_audio_preroll(getenv("AA_AUDIO_PREROLL"));
  diagnostic=getenv("AA_DIAGNOSTIC")&&!strcmp(getenv("AA_DIAGNOSTIC"),"1");h264_poc2=h264_poc2_enabled();
  if(diagnostic){
-  raw_capture=fopen("usb-rx.bin","wb");frame_capture=fopen("aa-rx.bin","wb");
-  if(!raw_capture||!frame_capture)die("Diagnostic capture");
+  /* Raw USB transfers precede channel parsing. Only bench sessions
+   * without a live receiver can capture them without recording calls. */
+  if(!getenv("AA_VIDEO_SOCKET")){
+   raw_capture=fopen("usb-rx.bin","wb");
+   if(!raw_capture)die("USB capture");
+  }
+  frame_capture=fopen("aa-rx.bin","wb");
+  if(!frame_capture)die("Diagnostic capture");
  }
  fprintf(stderr,"AA_MODE=%s\n",diagnostic?"diagnostic":"production");
  signal(SIGPIPE,SIG_IGN);
@@ -2066,6 +2149,7 @@ int main(int argc,char **argv){
  while(!stop&&(getenv("AA_AUTONOMOUS")||now_us()-start<(live_listener>=0?600000000ULL:120000000ULL))){
   poll_live_disconnect();
   check_live_audio(now_us());
+  if(phone_state)check_live_phone(now_us());
   if(live_disconnected){
    live_disconnected=0;alert_flash_return=0;
    set_streaming(0);
@@ -2093,6 +2177,8 @@ int main(int argc,char **argv){
      mic_wanted=0;microphone_request();
      playback_role(0);
     }else discard_pcm(call_fd);
+   }else if(cn==2&&ctrl[0]==0x32){
+    update_phone_status(ctrl[1]);
    }else if(cn==1&&ctrl[0]==16){
     if(!calibration.step){
      if(!dashboard_enabled||input_channel<0||!running||!focused||play.stopped||alert_flash_return)
@@ -2140,7 +2226,7 @@ int main(int argc,char **argv){
     }
     /* Session-end datagrams can be from an audio-only setup or a previous
      * receiver. Never let one close another session's video stream. */
-    else if(event==4){if(live_peer<0)stop_live_audio();}
+    else if(event==4&&live_peer<0){update_phone_status(0);stop_live_audio();}
     else if(dashboard_enabled&&event==9&&screen==PROJECTION_CARPLAY){
      alert_flash_return=1;screen=PROJECTION_MENU;dashboard_visible=DASHBOARD_NONE;menu_picture.changed=1;
      codec_config_pending=1;
@@ -2303,7 +2389,8 @@ int main(int argc,char **argv){
    int incoming_flags;size_t incoming_len;
    if(receive(&rx_ch,&incoming_flags,incoming,&incoming_len)){session_trace("TRANSPORT_CLOSED");fprintf(stderr,"AA_TRANSPORT_CLOSED frames=%d\n",frames);break;}
    if(!(incoming_flags&8)){
-    session_trace("RX plain ch=%d flags=%02x len=%zu %s",rx_ch,incoming_flags,incoming_len,hex16(incoming,incoming_len));
+    if(rx_ch!=phone_status_channel)
+     session_trace("RX plain ch=%d flags=%02x len=%zu %s",rx_ch,incoming_flags,incoming_len,hex16(incoming,incoming_len));
     if(rx_ch==0&&incoming_len>=2&&incoming[0]==0&&incoming[1]==4){
      if(value(incoming+2,incoming_len-2,1,999)!=0){fprintf(stderr,"AA authentication rejected\n");return 1;}
      send_service_discovery();
@@ -2316,10 +2403,15 @@ int main(int argc,char **argv){
   int r=mbedtls_ssl_read(&ssl,plain,sizeof plain);if(r==0)break;if(r==MBEDTLS_ERR_SSL_WANT_READ||r==MBEDTLS_ERR_SSL_WANT_WRITE)continue;check(r,"TLS read");if(r<2)continue;
   int id=(plain[0]<<8)|plain[1];const unsigned char *body=plain+2;size_t len=(size_t)r-2;TRACE("RX ch=%d msg=%04x bytes=%zu\n",rx_ch,id,len);
   if(rx_ch==video_ch&&id==0x8004){if(++video_acks<=5||!(video_acks%50))session_trace("RX video ack n=%u",video_acks);}
-  else if(!(rx_ch==mic_channel&&id<2)&&!(rx_ch==audio_channel&&(id==0x8004||id==0x800b))&&!(rx_ch==guidance_channel&&(id==0x8004||id==0x800b))&&!(rx_ch==input_channel&&id==0x8001)&&!(rx_ch==sensor_channel&&id==0x8003)&&!(rx_ch==0&&id==0x0b&&ping_seen++%10))session_trace("RX ch=%d id=%04x len=%zu %s",rx_ch,id,len,hex16(body,len));
+  else if(!(rx_ch==mic_channel&&id<2)&&!(rx_ch==audio_channel&&(id==0x8004||id==0x800b))&&!(rx_ch==guidance_channel&&(id==0x8004||id==0x800b))&&!(rx_ch==input_channel&&id==0x8001)&&rx_ch!=phone_status_channel&&!(rx_ch==sensor_channel&&id==0x8003)&&!(rx_ch==0&&id==0x0b&&ping_seen++%10))session_trace("RX ch=%d id=%04x len=%zu %s",rx_ch,id,len,hex16(body,len));
   if(rx_ch==0&&id==4)send_service_discovery();
   else if(rx_ch==0&&id==6){char bt_mac[18]={0};input_channel=find_input(body,len,&input_offer);video_ch=find_video(body,len);audio_channel=live_listener>=0?find_media_audio(body,len):-1;guidance_channel=live_listener>=0?find_guidance_audio(body,len):-1;mic_channel=live_listener>=0?find_microphone(body,len):-1;media_status_channel=live_listener>=0?find_media_status(body,len):-1;sensor_channel=live_listener>=0?find_sensor(body,len,&sensor_mask):-1;int has_bt=live_listener>=0&&find_bluetooth_mac(body,len,bt_mac);if(live_listener>=0&&selected_codec!=3){fprintf(stderr,"Live CarPlay requires an H264 receiver\n");return 1;}if(video_ch<0){fprintf(stderr,"No H264 video service\n");return 1;}fprintf(stderr,"Selected video service=%d codec=%d AA_DISPLAY=%ux%u\n",video_ch,selected_codec,geometry.width,geometry.height);
  if(input_channel>0)session_trace("AA_VOLUME_KEYS up=%d down=%d",!!(input_offer&input_key_mask(0x18)),!!(input_offer&input_key_mask(0x19)));
+ phone_status_channel=live_listener>=0?find_status_service(body,len,10):-1;
+ phone_status_ready=0;
+ session_trace("AA_CALL_OFFER answer=%d end=%d hook=%d tel=%d cluster=%d",
+  !!(input_offer&input_key_mask(5)),!!(input_offer&input_key_mask(6)),
+  !!(input_offer&input_key_mask(0x4f)),!!(input_offer&input_key_mask(0x10004)),phone_status_channel>0);
  if(input_channel>0)session_trace("AA_TOUCH_DISPLAY input=%ux%u canvas=%ux%u",geometry.touch_w,geometry.touch_h,geometry.width,geometry.height);
  load_waiting_video();index_waiting_units();session_trace("SERVICES video=%d input=%d audio=%d guidance=%d mic=%d media_st=%d sensor=%d(0x%x) bt=%s waiting_units=%d margins=%ux%u",video_ch,input_channel,audio_channel,guidance_channel,mic_channel,media_status_channel,sensor_channel,sensor_mask,has_bt?bt_mac:"none",waiting_units,geometry.margin_w,geometry.margin_h);
  for(size_t o=0;o<len;o+=48)session_trace("SDR %zu %s",o,hex64(body+o,len-o<48?len-o:48));
@@ -2329,7 +2421,10 @@ int main(int argc,char **argv){
   calibration_status(has_calibration?"loaded":"ready");
   publish_display();
   if(has_bt){snprintf(path,sizeof path,"%s.btmac",getenv("AA_VIDEO_SOCKET"));FILE *bf=fopen(path,"w");if(bf){fprintf(bf,"%s\n",bt_mac);fclose(bf);}fprintf(stderr,"AA_BT_MAC mac=%s\n",bt_mac);}
- }if(selected_codec==7){char path[4096];snprintf(path,sizeof path,"%s.hevc",argv[5]);FILE *hf=fopen(path,"rb");if(!hf)die("HEVC test frame");vn=fread(video,1,sizeof video,hf);if(!vn||!feof(hf)){fclose(hf);return 1;}fclose(hf);}open_video(video_ch);if(input_channel>0)open_video(input_channel);if(audio_channel>0)open_video(audio_channel);if(guidance_channel>0)open_video(guidance_channel);if(mic_channel>0)open_video(mic_channel);if(media_status_channel>0)open_video(media_status_channel);if(sensor_channel>0)open_video(sensor_channel);}
+ }if(selected_codec==7){char path[4096];snprintf(path,sizeof path,"%s.hevc",argv[5]);FILE *hf=fopen(path,"rb");if(!hf)die("HEVC test frame");vn=fread(video,1,sizeof video,hf);if(!vn||!feof(hf)){fclose(hf);return 1;}fclose(hf);}open_video(video_ch);if(input_channel>0)open_video(input_channel);if(audio_channel>0)open_video(audio_channel);if(guidance_channel>0)open_video(guidance_channel);if(mic_channel>0)open_video(mic_channel);if(media_status_channel>0)open_video(media_status_channel);
+ if(phone_status_channel>0)open_video(phone_status_channel);
+ if(sensor_channel>0)open_video(sensor_channel);
+ }
   else if(rx_ch==0&&id==11){if(ping_seen==1)fprintf(stderr,"AA_PING_RX active\n");send_msg(0,11,12,body,len);}
   else if(rx_ch==0&&id==0x13)audio_on_focus_at((unsigned)value(body,len,1,0),now_us());
   else if(rx_ch==0&&id==15){fprintf(stderr,"AA_BYEBYE_RX reason=%llu\n",(unsigned long long)value(body,len,1,0));send_msg(0,11,16,"",0);break;}
@@ -2360,6 +2455,12 @@ int main(int argc,char **argv){
   else if(rx_ch==mic_channel&&id==0x8001){mic_session=(int)value(body,len,1,1);fprintf(stderr,"AA_MIC_STARTED session=%d\n",mic_session);session_trace("AA_MIC_STARTED session=%d",mic_session);}
   else if(rx_ch==mic_channel&&(id==0||id==1)){microphone_pcm(body,len,id==0);unsigned char ack[8]={8};size_t an=1;unsigned session=(unsigned)mic_session;do{ack[an++]=(session&127)|(session>=128?128:0);session>>=7;}while(session);ack[an++]=16;ack[an++]=1;send_msg(mic_channel,11,0x8004,ack,an);}
   else if(rx_ch==mic_channel&&id==0x8002){microphone_closed();fprintf(stderr,"AA_MIC_STOPPED\n");session_trace("AA_MIC_STOPPED");}
+  else if(rx_ch==phone_status_channel&&id==8){
+   phone_status_ready=value(body,len,1,999)==0;
+   session_trace("AA_CALL_CHANNEL ready=%d",phone_status_ready);
+   if(phone_state)publish_phone_status();
+  }
+  else if(rx_ch==phone_status_channel&&id==0x8002)phone_status_input(body,len);
   else if(rx_ch==media_status_channel&&id==8){
    if(value(body,len,1,999)==0){
     media_status_ready=1;
