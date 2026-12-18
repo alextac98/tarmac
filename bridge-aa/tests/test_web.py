@@ -22,8 +22,8 @@ def req(method,path,body=None,headers={}):
 
 def test_oem_info(command):
  video=Path(bridge_folder)/'video.sock'
- def read_info():
-  result=subprocess.run(shlex.split(command),env={**os.environ,'AA_SETTINGS_DIR':folder,'AA_VIDEO_SOCKET':str(video)},
+ def read_info(delay=""):
+  result=subprocess.run(shlex.split(command),env={**os.environ,'AA_SETTINGS_DIR':folder,'AA_VIDEO_SOCKET':str(video),'AA_MEDIA_OUTPUT_LATENCY_MS':delay},
                         capture_output=True,check=True)
   return plistlib.loads(result.stdout),result.stderr
  def chunk(kind,data):
@@ -32,6 +32,12 @@ def test_oem_info(command):
  pixels=(b'\0'+bytes([222,33,61])*256)*256
  uploaded=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',header)+chunk(b'IDAT',zlib.compress(pixels))+chunk(b'IEND',b'')
  previous, _ = read_info()
+ # Report only calibrated downstream latency. No extra playout timer.
+ for delay,us in [("",0),("75",75000),("-1",0),("1001",0),("bad",0)]:
+  info,_=read_info(delay)
+  media=[f for f in info['audioLatencies'] if f.get('audioType')=='media']
+  assert {f['type']:f['outputLatencyMicros'] for f in media}=={100:us,102:us}
+  assert all(f['outputLatencyMicros']==0 for f in info['audioLatencies'] if f not in media)
  # Rehearse both music offers on the serialized CarPlay /info response.
  assert any(f['type']==102 and f['audioOutputFormats']==1<<23 for f in previous['audioFormats'])
  assert req('PUT','/options','sidebar=bottom\npcm_music=true')[0]==200

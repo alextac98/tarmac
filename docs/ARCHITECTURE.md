@@ -26,7 +26,7 @@ device tree, supervisor, recovery page and factory application set.
 | `ch=1` | VideoSink | Pi → HU | H.264 Annex-B video (`MEDIA_CODEC_CONFIG` + POC type-2 slice rewrite) |
 | `ch=2` | InputSource | HU → Pi | Touchscreen & unpacked proto2 steering-wheel/rotary key bindings |
 | `ch=3` | MediaSource (Mic) | HU → Pi | 16 kHz mono PCM16 car microphone capture |
-| `ch=4` | MediaAudioSink | Pi → HU | 48 kHz stereo PCM16 main audio (`window=4096`, pre-roll + focus FSM) |
+| `ch=4` | MediaAudioSink | Pi → HU | 48 kHz stereo PCM16 main audio (`window=4096`, audio focus and timed media) |
 | `ch=5` | GuidanceAudioSink | Pi → HU | 16 kHz mono PCM16 navigation/Siri prompts (`GAIN_TRANSIENT_MAY_DUCK`) |
 | `ch=7` | SensorSource | HU → Pi | `NIGHT_MODE` (`10`), `LOCATION` (`1`), `SPEED` (`3`) |
 | `ch=9` | Bluetooth | HU → Pi | Head unit Bluetooth MAC extracted from SDR (`video.sock.btmac`) |
@@ -75,6 +75,51 @@ device tree, supervisor, recovery page and factory application set.
   the first video frame. A one-second check catches samples that arrived
   during setup and changes to the owner's theme selection. Unknown readings
   leave the phone's choice alone.
+
+#### CarPlay media timing
+
+The [media player](../bridge-aa/carplay-rx/src/pcm.rs) owns the playback
+clock for MainAudio Media and MainHighAudio Media. It maps the first decoded
+frame to the Pi's monotonic clock plus the stream latency from SETUP. It
+converts cumulative RTP-derived positions to 48 kHz stereo frames, including
+missing intervals. CatPlay's Start event permits playback on this timeline.
+The receiver can request radio focus while waiting for Start.
+
+The receiver counts queued frames. Memory is bounded by the negotiated
+latency plus 500 ms and at most 512 blocks of up to 20 ms each. At startup
+the target is 60 ms plus observed jitter, limited to the negotiated latency.
+A shallow queue can wait up to 40 ms past the first deadline for more
+samples. This limit also lets short clips drain. During playback a Tokio
+task wakes on deadlines, new data and socket writability. It sends up to
+40–120 ms ahead according to arrival jitter, capped at the negotiated
+latency. Changing this lead leaves the presentation times intact.
+
+The clock tracks the earliest arrival error in five-second windows and
+limits corrections to 250 ppm. Blocks at least 80 ms overdue expire.
+A catch-up burst keeps its original timestamps. A rewind, a two-second
+break or 100 ms of continuously expired incoming samples starts a fresh
+buffer. These are local estimates. Neither process has a measurement of
+when the Subaru emits sound.
+
+Each `video.sock.media` datagram has a one-byte kind, a big-endian u32
+stream ID and a big-endian u64 CLOCK_MONOTONIC timestamp in microseconds.
+Prepare (0) requests focus after the first samples arrive. Data (1) carries
+PCM16 stereo after the 13-byte header. Stop (2) ends the matching stream.
+The bridge subtracts its Android Auto session start from the timestamp
+and strips the header. It obeys the radio's acknowledgement window.
+An acknowledgement confirms transport progress only.
+
+The raw `video.sock.audio` path keeps `AA_AUDIO_PREROLL` (450 ms on the Pi)
+for older builds, Siri and AirPlay. Telephony uses `video.sock.call` with
+a 40 ms cap. Guidance can share the raw path on radios without a dedicated
+sink. A shared prompt takes precedence over overlapping media samples.
+The receiver falls back to raw PCM when the bridge lacks the media socket.
+
+For parked calibration, the receiver accepts `AA_MEDIA_OUTPUT_LATENCY_MS`
+from 0 to 1000. It sets `outputLatencyMicros` in the two CarPlay media
+entries of `/info`. Leave this unset (CatPlay default 0) until a stable
+downstream delay is measured. It changes only the value reported to iOS.
+Counting SETUP latency here would count the same interval twice.
 
 ### 4. Projected dashboard
 
@@ -326,7 +371,8 @@ See [remote updates](REMOTE_UPDATES.md) for the transaction and trust model.
 | Path | Type | Producer → Consumer | Payload |
 | :--- | :---: | :--- | :--- |
 | `video.sock` | `SOCK_STREAM` | `catplay-aa-rx` → `aa-phone` | `[u32 len][u64 pts_us][Annex-B H.264]` |
-| `video.sock.audio` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 48 kHz stereo PCM16 media blocks |
+| `video.sock.media` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | Timed CarPlay media, prepare and stop |
+| `video.sock.audio` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 48 kHz stereo PCM16 blocks |
 | `video.sock.call` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 48 kHz stereo PCM16 call blocks |
 | `video.sock.guidance` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 16 kHz mono PCM16 guidance blocks |
 | `video.sock.mic` | `SOCK_DGRAM` | `aa-phone` → `catplay-aa-rx` | `[u32 rate][mono PCM16]` |

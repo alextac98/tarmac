@@ -218,6 +218,7 @@ dependencies = [
  "catplay_mfi",
  "catplay_util",
  "env_logger",
+ "libc",
  "log",
  "macaddr",
  "openssl",
