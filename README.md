@@ -77,9 +77,10 @@ WPA2 network with internet access. Rejoin Tarmac when the hotspot returns.
   Leave power connected through the boot checks. Sign in again to see
   which OS and slot are running. U-Boot allows two attempts before fallback.
 
-**Development status** — No release has been published. Each update channel
-requires its own trust material in the initial image. Physical Pi validation
-and review of distribution rights are still outstanding.
+**Release status** — [Tarmac 0.1.0](https://github.com/alextac98/tarmac/releases/tag/tarmac-v0.1.0)
+ships as source code. To try it, [preview the dashboard on Linux](#try-it-on-linux)
+or [build a Pi image](os/README.md). The phone updater uses separate signed
+app and OS packages. Neither channel has a public update yet.
 
 [Phone instructions](docs/REMOTE_UPDATES.md) · [Recovery](docs/MAINTENANCE.md) ·
 [Publish apps](docs/RELEASING.md) · [Build and publish the OS](docs/OS_UPDATES.md)
