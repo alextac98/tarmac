@@ -5,6 +5,7 @@ from pathlib import Path
 import runpy
 import struct
 import threading
+import time
 import unittest
 
 script = Path(__file__).resolve().parents[1] / "scripts/dev-preview.py"
@@ -97,6 +98,48 @@ class BrowserPreviewTest(unittest.TestCase):
         self.assertEqual(post("localhost:9001", "http://localhost:9002"), 403)
         self.assertEqual(post("localhost.example:9001", "http://localhost.example:9001"), 403)
         self.assertIsNone(self.server.session)
+
+    def test_sunset_switch_preserves_carplay_and_updates_pairing(self):
+        self.frame("home", start=True)
+        night = self.frame("pairing", [52, 1035])
+        self.controls["night"] = False
+        day = self.frame("pairing")
+        self.assertNotEqual(day, night)
+        self.frame("home", [209, 757])
+        self.frame("settings", [52, 160])
+        self.frame("settings", [800, 282])  # Explicit Day for CarPlay.
+        options = self.server.directory / "options.txt"
+        saved = options.read_text()
+        self.assertIn("theme=day", saved)
+        solar = self.server.directory / "dashboard-solar.txt"
+        waiting = self.frame("settings", [412, 282])
+        self.assertEqual(solar.read_text(), "true")
+        self.assertEqual(options.read_text(), saved)
+        fix = self.server.directory / "video.sock.gps.json"
+
+        def position(utc):
+            fix.write_text(json.dumps(dict(lat=47.61, lon=-122.33, ts=int(time.time()), gps_utc=utc)))
+
+        # Seattle at midday, then after sunset. The radio stays on Day.
+        position(1797540000)
+        noon = self.frame("settings")
+        self.assertNotEqual(waiting, noon)
+        position(1797559200)
+        self.assertNotEqual(self.frame("settings"), noon)
+        self.assertEqual(self.frame("pairing", [52, 1035]), night)
+        position(1797540000)
+        self.assertEqual(self.frame("pairing"), day)
+        position(1797559200)
+        self.assertEqual(self.frame("pairing"), night)
+        fix.unlink()
+        self.assertEqual(self.frame("pairing"), day)
+        self.frame("home", [209, 757])
+        self.frame("settings", [52, 160])
+        position(1797559200)
+        self.frame("settings", [412, 282])
+        self.assertEqual(solar.read_text(), "false")
+        self.assertEqual(options.read_text(), saved)
+        self.assertEqual(self.frame("pairing", [52, 1035]), day)
 
     def test_radio_and_custom_geometry(self):
         self.controls.update(display=self.radios["uconnect-vp2"]["modes"][0])

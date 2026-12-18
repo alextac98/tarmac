@@ -980,10 +980,17 @@ static void update_night_mode(int night){
  session_trace("AA_NIGHT_MODE night=%d forwarded=%d",night,forwarded);
 }
 static uint64_t sensor_gps_file_at;
+static uint64_t sensor_gps_utc,sensor_gps_utc_at;
 static int32_t sensor_last_speed_e3=-1;
-static void write_gps_status(int32_t lat_e7,int32_t lon_e7,int32_t alt_e2,int has_alt,int32_t speed_e3,int32_t bearing_e6,int has_bearing,uint64_t now){
+static void write_gps_status(int32_t lat_e7,int32_t lon_e7,int32_t alt_e2,int has_alt,int32_t speed_e3,int32_t bearing_e6,int has_bearing,uint64_t gps_utc,uint64_t now){
  if(sensor_gps_file_at&&now-sensor_gps_file_at<1000000ULL)return;
  sensor_gps_file_at=now;
+ /* A radio may keep reporting the last fix after losing GPS. Preserve its
+  * age separately from the file write time used for trip telemetry. */
+ if(gps_utc!=sensor_gps_utc){
+  sensor_gps_utc=gps_utc;
+  sensor_gps_utc_at=now;
+ }
  const char *sock=getenv("AA_VIDEO_SOCKET");
  if(!sock||!*sock)return;
  char path[4096],tmp[4096];
@@ -1004,18 +1011,21 @@ static void write_gps_status(int32_t lat_e7,int32_t lon_e7,int32_t alt_e2,int ha
    if(has_alt)fprintf(f,",\"alt_m\":%.1f",alt_e2/100.0);
    if(spd>=0)fprintf(f,",\"speed_kmh\":%.1f",spd*0.0036);
    if(has_bearing&&bearing_e6>=0)fprintf(f,",\"bearing\":%.1f",bearing_e6/1e6);
+   if(gps_utc)fprintf(f,",\"gps_utc\":%llu,\"gps_age_s\":%llu",
+                      (unsigned long long)gps_utc,(now-sensor_gps_utc_at)/1000000ULL);
    fprintf(f,",\"ts\":%llu}\n",(unsigned long long)time(NULL));
    fclose(f);
    rename(tmp,path);
   }
  }
 }
-static void maybe_sync_clock_from_gps(uint64_t raw_ts){
- uint64_t sec=0;
- if(raw_ts>=1700000000000000ULL&&raw_ts<=4102444800000000ULL)sec=raw_ts/1000000ULL;
- else if(raw_ts>=1700000000000ULL&&raw_ts<=4102444800000ULL)sec=raw_ts/1000ULL;
- else if(raw_ts>=1700000000ULL&&raw_ts<=4102444800ULL)sec=raw_ts;
- if(sec==0)return;
+static uint64_t gps_utc_seconds(uint64_t raw_ts){
+ if(raw_ts>=1700000000000000ULL&&raw_ts<=4102444800000000ULL)return raw_ts/1000000ULL;
+ if(raw_ts>=1700000000000ULL&&raw_ts<=4102444800000ULL)return raw_ts/1000ULL;
+ if(raw_ts>=1700000000ULL&&raw_ts<=4102444800ULL)return raw_ts;
+ return 0;
+}
+static void maybe_sync_clock_from_gps(uint64_t sec){
  time_t cur=time(NULL);
  if(cur<1700000000){
   struct timespec ts;
@@ -1052,7 +1062,8 @@ static void parse_sensor_batch(const unsigned char *p,size_t n){
      default: break;
     }
    }
-   if(gps_ts)maybe_sync_clock_from_gps(gps_ts);
+   uint64_t gps_utc=gps_utc_seconds(gps_ts);
+   if(gps_utc)maybe_sync_clock_from_gps(gps_utc);
    if(has_lat&&has_lon&&(lat_e7!=0||lon_e7!=0)&&
       lat_e7>=-900000000&&lat_e7<=900000000&&lon_e7>=-1800000000&&lon_e7<=1800000000){
     unsigned char report[29];
@@ -1065,7 +1076,7 @@ static void parse_sensor_batch(const unsigned char *p,size_t n){
     put_le32(report+21,(uint32_t)bearing_e6);
     put_le32(report+25,flags);
     int forwarded=forward_input_report(report,sizeof report);
-    write_gps_status(lat_e7,lon_e7,alt_e2,(flags&2u)!=0,(flags&4u)?speed_e3:-1,bearing_e6,(flags&8u)!=0,now_us());
+    write_gps_status(lat_e7,lon_e7,alt_e2,(flags&2u)!=0,(flags&4u)?speed_e3:-1,bearing_e6,(flags&8u)!=0,gps_utc,now_us());
     if(sensor_gps_count++%60==0){
      session_trace("AA_GPS_FIX n=%u lat=%d lon=%d alt=%d spd=%d brg=%d fwd=%d",
       sensor_gps_count,lat_e7,lon_e7,(flags&2u)?alt_e2:0,(flags&4u)?speed_e3:-1,(flags&8u)?bearing_e6:-1,forwarded);
@@ -1283,6 +1294,7 @@ static void open_live_input(const char *path){
   if(snprintf(aux_path,sizeof aux_path,"%s.night",path)<(int)sizeof aux_path)unlink(aux_path);
   if(snprintf(aux_path,sizeof aux_path,"%s.btmac",path)<(int)sizeof aux_path)unlink(aux_path);
   if(snprintf(aux_path,sizeof aux_path,"%s.gps",path)<(int)sizeof aux_path)unlink(aux_path);
+  if(snprintf(aux_path,sizeof aux_path,"%s.gps.json",path)<(int)sizeof aux_path)unlink(aux_path);
   if(snprintf(aux_path,sizeof aux_path,"%s.guidance.fmt",path)<(int)sizeof aux_path)unlink(aux_path);
  }
  fprintf(stderr,"LIVE_VIDEO_READY %s\n",path);

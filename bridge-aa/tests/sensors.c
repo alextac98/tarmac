@@ -63,7 +63,11 @@ int main(void){
  assert(pkt[0]==0x26&&pkt[1]==0);
 
  /* LocationData (field 1 = tag 0x0a) with positive lat and negative signed int32 lon. */
+ assert(gps_utc_seconds(12345)==0);
+ assert(gps_utc_seconds(1797553200ULL)==1797553200ULL);
+ assert(gps_utc_seconds(1797553200000000ULL)==1797553200ULL);
  unsigned char loc[64];size_t ln=0;
+ loc[ln++]=0x08;ln+=put_varint(loc+ln,1797553200000ULL);                    /* field 1: UTC ms */
  loc[ln++]=0x10;ln+=put_varint(loc+ln,(uint64_t)(int64_t)488566000);       /* field 2: lat_e7 */
  loc[ln++]=0x18;ln+=put_varint(loc+ln,(uint64_t)(int64_t)-23522000);       /* field 3: lon_e7 */
  loc[ln++]=0x20;ln+=put_varint(loc+ln,4500);                               /* field 4: acc_e3 */
@@ -82,6 +86,20 @@ int main(void){
  assert(get_le32(pkt+17)==12500);
  assert(get_le32(pkt+21)==90000000);
  assert((uint32_t)get_le32(pkt+25)==0x0fu);
+ char gps_path[80],fix[256];
+ snprintf(gps_path,sizeof gps_path,"%s.gps.json",bridge);
+ FILE *gps=fopen(gps_path,"r");assert(gps&&fgets(fix,sizeof fix,gps));fclose(gps);
+ assert(strstr(fix,"\"gps_utc\":1797553200,\"gps_age_s\":0,")&&strstr(fix,"\"ts\":"));
+ /* Repeating the same fix must not reset its age. Advancing UTC does. */
+ write_gps_status(488566000,-23522000,0,0,0,0,0,1797553200ULL,sensor_gps_file_at+301000000ULL);
+ gps=fopen(gps_path,"r");assert(gps&&fgets(fix,sizeof fix,gps));fclose(gps);
+ assert(strstr(fix,"\"gps_age_s\":301,"));
+ write_gps_status(488566000,-23522000,0,0,0,0,0,1797553502ULL,sensor_gps_file_at+1000000ULL);
+ gps=fopen(gps_path,"r");assert(gps&&fgets(fix,sizeof fix,gps));fclose(gps);
+ assert(strstr(fix,"\"gps_age_s\":0,"));
+ unlink(gps_path);
+ snprintf(gps_path,sizeof gps_path,"%s.gps",bridge);
+ unlink(gps_path);
 
  /* Null Island (0, 0) must be ignored. */
  const unsigned char null_loc[]={0x0a,4,0x10,0,0x18,0};

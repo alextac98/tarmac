@@ -82,10 +82,11 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     let (inset_x, inset_y) = ctrl.display.safe_insets();
     ui.set_waiting_mode(waiting);
     ui.set_active_page(ctrl.active_page.clone().into());
-    let (theme, night) = ctrl.lighting();
-    ui.set_day_mode(night == Some(false));
+    let (theme, lighting) = ctrl.lighting();
+    ui.set_day_mode(lighting.dashboard == Some(false));
     ui.set_theme(theme.into());
-    ui.set_night_status(night_status(night, ctrl.dry_run).into());
+    ui.set_solar_status(lighting.solar.into());
+    ui.set_night_status(night_status(lighting.dashboard, ctrl.dry_run).into());
     ui.set_safe_inset_x(inset_x);
     ui.set_safe_inset_y(inset_y);
 
@@ -474,6 +475,17 @@ fn wire_callbacks(
         ui.on_set_theme(move |val| {
             let mut c = ctrl.borrow_mut();
             c.set_option("theme", val.as_str());
+            refresh(&c, false);
+            *dirty.borrow_mut() = true;
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        let dirty = dirty.clone();
+        let refresh = refresh.clone();
+        ui.on_set_dashboard_solar(move |enabled| {
+            let mut c = ctrl.borrow_mut();
+            c.set_dashboard_solar(enabled);
             refresh(&c, false);
             *dirty.borrow_mut() = true;
         });
@@ -1187,10 +1199,11 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
                 }
             }
             let active = c.maintenance_active();
-            let (theme, night) = c.lighting();
+            let (theme, lighting) = c.lighting();
             if c.obd_connected() != ui.get_obd_connected()
                 || theme != ui.get_theme().as_str()
-                || night_status(night, c.dry_run) != ui.get_night_status().as_str()
+                || lighting.solar != ui.get_solar_status().as_str()
+                || night_status(lighting.dashboard, c.dry_run) != ui.get_night_status().as_str()
                 || active != ui.get_maintenance_active()
                 || ((active || c.active_page == "system")
                     && c.update_status() != ui.get_update_status().as_str())

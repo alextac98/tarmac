@@ -2146,6 +2146,7 @@ name = "tarmac-config"
 version = "0.1.0"
 dependencies = [
  "image",
+ "serde_json",
 ]
 
 [[package]]

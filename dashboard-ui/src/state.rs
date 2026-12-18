@@ -13,6 +13,7 @@ use std::{
 };
 
 pub use tarmac_config::display::DisplayGeometry;
+use tarmac_config::lighting::{Lighting, SOLAR_FILE};
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -1091,6 +1092,16 @@ impl DashboardController {
             .unwrap_or_else(|| fallback.to_string())
     }
 
+    pub fn set_dashboard_solar(&mut self, enabled: bool) {
+        self.cancel_pending_auto_start();
+        let value = if enabled { "true" } else { "false" };
+        let path = self.paths.settings.join(SOLAR_FILE);
+        self.notice = match atomic_write(&path, value.as_bytes(), true) {
+            Ok(()) => "Dashboard theme saved.".into(),
+            Err(err) => format!("Could not save · {err}"),
+        };
+    }
+
     pub fn set_option(&mut self, key: &str, value: &str) {
         self.cancel_pending_auto_start();
         let mut map = self.read_options();
@@ -1160,11 +1171,10 @@ impl DashboardController {
         }
     }
 
-    pub fn lighting(&self) -> (String, Option<bool>) {
+    pub fn lighting(&self) -> (String, Lighting) {
         let theme = self.option("theme", "auto");
-        let radio = tarmac_config::radio_night(self.paths.bridge.join("video.sock.night"));
-        let night = tarmac_config::effective_night_mode(&theme, radio);
-        (theme, night)
+        let lighting = Lighting::read(&self.paths.bridge, &self.paths.settings, &theme);
+        (theme, lighting)
     }
 
     pub fn cancel_pending_auto_start(&mut self) {
