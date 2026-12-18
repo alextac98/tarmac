@@ -232,9 +232,13 @@ try:
  display_file.write_text('800 480 0 32 800 450\n')
  assert json.loads(req('GET','/options')[1])['layout_id']==layout.name
  assert json.loads(req('GET','/options')[1])==dict(defaults,layout_id=layout.name,sidebar='right',scale_percent=115,inset_top='17')
- assert req('PUT','/options','sidebar=bottom\nscale_percent=125\ninset_top=17\nfps=20')[0]==200
+ # The screen may change after the browser's last GET, e.g. during a logo upload.
+ form='/options?layout='+layout.name
+ assert req('PUT','/options?layout=shared','sidebar=bottom')[0]==409
+ assert req('PUT',form,'sidebar=bottom\nscale_percent=125\ninset_top=17\nfps=20')[0]==200
  assert json.loads(req('GET','/options')[1])==dict(defaults,layout_id=layout.name,sidebar='bottom',scale_percent=125,inset_top='17',fps=20)
  display_file.write_text('800 480 0 32\n')
+ assert req('PUT',form,'sidebar=right\nfps=30')[0]==409
  assert json.loads(req('GET','/options')[1])==dict(defaults,fps=20)
  layout.unlink()
  # The loopback service is behind the supervisor's private-route check.
@@ -254,15 +258,38 @@ try:
    if snapshot.is_file() and test(json.loads(snapshot.read_text())): return
    time.sleep(.05)
   raise AssertionError('trip worker did not update')
- wait_snapshot(lambda s:s.get('gps') and not s.get('active_trip'))
+ motion=Path(bridge_folder,'video.sock.vehicle-moving')
+ wait_snapshot(lambda s:s.get('gps') and not s.get('active_trip') and motion.exists())
  marker.unlink()
  wait_snapshot(lambda s:s.get('active_trip') and not s['connected'])
  marker.touch()
  wait_snapshot(lambda s:not s.get('active_trip'))
  assert json.loads(req('GET','/api/trips')[1])==[]
+ gps.write_text(json.dumps(dict(lat=47.61,lon=-122.33,speed_kmh=0.4,gps_age_s=0)))
+ wait_snapshot(lambda s:s.get('gps',{}).get('speed_kmh')==0.4 and not motion.exists())
  os.utime(gps,(time.time()-30,)*2)
  assert json.loads(req('GET','/api/parking')[1]) is None
  gps.unlink()
+ marker.unlink()
+ # Closing a simulator tab without stopping must not leave the car moving.
+ sim='/api/obd/sim'
+ assert req('POST',sim,'{"rpm":2200,"speed_kmh":60}')[0]==200
+ wait_snapshot(lambda s:s['transport']=='sim' and s.get('speed_kmh')==60)
+ time.sleep(15)
+ wait_snapshot(lambda s:not s['connected'] and not s.get('speed_kmh') and not motion.exists())
+ assert not json.loads(req('GET','/api/obd/live')[1]).get('active_trip')
+ assert json.loads(req('GET','/api/trips')[1])==[]
+ assert req('POST',sim,'{"rpm":800}')[0]==200
+ assert not json.loads(req('GET','/api/obd/live')[1]).get('speed_kmh')
+ assert json.loads(req('POST','/api/obd/uds/scan')[1])['transport']=='sim'
+ assert not json.loads(req('POST',sim+'/stop')[1])['connected']
+ assert req('POST',sim,'{"speed_kmh":0}')[0]==200
+ marker.touch()
+ gps.write_text(json.dumps(dict(lat=47.61,lon=-122.33,speed_kmh=2,gps_age_s=0)))
+ wait_snapshot(lambda s:s['transport']!='sim' and motion.exists())
+ assert req('POST',sim,'{"speed_kmh":0}')[0]==400
+ gps.unlink()
+ wait_snapshot(lambda s:not motion.exists())
  marker.unlink()
  profile=Path(__file__).resolve().parents[2]/'profiles/subaru-impreza-rs/options.txt'
  assert req('PUT','/options',profile.read_bytes())[0]==200

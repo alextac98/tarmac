@@ -68,7 +68,7 @@ test("phone settings, recovery and trusted controls", async (t) => {
   await click("#save");
   await page.waitForSelector('#status:has-text("Saved")');
   assert.equal(writes.length, 1);
-  assert.equal(writes[0][0], "/options");
+  assert.equal(writes[0][0], "/options?layout=shared");
   const saved = Object.fromEntries(writes[0][1].split("\n").map((s) => s.split("=")));
   assert.equal(saved.sidebar, "right");
   assert.equal(saved.inset_top, "17");

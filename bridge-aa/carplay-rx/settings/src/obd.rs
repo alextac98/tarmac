@@ -294,7 +294,7 @@ struct ObdService {
     live: Mutex<ObdLiveSnapshot>,
     devices: Mutex<Vec<BtDeviceInfo>>,
     pending_cmd: Mutex<Option<ObdCommand>>,
-    sim_until: Mutex<Option<Instant>>,
+    simulation: Mutex<Option<Simulation>>,
 }
 
 static SERVICE: OnceLock<Arc<ObdService>> = OnceLock::new();
@@ -316,21 +316,42 @@ fn service() -> Arc<ObdService> {
                 }),
                 devices: Mutex::new(Vec::new()),
                 pending_cmd: Mutex::new(None),
-                sim_until: Mutex::new(None),
+                simulation: Mutex::new(None),
             })
         })
         .clone()
 }
 
-fn is_sim_active(svc: &ObdService) -> bool {
-    let mut guard = svc.sim_until.lock().unwrap();
-    match *guard {
-        Some(until) if Instant::now() < until => true,
-        Some(_) => {
-            *guard = None;
-            false
+// Simulated samples are a display overlay only. They never enter the ECU
+// session, adapter state or trip recorder. Lock live before simulation.
+struct Simulation {
+    until: Instant,
+    sample: ObdLiveSnapshot,
+}
+
+impl ObdLiveSnapshot {
+    fn moving(&self) -> bool {
+        tarmac_config::vehicle_moving(
+            self.connected, self.speed_kmh, self.gps.as_ref().and_then(|g| g.speed_kmh),
+        )
+    }
+}
+
+impl ObdService {
+    fn simulation(&self) -> std::sync::MutexGuard<'_, Option<Simulation>> {
+        let mut sim = self.simulation.lock().unwrap();
+        if sim.as_ref().is_some_and(|s| Instant::now() >= s.until) {
+            *sim = None;
         }
-        None => false,
+        sim
+    }
+
+    fn publish(&self, live: &ObdLiveSnapshot) {
+        let mut sim = self.simulation();
+        if sim.is_some() && (live.moving() || bridge_dir().join("video.sock.moving").exists()) {
+            *sim = None;
+        }
+        write_dashboard_obd_snapshot(sim.as_ref().map_or(live, |s| &s.sample));
     }
 }
 
@@ -949,6 +970,14 @@ fn write_dashboard_obd_snapshot(live: &ObdLiveSnapshot) {
     if !dir.is_dir() {
         return;
     }
+    // The AA bridge owns touch trials and calibration even when no
+    // dashboard is running. Keep its motion guard in sync with the dials.
+    let marker = dir.join("video.sock.vehicle-moving");
+    if live.moving() {
+        let _ = fs::write(marker, b"");
+    } else {
+        let _ = fs::remove_file(marker);
+    }
     let tmp = dir.join("obd.json.tmp");
     let dst = dir.join("obd.json");
     if let Ok(json) = serde_json::to_string(live) {
@@ -1318,8 +1347,9 @@ pub fn trip_to_gpx(id: &str) -> Option<String> {
 
 pub fn live_json() -> String {
     let svc = service();
-    let live = svc.live.lock().unwrap().clone();
-    serde_json::to_string(&live).unwrap_or_else(|_| "{}".into())
+    let live = svc.live.lock().unwrap();
+    let sim = svc.simulation();
+    serde_json::to_string(sim.as_ref().map_or(&*live, |s| &s.sample)).unwrap_or_else(|_| "{}".into())
 }
 
 pub fn devices_json() -> String {
@@ -1357,11 +1387,14 @@ pub fn request_disconnect() {
 
 pub fn request_read_dtcs() {
     let svc = service();
+    if svc.simulation().is_some() { return; }
     *svc.pending_cmd.lock().unwrap() = Some(ObdCommand::ReadDtcs);
 }
 
 pub fn request_clear_dtcs() {
     let svc = service();
+    // Never send a simulated dashboard action to the real ECU.
+    if svc.simulation().is_some() { return; }
     *svc.pending_cmd.lock().unwrap() = Some(ObdCommand::ClearDtcs);
 }
 
@@ -1372,8 +1405,8 @@ pub fn request_finish_trip() {
 
 pub fn request_uds_scan() -> String {
     let svc = service();
-    if is_sim_active(&svc) {
-        let mut live = svc.live.lock().unwrap();
+    if let Some(sim) = svc.simulation().as_mut() {
+        let live = &mut sim.sample;
         let sim_uds = UdsScanResult {
             scanned_at: now_unix_secs(),
             can_addressing: "29-bit FCA (18DA10F1 · SIM)".into(),
@@ -1447,8 +1480,15 @@ pub fn apply_simulated_json(body: &[u8]) -> Result<String, String> {
     }
     let sim: SimPayload = serde_json::from_slice(body).map_err(|e| format!("Invalid JSON · {e}"))?;
     let svc = service();
-    *svc.sim_until.lock().unwrap() = Some(Instant::now() + Duration::from_secs(15));
-    let mut live = svc.live.lock().unwrap();
+    let real = svc.live.lock().unwrap();
+    if real.moving() || bridge_dir().join("video.sock.moving").exists() {
+        return Err("Park before using the simulator.".into());
+    }
+    let mut overlay = svc.simulation();
+    let until = Instant::now() + Duration::from_secs(15);
+    let current = overlay.get_or_insert_with(|| Simulation { until, sample: Default::default() });
+    current.until = until;
+    let live = &mut current.sample;
     live.connected = true;
     live.state = "simulated".into();
     live.error = None;
@@ -1487,28 +1527,14 @@ pub fn apply_simulated_json(body: &[u8]) -> Result<String, String> {
     if sim.dist_since_clear_km.is_some() { live.dist_since_clear_km = sim.dist_since_clear_km; }
     if sim.warmups_since_clear.is_some() { live.warmups_since_clear = sim.warmups_since_clear; }
     live.updated_at = now_unix_secs();
-    write_dashboard_obd_snapshot(&live);
-    serde_json::to_string(&*live).map_err(|e| e.to_string())
+    write_dashboard_obd_snapshot(live);
+    serde_json::to_string(live).map_err(|e| e.to_string())
 }
 
 pub fn stop_simulation() -> String {
     let svc = service();
-    *svc.sim_until.lock().unwrap() = None;
-    let mut live = svc.live.lock().unwrap();
-    let has_mac = live.adapter_mac.is_some();
-    live.connected = false;
-    live.state = if has_mac { "connecting".into() } else { "disconnected".into() };
-    live.adapter_name = None;
-    live.transport = "none".into();
-    live.error = None;
-    live.rpm = None;
-    live.speed_kmh = None;
-    live.gear = None;
-    live.boost_bar = None;
-    live.power_hp = None;
-    live.torque_nm = None;
-    live.dpf_regen_active = false;
-    live.updated_at = now_unix_secs();
+    let live = svc.live.lock().unwrap();
+    *svc.simulation() = None;
     write_dashboard_obd_snapshot(&live);
     serde_json::to_string(&*live).unwrap_or_else(|_| "{}".into())
 }
@@ -1568,10 +1594,6 @@ fn obd_worker_loop(svc: Arc<ObdService>) {
     let mut last_reconnect = Instant::now() - Duration::from_secs(60);
 
     loop {
-        if is_sim_active(&svc) {
-            std::thread::sleep(Duration::from_millis(200));
-            continue;
-        }
         // Always update GPS & trip logger even when no OBD adapter is paired/connected.
         let gps = read_car_gps();
         {
@@ -1579,7 +1601,7 @@ fn obd_worker_loop(svc: Arc<ObdService>) {
             live.gps = gps.clone();
             live.updated_at = now_unix_secs();
             update_trip_state(&mut active_trip, &mut live);
-            write_dashboard_obd_snapshot(&live);
+            svc.publish(&live);
         }
 
         // Check pending disconnect/connect/finish command.
@@ -1626,7 +1648,7 @@ fn obd_worker_loop(svc: Arc<ObdService>) {
                 let mut live = svc.live.lock().unwrap();
                 live.state = "connecting".into();
                 live.error = None;
-                write_dashboard_obd_snapshot(&live);
+                svc.publish(&live);
             }
             match bt_linux::connect_elm(&svc, &mac) {
                 Ok((mut transport, dev_name)) => {
@@ -1659,7 +1681,7 @@ fn obd_worker_loop(svc: Arc<ObdService>) {
                         } else {
                             live.state = "disconnected".into();
                         }
-                        write_dashboard_obd_snapshot(&live);
+                        svc.publish(&live);
                     }
                 }
                 Err(err) => {
@@ -1668,7 +1690,7 @@ fn obd_worker_loop(svc: Arc<ObdService>) {
                     live.connected = false;
                     live.state = "waiting".into();
                     live.error = Some(err);
-                    write_dashboard_obd_snapshot(&live);
+                    svc.publish(&live);
                 }
             }
         }
@@ -2231,6 +2253,29 @@ fn run_uds_multijet_scan(
     (res, uds_dtcs)
 }
 
+// Both PIDs are polled every cycle. A partial reply can keep the link
+// alive indefinitely, so count missing readings independently.
+#[derive(Default)]
+struct FastReadings {
+    missed_speed: u8,
+    missed_rpm: u8,
+}
+
+impl FastReadings {
+    fn update(&mut self, live: &mut ObdLiveSnapshot, speed: Option<f64>, rpm: Option<f64>) {
+        for (value, reading, misses) in [
+            (&mut live.speed_kmh, speed, &mut self.missed_speed),
+            (&mut live.rpm, rpm, &mut self.missed_rpm),
+        ] {
+            *misses = if reading.is_some() { 0 } else { misses.saturating_add(1) };
+            if reading.is_some() || *misses >= 3 {
+                *value = reading;
+            }
+        }
+        live.gear = live.speed_kmh.zip(live.rpm).map(|(s, r)| estimate_gear(s, r));
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn run_elm_session(
     svc: &Arc<ObdService>,
@@ -2421,6 +2466,7 @@ fn run_elm_session(
     let mut last_slow_step = Instant::now() - Duration::from_secs(5);
     let mut last_uds = Instant::now() - Duration::from_secs(60);
     let mut consec_errors = 0u32;
+    let mut fast = FastReadings::default();
     let mut speed_history: VecDeque<(Instant, f64)> = VecDeque::with_capacity(24);
     let mut prev_gps_at: Option<Instant> = None;
     let mut prev_gps_ts: u64 = 0;
@@ -2437,10 +2483,6 @@ fn run_elm_session(
     ];
 
     loop {
-        if is_sim_active(svc) {
-            std::thread::sleep(Duration::from_millis(200));
-            continue;
-        }
         if let Some(cmd) = svc.pending_cmd.lock().unwrap().take() {
             match cmd {
                 ObdCommand::Disconnect => return,
@@ -2452,7 +2494,7 @@ fn run_elm_session(
                     dtcs = read_all_dtcs(svc, transport, is_29bit_can);
                     let mut live = svc.live.lock().unwrap();
                     live.dtcs = dtcs.clone();
-                    write_dashboard_obd_snapshot(&live);
+                    svc.publish(&live);
                 }
                 ObdCommand::ClearDtcs => {
                     push_log(svc, "Effacement DTC Mode 04 demandé…");
@@ -2461,7 +2503,7 @@ fn run_elm_session(
                     dtcs = read_all_dtcs(svc, transport, is_29bit_can);
                     let mut live = svc.live.lock().unwrap();
                     live.dtcs = dtcs.clone();
-                    write_dashboard_obd_snapshot(&live);
+                    svc.publish(&live);
                 }
                 ObdCommand::FinishTrip => {
                     if let Some(mut trip) = active_trip.take() {
@@ -2492,7 +2534,7 @@ fn run_elm_session(
                         }
                     }
                     live.uds = Some(uds);
-                    write_dashboard_obd_snapshot(&live);
+                    svc.publish(&live);
                 }
             }
         }
@@ -2920,18 +2962,6 @@ fn run_elm_session(
             consec_errors = 0;
         } else {
             consec_errors += 1;
-            if consec_errors >= 3 {
-                // ECU stopped answering (ignition cut): zero out stale RPM/speed right away
-                // so the trip auto-finalizer starts counting down immediately instead of holding 820 rpm!
-                let mut live = svc.live.lock().unwrap();
-                live.rpm = Some(0.0);
-                live.speed_kmh = Some(0.0);
-                live.fuel_rate_lph = None;
-                live.fuel_l_per_100km = None;
-                live.gear = Some("N".into());
-                live.power_hp = Some(0.0);
-                live.torque_nm = Some(0.0);
-            }
             if consec_errors >= 12 {
                 eprintln!("OBD_LOST_LINK after {consec_errors} empty cycles");
                 return;
@@ -2942,12 +2972,7 @@ fn run_elm_session(
         {
             let mut live = svc.live.lock().unwrap();
             live.gps = gps;
-            if rpm.is_some() {
-                live.rpm = rpm;
-            }
-            if speed.is_some() {
-                live.speed_kmh = speed;
-            }
+            fast.update(&mut live, speed, rpm);
             if load.is_some() {
                 live.load_pct = load;
             }
@@ -3038,13 +3063,8 @@ fn run_elm_session(
             let (hp, nm) = estimate_diesel_power_torque(lph, live.rpm);
             live.power_hp = hp;
             live.torque_nm = nm;
-            let spd_for_cons = live
-                .speed_kmh
-                .or_else(|| live.gps.as_ref().and_then(|g| g.speed_kmh))
-                .unwrap_or(0.0);
-            if let Some(r) = live.rpm {
-                live.gear = Some(estimate_gear(spd_for_cons, r));
-            }
+            let velocity = live.speed_kmh.or_else(|| live.gps.as_ref().and_then(|g| g.speed_kmh));
+            let spd_for_cons = velocity.unwrap_or(0.0);
             live.fuel_l_per_100km = if spd_for_cons >= 5.0 {
                 lph.map(|r| ((r / spd_for_cons * 100.0).min(45.0) * 10.0).round() / 10.0)
             } else {
@@ -3054,7 +3074,12 @@ fn run_elm_session(
             // - Longitudinal: 380 ms sliding velocity window (smooths 1 km/h OBD quantization at 15+ Hz)
             // - Lateral: Uconnect GPS bearing rate (only updates on fresh GPS fix so 1 Hz GPS isn't zeroed between ticks)
             let g_now = Instant::now();
-            speed_history.push_back((g_now, spd_for_cons));
+            if let Some(v) = velocity {
+                speed_history.push_back((g_now, v));
+            } else {
+                speed_history.clear();
+                smooth_g_lon = 0.0;
+            }
             while speed_history.len() > 20
                 || speed_history
                     .front()
@@ -3116,7 +3141,7 @@ fn run_elm_session(
             live.g_lat = Some((smooth_g_lat * 1000.0).round() / 1000.0);
             live.updated_at = now_unix_secs();
             update_trip_state(active_trip, &mut live);
-            write_dashboard_obd_snapshot(&live);
+            svc.publish(&live);
         }
 
         std::thread::sleep(Duration::from_millis(15));
@@ -3662,6 +3687,28 @@ mod bt_linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_ecu_replies_expire_only_the_missing_gauge() {
+        let mut live = ObdLiveSnapshot { connected: true, ..Default::default() };
+        let mut fast = FastReadings::default();
+        fast.update(&mut live, Some(60.0), Some(2200.0));
+        fast.update(&mut live, None, Some(1500.0));
+        assert!(live.moving()); // tolerate a dropped sample
+        for _ in 0..2 {
+            fast.update(&mut live, None, Some(850.0));
+        }
+        assert_eq!((live.speed_kmh, live.rpm), (None, Some(850.0)));
+        assert!(!live.moving());
+        assert!(live.gear.is_none());
+        fast.update(&mut live, Some(50.0), Some(2000.0));
+        assert!(live.moving() && live.gear.is_some());
+        for _ in 0..3 {
+            fast.update(&mut live, Some(42.0), None);
+        }
+        assert_eq!((live.speed_kmh, live.rpm), (Some(42.0), None));
+        assert!(live.moving() && live.gear.is_none());
+    }
 
     #[test]
     fn parses_elm_mode01_and_supported_pid_bitmaps() {

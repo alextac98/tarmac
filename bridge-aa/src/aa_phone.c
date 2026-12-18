@@ -1154,7 +1154,7 @@ static uint64_t sensor_gps_file_at;
 static uint64_t sensor_gps_utc,sensor_gps_utc_at;
 static int32_t sensor_last_speed_e3=-1;
 /* Runtime markers for the dashboard. No identifiers or positions. */
-static char moving_path[4096],resumable_path[4096];
+static char moving_path[4096],vehicle_moving_path[4096],resumable_path[4096];
 static int moving,resumable;
 static void dashboard_flag(const char *path,int *current,int enabled){
  if(!path[0]||enabled==*current)return;
@@ -1449,6 +1449,7 @@ static void reclaim_live_sockets(const char *path){
  unlink(touch_map_path);
  if(unlink(display_path)&&errno!=ENOENT)die("Clear stale display");
  if(snprintf(moving_path,sizeof moving_path,"%s.moving",path)>=(int)sizeof moving_path||
+    snprintf(vehicle_moving_path,sizeof vehicle_moving_path,"%s.vehicle-moving",path)>=(int)sizeof vehicle_moving_path||
     snprintf(resumable_path,sizeof resumable_path,"%s.resumable",path)>=(int)sizeof resumable_path)die("Dashboard status path");
  if(unlink(moving_path)&&errno!=ENOENT)die("Clear motion status");
  if(unlink(resumable_path)&&errno!=ENOENT)die("Clear resumable status");
@@ -1669,6 +1670,13 @@ static void set_touch_map(enum touch_map mode,int trim,uint64_t deadline){
  int ok=dprintf(f,"%d %d %d\n",mode,trim,deadline!=0)>0;
  if(close(f)||!ok||rename(tmp,touch_map_path))unlink(tmp);
 }
+/* The settings worker refreshes its marker alongside obd.json. Expire it
+ * on the same schedule if the worker stops publishing snapshots. */
+static int vehicle_moving(void){
+ struct stat st;
+ return sensor_last_speed_e3>0||
+        (vehicle_moving_path[0]&&!stat(vehicle_moving_path,&st)&&difftime(time(NULL),st.st_mtime)<=12);
+}
 static void end_touch_trial(int keep){
  if(!touch_trial.deadline)return;
  if(keep)set_touch_map(touch_override,touch_trim,0);
@@ -1676,10 +1684,10 @@ static void end_touch_trial(int keep){
  session_trace("AA_TOUCH_TRIAL kept=%d",keep);
 }
 static void check_touch_trial(uint64_t now,int active){
- if(touch_trial.deadline&&(!active||now>=touch_trial.deadline||sensor_last_speed_e3>0))end_touch_trial(0);
+ if(touch_trial.deadline&&(!active||now>=touch_trial.deadline||vehicle_moving()))end_touch_trial(0);
 }
 static void test_touch_map(enum touch_map mode,int trim,uint64_t now){
- if(touch_trial.deadline||calibration.step||sensor_last_speed_e3>0)return;
+ if(touch_trial.deadline||calibration.step||vehicle_moving())return;
  touch_trial.mode=touch_override;touch_trial.trim=touch_trim;
  set_touch_map(mode,mode==TOUCH_VISIBLE?trim:0,now+15000000);
  session_trace("AA_TOUCH_TRIAL mode=%s trim=%d",touch_names[mode],touch_trim);
@@ -1736,7 +1744,7 @@ static void calibration_begin_step(unsigned step){
  calibration_status("preparing");
 }
 static void calibration_input(unsigned action,unsigned x,unsigned y){
- if(!calibration.shown||sensor_last_speed_e3>0||now_us()>=calibration.deadline)return;
+ if(!calibration.shown||vehicle_moving()||now_us()>=calibration.deadline)return;
  if(action==0&&!calibration.pressed){
   calibration.taps[calibration.step-1]=(struct point){x,y};
   calibration.pressed=1;
@@ -2237,13 +2245,13 @@ int main(int argc,char **argv){
    }else if(cn==3&&ctrl[0]==20&&ctrl[1]<=TOUCH_VISIBLE&&ctrl[2]<=200){
     if(mapping_active)test_touch_map((enum touch_map)ctrl[1],(int)ctrl[2]-100,now_us());
    }else if(cn==1&&(ctrl[0]==21||ctrl[0]==22)){
-    end_touch_trial(ctrl[0]==21);
+    end_touch_trial(ctrl[0]==21&&!vehicle_moving());
    }else if(cn==1&&ctrl[0]==16){
     end_touch_trial(0);
     if(!calibration.step){
      if(!dashboard_enabled||input_channel<0||!running||!focused||play.stopped||alert_flash_return)
       calibration_status("inactive");
-     else if(sensor_last_speed_e3>0)calibration_status("moving");
+     else if(vehicle_moving())calibration_status("moving");
      else calibration_begin_step(1);
     }
    }else if(cn==1&&ctrl[0]==17){
@@ -2328,7 +2336,7 @@ int main(int argc,char **argv){
   int video_active=running&&focused&&!play.stopped;
   if(calibration.step){
    if(!video_active||alert_flash_return)calibration_finish("cancelled");
-   else if(sensor_last_speed_e3>0)calibration_finish("moving");
+   else if(vehicle_moving())calibration_finish("moving");
    else if(now_us()>=calibration.deadline)calibration_finish("timeout");
   }
   if(calibration.restore==RESTORE_REQUESTED){

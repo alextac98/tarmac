@@ -39,15 +39,26 @@ fn bridge_dir() -> PathBuf {
         .unwrap_or_else(|| "/run/carfluxoid".into())
 }
 fn save(name: &str, data: &[u8]) -> std::io::Result<()> {
+    save_for_layout(name, data, None)
+}
+fn save_for_layout(name: &str, data: &[u8], expected: Option<&str>) -> std::io::Result<()> {
     let _guard = SETTINGS_WRITE.lock().unwrap();
-    if name == "options.txt"
-        && let Some(display) = current_display()
-        && let file = tarmac_config::layout_name(display)
-        && dir().join(&file).is_file()
-    {
+    // Resolve once at write time. Never use the browser's ID as a path.
+    let profile = if name == "options.txt" {
+        current_display().map(tarmac_config::layout_name).filter(|file| dir().join(file).is_file())
+    } else {
+        None
+    };
+    if expected.is_some_and(|id| id != profile.as_deref().unwrap_or("shared")) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    if let Some(file) = profile {
         // Keep this screen's overrides out of other cars' defaults.
         let text = std::str::from_utf8(data).map_err(std::io::Error::other)?;
-        let base = std::fs::read_to_string(dir().join(name)).unwrap_or_default();
+        let base = match std::fs::read_to_string(dir().join(name)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            result => result?,
+        };
         let mut global = tarmac_config::layout_text(&base);
         for line in text.lines() {
             if let Some((key, _)) = line.split_once('=')
@@ -580,8 +591,13 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
             if !valid {
                 reply(&mut s, "400 Bad Request", "text/plain", b"Invalid options");
             } else {
-                match save(file, body) {
+                let expected = query.strip_prefix("layout=").filter(|_| file == "options.txt");
+                match save_for_layout(file, body, expected) {
                     Ok(()) => reply(&mut s, "200 OK", "text/plain", b"OK"),
+                    Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => reply(
+                        &mut s, "409 Conflict", "text/plain",
+                        b"The active screen changed. Reload to check its layout before saving.",
+                    ),
                     Err(e) => {
                         eprintln!("WEB_SETTINGS_SAVE {path}: {e}");
                         reply(

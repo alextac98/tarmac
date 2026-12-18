@@ -4,6 +4,17 @@ pub mod display;
 pub mod lighting;
 use std::path::{Path, PathBuf};
 
+/// Trust even slow wheel movement, but allow for GPS drift while parked.
+pub fn vehicle_moving(connected: bool, speed_kmh: Option<f64>, gps_kmh: Option<f64>) -> bool {
+    (connected && speed_kmh.is_some_and(|v| v > 0.0)) || gps_kmh.is_some_and(|v| v >= 2.0)
+}
+
+/// Seconds since boot stay stable when GPS corrects the Pi's system time.
+pub fn uptime_secs() -> Option<u64> {
+    let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
+    uptime.split_once('.')?.0.parse().ok()
+}
+
 /// AA NightModeData is the radio's choice of appearance. A missing
 /// reading is distinct from an explicit request for daytime colors.
 pub fn radio_night(path: impl AsRef<std::path::Path>) -> Option<bool> {

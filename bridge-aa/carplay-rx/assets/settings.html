@@ -785,7 +785,8 @@
           if (edits.some(key => optionKeys.includes(key))) {
             const body = [...optionKeys, "touch"].map(key =>
               key + "=" + (key === "h264_poc2" ? Number(fresh[key]) : fresh[key])).join("\n");
-            await request("/options", { method: "PUT", body });
+            const layout = encodeURIComponent(baseline.layout_id ?? "shared");
+            await request("/options?layout=" + layout, { method: "PUT", body });
           }
           for (const [key, path] of Object.entries(switches)) {
             if (edits.includes(key))

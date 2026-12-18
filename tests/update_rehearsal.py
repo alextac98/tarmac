@@ -188,7 +188,7 @@ def launch():
     request("/api/names", "PUT", "wifi=Guest", expected=401)
     request("/api/update/network", "DELETE", expected=401)
     request("/options", "PUT", expected=400, origin="https://" + IP)
-    request("/options", "PUT", "theme=night")
+    request("/options?layout=shared", "PUT", "theme=night")
     assert request("/dashboard-solar", "PUT", expected=400, origin="https://" + IP) == b"Invalid request."
     request("/dashboard-solar", "PUT", "true")
     request("/options?field=phone_play_pause", "PUT", "false")

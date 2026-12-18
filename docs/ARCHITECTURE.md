@@ -113,7 +113,8 @@ consumes the pending launch. Maintenance also suppresses the timer.
 
 When the receiver gets an iAP2 device time update, it writes local time
 to a volatile file using the zone and daylight offsets. The UI advances
-that value by file age for up to a day. Without usable time it shows a
+that value using elapsed Pi uptime for up to a day, so GPS can correct
+the system clock without changing Home. Without usable time it shows a
 welcome message. Home compares the visible trip summary and clock before
 encoding another frame. The cached waiting frame is separate from Home
 and keeps both exit targets in the same place as the touch handler.
@@ -135,8 +136,10 @@ touch calibration. A screen match cannot identify a particular car.
 The phone, dashboard and receiver read the same validated options, including
 the active screen profile. The dashboard writes each change immediately and
 checks for external edits once per second. The phone merges modified fields
-with fresh options at save time. The dashboard rechecks names before saving
-an open keyboard. Both reset paths use the same list of preferences.
+with fresh options at save time. Each phone save carries the original layout
+ID so the service can reject a display change during an upload. The
+dashboard rechecks names before saving a keyboard entry. Both reset
+paths use the same list of preferences.
 `app-icon.txt` selects the stock, Day, Night or uploaded icon. The last
 upload remains in `logo.png` across preset changes. A new upload clears
 the preset and becomes active. CarPlay receives three scaled PNGs on reconnect.
@@ -144,17 +147,21 @@ the preset and becomes active. CarPlay receives three scaled PNGs on reconnect.
 The settings worker can update `obd.json` from GPS without an OBD adapter.
 **This trip** uses a recent active summary. Both gauge shortcuts open the
 live dials. The speedometer uses the top-level OBD speed in the same sample
-as the tachometer. Gear is estimated from speed and RPM. The receiver's
+as the tachometer. Three consecutive missed speed or RPM readings clear
+the affected instrument and the gear estimate. Simulated readings expire
+after 15 seconds and never enter the trip recorder.
+Gear is estimated from speed and RPM. The receiver's
 low-speed neutral fallback displays as a dash. The G-force plot uses reported
 acceleration when present and otherwise derives longitudinal acceleration
 from successive speed readings. The instruments stay available during motion,
 which also exits the parked tabs and cancels trouble-code confirmation.
 Disconnecting the adapter or losing fresh readings returns to the preceding
-screen. A break reminder
-is tied to the current trip ID and stays in Tarmac. The existing recorder can
-end a GPS-only trip after 20 seconds of inactivity, including at a long stop.
-Vehicle speed, connected OBD speed or GPS movement closes dashboard setup
-and drops a pending trust session. Zero or missing speed cannot establish that the car is in Park.
+screen. A break reminder is tied to the current trip ID and stays in Tarmac.
+The recorder can end a GPS-only trip after 20 seconds of inactivity,
+including at a long stop.
+Positive vehicle or connected OBD speed, or GPS at 2 km/h or more, closes
+dashboard setup, cancels touch recovery and drops a pending trust session.
+Zero or missing speed cannot establish that the car is in Park.
 The Python dashboard in the Pi OS tooling remains a separate legacy fallback.
 
 **Private drive** sets a volatile marker for this boot. The recorder drops
@@ -318,7 +325,8 @@ See [remote updates](REMOTE_UPDATES.md) for the transaction and trust model.
 | `video.sock.display` | File | `aa-phone` → receiver, dashboard, settings | `width height margin_w margin_h touch_w touch_h`, with `0 0` for an unknown grid |
 | `video.sock.resumable` | Marker | `aa-phone` → dashboard | The current peer has delivered video |
 | `video.sock.moving` | Marker | `aa-phone` → dashboard | Radio speed reports movement |
-| `video.sock.clock` | File | receiver → dashboard | Local wall time in seconds at file modification |
+| `video.sock.vehicle-moving` | Marker | settings → `aa-phone` | OBD or GPS motion, refreshed with `obd.json` and valid for 12 seconds |
+| `video.sock.clock` | File | receiver → dashboard | Local wall time and Pi uptime in seconds at receipt |
 | `private-drive` | Marker | dashboard → settings worker | Pause trip recording for this boot |
 | `video.sock.touch-map` | File | `aa-phone` → dashboard | Mode, signed trim and trial flag for the active radio session |
 | `video.sock.calibration` | File | `aa-phone` → dashboard and settings | `state saved` with a 0 or 1 flag |

@@ -444,8 +444,9 @@ impl DashboardController {
         }
         // The preview's simulated gauges are for inspection while parked.
         !self.dry_run && self.snapshot().is_some_and(|s| {
-            (s["connected"] == true && s["speed_kmh"].as_f64().is_some_and(|v| v > 0.0))
-                || s["gps"]["speed_kmh"].as_f64().is_some_and(|v| v > 0.0)
+            tarmac_config::vehicle_moving(
+                s["connected"] == true, s["speed_kmh"].as_f64(), s["gps"]["speed_kmh"].as_f64(),
+            )
         })
     }
 
@@ -1015,8 +1016,9 @@ impl DashboardController {
         } else {
             let path = self.paths.bridge.join("video.sock.clock");
             fs::read_to_string(&path).ok().and_then(|text| {
-                let epoch = text.trim().parse::<i64>().ok()?;
-                let age = fs::metadata(path).ok()?.modified().ok()?.elapsed().ok()?.as_secs();
+                let (local, received) = text.trim().split_once(' ')?;
+                let epoch = local.parse::<i64>().ok()?;
+                let age = tarmac_config::uptime_secs()?.checked_sub(received.parse().ok()?)?;
                 (age < 86400 && (1_700_000_000..4_102_444_800).contains(&epoch))
                     .then(|| epoch + age as i64)
             })
@@ -1964,6 +1966,10 @@ mod tests {
             settings: dir.clone(), supervisor: dir.clone(), bridge: dir.clone(), ..Paths::default()
         }, false);
         let sample = dir.join("obd.json");
+        fs::write(&sample, r#"{"connected":false,"gps":{"speed_kmh":0.4}}"#).unwrap();
+        assert!(!ctrl.moving(), "GPS drift while parked");
+        fs::write(&sample, r#"{"connected":true,"speed_kmh":1,"gps":{"speed_kmh":0}}"#).unwrap();
+        assert!(ctrl.moving(), "actual wheel speed takes precedence");
         fs::write(&sample, r#"{"connected":false,"gps":{"speed_kmh":40},"active_trip":{"id":"1","duration_s":5700,"distance_km":16.09344}}"#).unwrap();
         assert!(ctrl.moving());
         assert!(!ctrl.obd_connected());
@@ -1991,7 +1997,11 @@ mod tests {
         ctrl.update_break();
         assert_eq!(ctrl.break_minutes, 0);
         assert!(ctrl.clock().0.is_empty());
-        fs::write(dir.join("video.sock.clock"), "1797536520").unwrap();
+        let clock = dir.join("video.sock.clock");
+        let uptime = tarmac_config::uptime_secs().unwrap();
+        fs::write(&clock, format!("1797536520 {uptime}")).unwrap();
+        // A wall-clock correction after boot must not age out phone time.
+        fs::File::open(clock).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
         assert_eq!(ctrl.clock().0, "7:42");
         fs::remove_dir_all(dir).unwrap();
     }
