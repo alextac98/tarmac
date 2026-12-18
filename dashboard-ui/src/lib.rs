@@ -187,6 +187,7 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
 
     let (obd, perf) = ctrl.vehicle_hud();
     ui.set_obd_connected(obd.connected);
+    ui.set_obd_simulated(obd.simulated);
     ui.set_obd_dpf_regen(obd.dpf_regen);
     ui.set_obd_status(obd.status.into());
     ui.set_obd_rpm(obd.rpm.into());
@@ -478,6 +479,7 @@ fn wire_callbacks(
     {
         let parked = parked_vehicle_action.clone();
         ui.on_diag_read_dtcs(move || parked(&|c| {
+            if !c.diagnostics_available() { return; }
             c.dtc_clear_armed = false;
             c.request_obd_post("/api/obd/dtc/read", "Requested ECU trouble codes…");
         }));
@@ -485,6 +487,7 @@ fn wire_callbacks(
     {
         let parked = parked_vehicle_action.clone();
         ui.on_diag_clear_dtcs(move || parked(&|c| {
+            if !c.diagnostics_available() { return; }
             if !c.dtc_clear_armed {
                 c.dtc_clear_armed = true;
                 c.diag_feedback = "Tap again to clear trouble codes (Mode 04).".into();

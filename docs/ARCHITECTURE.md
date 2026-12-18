@@ -149,7 +149,10 @@ The settings worker can update `obd.json` from GPS without an OBD adapter.
 live dials. The speedometer uses the top-level OBD speed in the same sample
 as the tachometer. Three consecutive missed speed or RPM readings clear
 the affected instrument and the gear estimate. Simulated readings expire
-after 15 seconds and never enter the trip recorder.
+after 15 seconds and never enter the trip recorder. The simulator has its
+own performance records. It disables code reads and clears, and only
+explicit test alerts can interrupt the screen. A gap in speed resets
+acceleration timing and skips the comparison used to score harsh driving.
 Gear is estimated from speed and RPM. The receiver's
 low-speed neutral fallback displays as a dash. The G-force plot uses reported
 acceleration when present and otherwise derives longitudinal acceleration
@@ -161,7 +164,11 @@ The recorder can end a GPS-only trip after 20 seconds of inactivity,
 including at a long stop.
 Positive vehicle or connected OBD speed, or GPS at 2 km/h or more, closes
 dashboard setup, cancels touch recovery and drops a pending trust session.
-Zero or missing speed cannot establish that the car is in Park.
+The bridge checks radio speed and fresh location reports directly, so
+Bluetooth discovery cannot interrupt the GPS motion check. GPS movement
+expires after 12 seconds without a new fix. A positive radio speed holds
+until the radio reports a stop or the session ends. Zero or missing speed
+cannot establish that the car is in Park.
 The Python dashboard in the Pi OS tooling remains a separate legacy fallback.
 
 **Private drive** sets a volatile marker for this boot. The recorder drops
@@ -324,7 +331,7 @@ See [remote updates](REMOTE_UPDATES.md) for the transaction and trust model.
 | `video.sock.control` | `SOCK_DGRAM` | `catplay-aa-rx` / `tarmac-dashboard` / `tarmac-settings` → `aa-phone` | Shell, mic and alert events (`1..10`), display recovery (`11..15`), calibration (`16..18`), refresh picture (`19`), mapping test (`20..22`), NowPlaying metadata (`0x30`), primary audio format (`0x31`, `0x33`), phone state (`0x32`), call teardown (`0x34`) |
 | `video.sock.display` | File | `aa-phone` → receiver, dashboard, settings | `width height margin_w margin_h touch_w touch_h`, with `0 0` for an unknown grid |
 | `video.sock.resumable` | Marker | `aa-phone` → dashboard | The current peer has delivered video |
-| `video.sock.moving` | Marker | `aa-phone` → dashboard | Radio speed reports movement |
+| `video.sock.moving` | Marker | `aa-phone` → dashboard | Radio speed or fresh GPS reports movement |
 | `video.sock.vehicle-moving` | Marker | settings → `aa-phone` | OBD or GPS motion, refreshed with `obd.json` and valid for 12 seconds |
 | `video.sock.clock` | File | receiver → dashboard | Local wall time and Pi uptime in seconds at receipt |
 | `private-drive` | Marker | dashboard → settings worker | Pause trip recording for this boot |

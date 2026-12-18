@@ -65,6 +65,7 @@ export component DashboardWindow inherits Window {
 
     // Live OBD-II telemetry (populated dynamically from /run/carfluxoid/obd.json)
     in property <bool> obd-connected: false;
+    in property <bool> obd-simulated: false;
     in property <bool> obd-dpf-regen: false;
     in property <string> obd-status: "Disconnected";
     in property <string> obd-rpm: "—";
@@ -797,8 +798,8 @@ export component DashboardWindow inherits Window {
                     HorizontalLayout {
                         height: 58px; spacing: 8px;
                         Action { label: "Test alert"; clicked => { root.test-alert-flash(); } }
-                        Action { label: "Read codes"; clicked => { root.diag-read-dtcs(); } }
-                        Action { label: root.dtc-clear-armed ? "Confirm clear" : "Clear codes"; danger: true; clicked => { root.diag-clear-dtcs(); } }
+                        Action { label: "Read codes"; enabled: !root.obd-simulated; clicked => { root.diag-read-dtcs(); } }
+                        Action { enabled: !root.obd-simulated; label: root.dtc-clear-armed ? "Confirm clear" : "Clear codes"; danger: true; clicked => { root.diag-clear-dtcs(); } }
                     }
                 }
             }

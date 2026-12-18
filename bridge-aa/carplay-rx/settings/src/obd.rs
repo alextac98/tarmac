@@ -1009,7 +1009,7 @@ struct ActiveTrip {
     best_0_50_s: Option<f64>,
     best_0_100_s: Option<f64>,
     harsh_events: u32,
-    last_speed_kmh: f64,
+    last_speed_kmh: Option<f64>,
     last_gps: Option<(f64, f64)>,
     last_runtime_s: Option<u32>,
     has_gps: bool,
@@ -1047,7 +1047,7 @@ impl ActiveTrip {
             best_0_50_s: None,
             best_0_100_s: None,
             harsh_events: 0,
-            last_speed_kmh: 0.0,
+            last_speed_kmh: None,
             last_gps: live.gps.as_ref().map(|g| (g.lat, g.lon)),
             last_runtime_s: live.runtime_s,
             has_gps: live.gps.is_some(),
@@ -1075,14 +1075,13 @@ impl ActiveTrip {
             .saturating_duration_since(self.last_sample_at)
             .as_secs_f64()
             .clamp(0.1, 5.0);
-        let spd = if live.connected {
+        let speed = if live.connected {
             live.speed_kmh
                 .or_else(|| live.gps.as_ref().and_then(|g| g.speed_kmh))
         } else {
             live.gps.as_ref().and_then(|g| g.speed_kmh)
-        }
-        .unwrap_or(0.0)
-        .max(0.0);
+        }.map(|v| v.max(0.0));
+        let spd = speed.unwrap_or(0.0);
         let rpm = if live.connected {
             live.rpm.unwrap_or(0.0).max(0.0)
         } else {
@@ -1090,7 +1089,12 @@ impl ActiveTrip {
         };
 
         // 0-50 & 0-100 km/h automatic launch detector.
-        if spd <= 2.0 {
+        if speed.is_none() {
+            // Losing a PID is neither braking nor a standing start.
+            self.last_speed_kmh = None;
+            self.accel_armed = false;
+            self.accel_start = None;
+        } else if spd <= 2.0 {
             self.accel_armed = true;
             self.accel_start = None;
         } else if self.accel_armed && self.accel_start.is_none() && spd > 3.0 {
@@ -1163,11 +1167,12 @@ impl ActiveTrip {
             self.fuel_end_pct = Some(fl);
         }
         // Track harsh acceleration/braking or high-RPM driving for eco score.
-        let accel_kmh_s = (spd - self.last_speed_kmh).abs() / dt_s;
-        if accel_kmh_s > 11.0 || rpm > 3600.0 {
+        let harsh = speed.zip(self.last_speed_kmh)
+            .is_some_and(|(current, previous)| (current - previous).abs() / dt_s > 11.0);
+        if harsh || rpm > 3600.0 {
             self.harsh_events = self.harsh_events.saturating_add(1);
         }
-        self.last_speed_kmh = spd;
+        self.last_speed_kmh = speed;
 
         let elapsed_s = self.started_instant.elapsed().as_secs();
         if self.samples.len() < 14_400 {
@@ -3687,6 +3692,23 @@ mod bt_linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_speed_breaks_trip_acceleration_measurement() {
+        let mut live = ObdLiveSnapshot { connected: true, rpm: Some(2000.0), ..Default::default() };
+        let mut trip = ActiveTrip::start(1_800_000_000, &live);
+        for speed in [Some(60.0), None, Some(90.0)] {
+            live.speed_kmh = speed;
+            trip.last_sample_at = Instant::now() - Duration::from_secs(1);
+            trip.ingest(&live);
+        }
+        assert_eq!(trip.harsh_events, 0);
+        assert!(trip.accel_start.is_none());
+        live.speed_kmh = Some(45.0);
+        trip.last_sample_at = Instant::now() - Duration::from_secs(1);
+        trip.ingest(&live);
+        assert_eq!(trip.harsh_events, 1);
+    }
 
     #[test]
     fn partial_ecu_replies_expire_only_the_missing_gauge() {

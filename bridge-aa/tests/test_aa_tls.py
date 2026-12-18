@@ -118,7 +118,7 @@ class AndroidAutoTLS(unittest.TestCase):
         self.assertIn(b"Certificate:", self.child.stderr.read())
 
     def discover(self, subaru=False, with_input=False, with_night=False, with_audio=False,
-                 with_mic=False, preroll=0, with_phone=False, diagnostic=False):
+                 with_mic=False, preroll=0, with_phone=False, diagnostic=False, with_gps=False):
         if "AA_TEST_TLS_DIR" in os.environ:
             directory = Path(os.environ["AA_TEST_TLS_DIR"]).resolve()
         else:
@@ -157,8 +157,8 @@ class AndroidAutoTLS(unittest.TestCase):
         discovery = bytes.fromhex(f"0006 0a1a 08{self.video_channel:02x} 1a16 0803 2207 0803 1002 189e07 2205 0801 18b801 2202 0802")
         if with_input:
             discovery += bytes.fromhex("0a1d 0802 2219 0a0b 5457587e7f818004848004 120a 08a006 10c203 1801 2000")
-        if with_night:
-            discovery += bytes.fromhex("0a08 0806 1204 0a02 080a")
+        if with_night or with_gps:
+            discovery += bytes.fromhex("0a08 0806 1204 0a02 " + ("0801" if with_gps else "080a"))
         if with_audio:
             # Stereo PCM16 at 48 kHz, the Subaru's primary media offer.
             discovery += bytes.fromhex("0a12 0803 1a0e 0801 1003 1a08 0880f702 1010 1802")
@@ -169,7 +169,7 @@ class AndroidAutoTLS(unittest.TestCase):
         client.write(discovery)
         self.send(outgoing.read(), flags=11)
         channels = [1, 2] if with_input else [2]
-        channels += [ch for ch, enabled in [(3, with_audio), (4, with_mic), (12, with_phone), (6, with_night)] if enabled]
+        channels += [ch for ch, enabled in [(3, with_audio), (4, with_mic), (12, with_phone), (6, with_night or with_gps)] if enabled]
         for ch in channels:
             incoming.write(self.receive(ch, 15))
             self.assertEqual(client.read(), bytes.fromhex(f"0007 0800 10{ch:02x}"))
@@ -181,11 +181,11 @@ class AndroidAutoTLS(unittest.TestCase):
             self.assertEqual(client.read(), bytes.fromhex("8002 0854 0857 0858 087e 087f 08848004"))
             client.write(bytes.fromhex("8003 0800"))
             self.send(outgoing.read(), 11, channel=2)
-        if with_night:
+        if with_night or with_gps:
             client.write(bytes.fromhex("0008 0800"))
             self.send(outgoing.read(), 15, channel=6)
             incoming.write(self.receive(6, 11))
-            self.assertEqual(client.read(), bytes.fromhex("8001 080a 1000"))
+            self.assertEqual(client.read(), bytes.fromhex("8001 0801 10e807" if with_gps else "8001 080a 1000"))
         return client, incoming, outgoing
 
     def test_subaru_phone_key_without_phone_channel(self):
@@ -707,7 +707,7 @@ class AndroidAutoTLS(unittest.TestCase):
         (self.root / "dashboard-1920x1080.h264").write_bytes(fixture)
         (self.root / "options.txt").write_text("max_resolution=0\n")
         path = self.root / "touch-v1-1920x1080-926x0-800x450.txt"
-        peer, incoming, outgoing = self.discover(False, True)
+        peer, incoming, outgoing = self.discover(False, True, with_gps=True)
         status = self.root / "video.sock.calibration"
 
         def send(message, ch=1, flags=11):
@@ -822,6 +822,23 @@ class AndroidAutoTLS(unittest.TestCase):
                 touch(52, 410)
                 for pressed in (1, 1, 0):
                     self.assertEqual(phone.recv(16), struct.pack("<BHH", pressed, 495, 410))
+            # GPS goes straight to the radio bridge. The adapter worker may be
+            # blocked on Bluetooth and its last movement marker already stale.
+            motion.touch()
+            os.utime(motion, (time.time() - 22,) * 2)
+            control(16)
+            self.assertEqual(ui.recv(32)[:2], bytes([192, 1]))
+            send("8003 0a07 1001 1802 30b817", ch=6)  # 3 m/s
+            self.assertEqual(phone.recv(32)[0], 0x27)
+            self.wait_for_event("AA_CALIBRATION state=moving saved=1", count=2)
+            self.assertTrue((self.root / "video.sock.moving").is_file())
+            control(16)
+            self.wait_for_event("AA_CALIBRATION state=moving saved=1", count=3)
+            send("8003 0a06 1001 1802 3064", ch=6)  # 0.1 m/s, parked drift
+            send("8004 0801 1001")
+            self.assertEqual({phone.recv(32)[0], phone.recv(32)[0]}, {0x10, 0x27})
+            send_phone()
+            self.assertFalse((self.root / "video.sock.moving").exists())
             control(18)
             self.wait_for_event("AA_CALIBRATION state=cleared saved=0")
             self.assertFalse(path.exists())

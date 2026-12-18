@@ -90,8 +90,11 @@ int main(void){
  snprintf(gps_path,sizeof gps_path,"%s.gps.json",bridge);
  FILE *gps=fopen(gps_path,"r");assert(gps&&fgets(fix,sizeof fix,gps));fclose(gps);
  assert(strstr(fix,"\"gps_utc\":1797553200,\"gps_age_s\":0,")&&strstr(fix,"\"ts\":"));
+ assert(radio_moving(sensor_gps_file_at));
+ assert(!radio_moving(sensor_gps_file_at+12000000ULL));
  /* Repeating the same fix must not reset its age. Advancing UTC does. */
- write_gps_status(488566000,-23522000,0,0,0,0,0,1797553200ULL,sensor_gps_file_at+301000000ULL);
+ write_gps_status(488566000,-23522000,0,0,12500,0,0,1797553200ULL,sensor_gps_file_at+301000000ULL);
+ assert(!radio_moving(sensor_gps_file_at));
  gps=fopen(gps_path,"r");assert(gps&&fgets(fix,sizeof fix,gps));fclose(gps);
  assert(strstr(fix,"\"gps_age_s\":301,"));
  write_gps_status(488566000,-23522000,0,0,0,0,0,1797553502ULL,sensor_gps_file_at+1000000ULL);

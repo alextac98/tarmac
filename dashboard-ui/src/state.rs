@@ -51,6 +51,7 @@ pub struct Telemetry {
 #[derive(Clone, Debug)]
 pub struct ObdHud {
     pub connected: bool,
+    pub simulated: bool,
     pub dpf_regen: bool,
     pub status: String,
     pub rpm: String,
@@ -264,6 +265,7 @@ pub struct DashboardController {
     preview_touch: recovery::PreviewTouch,
     pub(crate) pairing_socket: Option<UnixStream>,
     perf: RefCell<PerfTracker>,
+    simulated_perf: RefCell<PerfTracker>,
     alerts: RefCell<AlertMonitor>,
     pub dry_run: bool,
 }
@@ -301,6 +303,7 @@ impl DashboardController {
             preview_touch: recovery::PreviewTouch::default(),
             pairing_socket: None,
             perf: RefCell::new(PerfTracker::default()),
+            simulated_perf: RefCell::new(PerfTracker::default()),
             alerts: RefCell::new(AlertMonitor::default()),
             dry_run,
         }
@@ -521,8 +524,14 @@ impl DashboardController {
         }
     }
 
+    fn performance(&self, sample: &serde_json::Value) -> &RefCell<PerfTracker> {
+        if sample["transport"] == "sim" { &self.simulated_perf } else { &self.perf }
+    }
+
     pub fn reset_perf(&self) {
-        *self.perf.borrow_mut() = PerfTracker::default();
+        if let Some(sample) = self.snapshot() {
+            *self.performance(&sample).borrow_mut() = PerfTracker::default();
+        }
     }
 
     pub fn fuel_type(&self) -> String {
@@ -660,6 +669,7 @@ impl DashboardController {
         };
         ObdHud {
             connected,
+            simulated: sample["transport"] == "sim",
             dpf_regen,
             status,
             rpm: rpm_val
@@ -729,7 +739,7 @@ impl DashboardController {
         let json_g_lon = if connected { sample["g_lon"].as_f64() } else { None };
         let json_g_lat = if connected { sample["g_lat"].as_f64() } else { None };
 
-        let mut p = self.perf.borrow_mut();
+        let mut p = self.performance(sample).borrow_mut();
         let now = Instant::now();
         let spd = speed_val.unwrap_or(0.0).max(0.0);
 
@@ -772,7 +782,10 @@ impl DashboardController {
         }
 
         // Launch timers: 0-50 & 0-100 km/h
-        if spd <= 1.5 {
+        if speed_val.is_none() {
+            p.launch_armed = false;
+            p.launch_start = None;
+        } else if spd <= 1.5 {
             p.launch_armed = true;
             p.launch_start = None;
             p.run_0_50_done = false;
@@ -802,7 +815,10 @@ impl DashboardController {
         }
 
         // Reprise timer: 80-120 km/h
-        if spd <= 78.0 {
+        if speed_val.is_none() {
+            p.reprise_armed = false;
+            p.reprise_start = None;
+        } else if spd <= 78.0 {
             p.reprise_armed = true;
             p.reprise_start = None;
         } else if p.reprise_armed && p.reprise_start.is_none() && spd >= 80.0 && spd < 88.0 {
@@ -1084,7 +1100,9 @@ impl DashboardController {
         }
 
         let sample = self.snapshot().unwrap_or_default();
-        if sample["connected"] == true {
+        // Only vehicle telemetry drives automatic warnings. The explicit
+        // Test alert button still works in the simulator.
+        if sample["connected"] == true && sample["transport"] != "sim" {
             let dpf_regen = sample["dpf_regen_active"] == true;
             let coolant = sample["coolant_c"].as_f64();
             let batt = sample["battery_v"].as_f64();
@@ -1243,9 +1261,17 @@ impl DashboardController {
         self.snapshot().is_some_and(|s| s["connected"] == true)
     }
 
+    pub fn diagnostics_available(&self) -> bool {
+        self.snapshot().is_some_and(|s| s["connected"] == true && s["transport"] != "sim")
+    }
+
     pub fn leave_disconnected_obd(&mut self) {
-        if self.active_page == "perf" && !self.obd_connected() {
+        if self.active_page != "perf" { return; }
+        let sample = self.snapshot().unwrap_or_default();
+        if sample["connected"] != true {
             self.active_page = self.history.pop().unwrap_or_else(|| "home".into());
+        }
+        if sample["connected"] != true || sample["transport"] == "sim" {
             self.dtc_clear_armed = false;
             self.diag_feedback.clear();
         }
@@ -1823,6 +1849,28 @@ mod tests {
         assert_eq!(perf.instant_mpg, "23.5");
         assert_eq!(perf.avg_mpg, "29.4 mpg");
         assert_eq!(trip.distance, "10.0 mi");
+    }
+
+    #[test]
+    fn simulated_instruments_do_not_change_real_records_or_suppress_warnings() {
+        let bridge = std::env::temp_dir().join(format!("sim-{}", std::process::id()));
+        fs::create_dir(&bridge).unwrap();
+        let ctrl = DashboardController::new(Paths {
+            settings: bridge.clone(), bridge: bridge.clone(), ..Paths::default()
+        }, false);
+        let sample = bridge.join("obd.json");
+        fs::write(&sample, r#"{"connected":true,"speed_kmh":48}"#).unwrap();
+        assert_eq!(ctrl.vehicle_hud().1.vmax, "30 mph");
+        fs::write(&sample, r#"{"connected":true,"transport":"sim","speed_kmh":160,"coolant_c":106}"#).unwrap();
+        assert_eq!(ctrl.vehicle_hud().1.vmax, "99 mph");
+        assert_eq!(ctrl.poll_alert_flash().1, None);
+        assert!(!ctrl.diagnostics_available());
+        fs::write(&sample, r#"{"connected":true,"speed_kmh":0,"coolant_c":104}"#).unwrap();
+        let (alert, event) = ctrl.poll_alert_flash();
+        assert_eq!(event, Some(9));
+        assert!(alert.subtitle.contains("219 °F"));
+        assert_eq!(ctrl.vehicle_hud().1.vmax, "30 mph");
+        fs::remove_dir_all(bridge).unwrap();
     }
 
     #[test]

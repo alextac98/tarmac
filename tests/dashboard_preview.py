@@ -106,6 +106,14 @@ class BrowserPreviewTest(unittest.TestCase):
         marker.unlink()
         frame("perf")
         diagnostics = frame("perf", [656, 108])
+        armed = frame("perf", [657, 433])
+        self.assertNotEqual(armed, diagnostics)
+        data.write_text(json.dumps(dict(sample, transport="sim")))
+        simulated = frame("perf")
+        self.assertEqual(simulated, frame("perf", [657, 433]))  # No Mode 04 in simulation.
+        data.write_text(json.dumps(sample))
+        self.assertEqual(diagnostics, frame("perf"))
+        self.assertEqual(armed, frame("perf", [657, 433]))  # Requires a fresh confirmation.
         frame("home", [52, 43])
         self.assertNotEqual(diagnostics, frame("perf", [401, 435]))
         frame("perf", [656, 108])

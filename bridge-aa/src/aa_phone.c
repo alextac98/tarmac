@@ -1151,7 +1151,7 @@ static void update_night_mode(int night){
  session_trace("AA_NIGHT_MODE night=%d forwarded=%d",night,forwarded);
 }
 static uint64_t sensor_gps_file_at;
-static uint64_t sensor_gps_utc,sensor_gps_utc_at;
+static uint64_t sensor_gps_utc,sensor_gps_utc_at,gps_motion_until;
 static int32_t sensor_last_speed_e3=-1;
 /* Runtime markers for the dashboard. No identifiers or positions. */
 static char moving_path[4096],vehicle_moving_path[4096],resumable_path[4096];
@@ -1165,15 +1165,29 @@ static void dashboard_flag(const char *path,int *current,int enabled){
  }else if(unlink(path)&&errno!=ENOENT)return;
  *current=enabled;
 }
+/* Bluetooth discovery and ECU initialization can stall obd.json for
+ * tens of seconds. Guard setup from LocationData at the radio as well. */
+static int radio_moving(uint64_t now){
+ return sensor_last_speed_e3>0||now<gps_motion_until;
+}
+static void update_radio_motion(uint64_t now){
+ dashboard_flag(moving_path,&moving,radio_moving(now));
+}
 static void write_gps_status(int32_t lat_e7,int32_t lon_e7,int32_t alt_e2,int has_alt,int32_t speed_e3,int32_t bearing_e6,int has_bearing,uint64_t gps_utc,uint64_t now){
- if(sensor_gps_file_at&&now-sensor_gps_file_at<1000000ULL)return;
- sensor_gps_file_at=now;
  /* A radio may keep reporting the last fix after losing GPS. Preserve its
   * age separately from the file write time used for trip telemetry. */
  if(gps_utc!=sensor_gps_utc){
   sensor_gps_utc=gps_utc;
   sensor_gps_utc_at=now;
  }
+ /* Match the parked GPS threshold of 2 km/h. Repeated timestamps
+  * cannot extend an old fix. SpeedData remains independent. */
+ if(speed_e3>=0){
+  gps_motion_until=speed_e3*0.0036>=2.0?(gps_utc?sensor_gps_utc_at:now)+12000000ULL:0;
+  update_radio_motion(now);
+ }
+ if(sensor_gps_file_at&&now-sensor_gps_file_at<1000000ULL)return;
+ sensor_gps_file_at=now;
  const char *sock=getenv("AA_VIDEO_SOCKET");
  if(!sock||!*sock)return;
  char path[4096],tmp[4096];
@@ -1275,7 +1289,7 @@ static void parse_sensor_batch(const unsigned char *p,size_t n){
    }
    if(has_speed){
     sensor_last_speed_e3=speed_e3;
-    dashboard_flag(moving_path,&moving,speed_e3>0);
+    update_radio_motion(now_us());
     unsigned char report[6]={0x28,0,0,0,0,0};
     put_le32(report+1,(uint32_t)speed_e3);
     int forwarded=forward_input_report(report,sizeof report);
@@ -1674,7 +1688,7 @@ static void set_touch_map(enum touch_map mode,int trim,uint64_t deadline){
  * on the same schedule if the worker stops publishing snapshots. */
 static int vehicle_moving(void){
  struct stat st;
- return sensor_last_speed_e3>0||
+ return radio_moving(now_us())||
         (vehicle_moving_path[0]&&!stat(vehicle_moving_path,&st)&&difftime(time(NULL),st.st_mtime)<=12);
 }
 static void end_touch_trial(int keep){
@@ -2207,6 +2221,7 @@ int main(int argc,char **argv){
  uint64_t next_waiting=start+waiting_delay;
  int alert_flash_return=0;
  while(!stop&&(getenv("AA_AUTONOMOUS")||now_us()-start<(live_listener>=0?600000000ULL:120000000ULL))){
+  if(gps_motion_until&&now_us()>=gps_motion_until){gps_motion_until=0;update_radio_motion(now_us());}
   poll_live_disconnect();
   check_live_audio(now_us());
   if(phone_state)check_live_phone(now_us());
