@@ -1301,9 +1301,9 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
             }
         }
 
-        // Continuous background alert-flash check (works even while CarPlay is active!)
+        // Track performance and alerts independently of screen redraws.
         let alert_ctrl_ev = {
-            let (_, ev) = ctrl.borrow().poll_alert_flash();
+            let (_, ev) = ctrl.borrow().poll_vehicle();
             ev
         };
         if let Some(ev) = alert_ctrl_ev {
@@ -1634,7 +1634,7 @@ pub fn run_preview(logo_path: Option<&Path>) -> Result<(), String> {
                 c.leave_disconnected_obd();
                 c.update_break();
                 c.restrict_setup();
-                let _ = c.poll_alert_flash();
+                let _ = c.poll_vehicle();
                 sync_ui(&w, &c, w.get_waiting_mode());
             }
         },

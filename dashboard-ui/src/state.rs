@@ -1,7 +1,7 @@
 //! Dashboard settings persistence, live vehicle/Pi telemetry, and CarPlay lifecycle control.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
@@ -264,6 +264,7 @@ pub struct DashboardController {
     control_sock: Option<UnixDatagram>,
     preview_touch: recovery::PreviewTouch,
     pub(crate) pairing_socket: Option<UnixStream>,
+    last_obd_sample: Cell<Option<(u64, i64, i64)>>,
     perf: RefCell<PerfTracker>,
     simulated_perf: RefCell<PerfTracker>,
     alerts: RefCell<AlertMonitor>,
@@ -302,6 +303,7 @@ impl DashboardController {
             control_sock,
             preview_touch: recovery::PreviewTouch::default(),
             pairing_socket: None,
+            last_obd_sample: Cell::new(None),
             perf: RefCell::new(PerfTracker::default()),
             simulated_perf: RefCell::new(PerfTracker::default()),
             alerts: RefCell::new(AlertMonitor::default()),
@@ -425,16 +427,33 @@ impl DashboardController {
         }
     }
 
-    fn fresh_snapshot(&self) -> Option<String> {
-        let path = self.paths.bridge.join("obd.json");
-        if fs::metadata(&path).ok()?.modified().ok()?.elapsed().ok()? > Duration::from_secs(12) {
+    fn read_snapshot(&self) -> Option<(fs::Metadata, serde_json::Value)> {
+        // The worker replaces obd.json atomically. Read the timestamp and
+        // values from the same open file even if the next sample arrives.
+        let file = fs::File::open(self.paths.bridge.join("obd.json")).ok()?;
+        let meta = file.metadata().ok()?;
+        if meta.modified().ok()?.elapsed().ok()? > Duration::from_secs(12) {
             return None;
         }
-        fs::read_to_string(path).ok()
+        let sample = serde_json::from_str(&std::io::read_to_string(file).ok()?).ok()?;
+        Some((meta, sample))
     }
 
     fn snapshot(&self) -> Option<serde_json::Value> {
-        serde_json::from_str(&self.fresh_snapshot()?).ok()
+        self.read_snapshot().map(|(_, sample)| sample)
+    }
+
+    // Background polling and a UI refresh can see the same reading. Advance
+    // timers and smooth G-force just once, even when Home never repaints.
+    fn performance_sample(&self) -> serde_json::Value {
+        let (key, sample) = match self.read_snapshot() {
+            Some((m, sample)) => (Some((m.ino(), m.mtime(), m.mtime_nsec())), sample),
+            None => (None, serde_json::Value::Null),
+        };
+        if self.last_obd_sample.replace(key) != key {
+            self.record_performance(&sample);
+        }
+        sample
     }
 
     pub fn gps_available(&self) -> bool {
@@ -610,7 +629,7 @@ impl DashboardController {
     // snapshot while a frame is being prepared. Only top-level PIDs drive
     // the dials, even if the file also has GPS speed and trip statistics.
     pub fn vehicle_hud(&self) -> (ObdHud, PerfHud) {
-        let sample = self.snapshot().unwrap_or_default();
+        let sample = self.performance_sample();
         let codes = extract_dtc_codes(&sample);
         let fuel_type = self.fuel_type();
         (
@@ -724,18 +743,9 @@ impl DashboardController {
         }
     }
 
-    fn perf_hud(&self, sample: &serde_json::Value, ft: String, codes: Vec<String>) -> PerfHud {
+    fn record_performance(&self, sample: &serde_json::Value) {
         let connected = sample["connected"] == true;
-        let rpm_val = if connected { sample["rpm"].as_f64() } else { None };
         let speed_val = if connected { sample["speed_kmh"].as_f64() } else { None };
-        let hp_val = if connected { sample["power_hp"].as_f64() } else { None };
-        let nm_val = if connected { sample["torque_nm"].as_f64() } else { None };
-        let pedal_val = if connected {
-            sample["pedal_pct"].as_f64().or_else(|| sample["throttle_pct"].as_f64())
-        } else {
-            None
-        };
-        let coolant_val = if connected { sample["coolant_c"].as_f64() } else { None };
         let json_g_lon = if connected { sample["g_lon"].as_f64() } else { None };
         let json_g_lat = if connected { sample["g_lat"].as_f64() } else { None };
 
@@ -773,7 +783,7 @@ impl DashboardController {
         p.last_sample_at = speed_val.map(|_| now);
         p.last_speed_kmh = spd;
 
-        let g_total = (p.smooth_g_lon * p.smooth_g_lon + p.smooth_g_lat * p.smooth_g_lat).sqrt();
+        let g_total = p.smooth_g_lon.hypot(p.smooth_g_lat);
         if g_total > p.g_peak {
             p.g_peak = g_total;
         }
@@ -836,7 +846,24 @@ impl DashboardController {
                 p.reprise_armed = false;
             }
         }
+    }
 
+    fn perf_hud(&self, sample: &serde_json::Value, ft: String, codes: Vec<String>) -> PerfHud {
+        let connected = sample["connected"] == true;
+        let rpm_val = if connected { sample["rpm"].as_f64() } else { None };
+        let speed_val = if connected { sample["speed_kmh"].as_f64() } else { None };
+        let hp_val = if connected { sample["power_hp"].as_f64() } else { None };
+        let nm_val = if connected { sample["torque_nm"].as_f64() } else { None };
+        let pedal_val = if connected {
+            sample["pedal_pct"].as_f64().or_else(|| sample["throttle_pct"].as_f64())
+        } else {
+            None
+        };
+        let coolant_val = if connected { sample["coolant_c"].as_f64() } else { None };
+        let p = self.performance(sample).borrow();
+        let now = Instant::now();
+        let spd = speed_val.unwrap_or(0.0).max(0.0);
+        let g_total = p.smooth_g_lon.hypot(p.smooth_g_lat);
         let launch_el = p.launch_start.map(|t0| now.saturating_duration_since(t0).as_secs_f64());
         let reprise_el = p.reprise_start.map(|t0| now.saturating_duration_since(t0).as_secs_f64());
 
@@ -921,7 +948,7 @@ impl DashboardController {
             g_lon: p.smooth_g_lon as f32,
             g_lat: p.smooth_g_lat as f32,
             g_total: g_total as f32,
-            g_total_text: if speed_val.is_some() || json_g_lon.is_some() || json_g_lat.is_some() {
+            g_total_text: if connected && (speed_val.is_some() || sample["g_lon"].is_number() || sample["g_lat"].is_number()) {
                 format!("{g_total:.2} g")
             } else {
                 "—".into()
@@ -1063,9 +1090,10 @@ impl DashboardController {
         wifi_payload(&ssid, &pass)
     }
 
-    /// Evaluates live OBD telemetry for critical CarPlay alert flashes (4.5 s overlay).
+    /// Track vehicle records and check alerts even while CarPlay is active.
     /// Returns `(current_flash, optional_aa_control_event: Some(9)=SHOW or Some(10)=HIDE)`.
-    pub fn poll_alert_flash(&self) -> (AlertFlash, Option<u8>) {
+    pub fn poll_vehicle(&self) -> (AlertFlash, Option<u8>) {
+        let sample = self.performance_sample();
         let mut am = self.alerts.borrow_mut();
         let now = Instant::now();
         let mut ctrl_event: Option<u8> = None;
@@ -1099,7 +1127,6 @@ impl DashboardController {
             return (flash, Some(9));
         }
 
-        let sample = self.snapshot().unwrap_or_default();
         // Only vehicle telemetry drives automatic warnings. The explicit
         // Test alert button still works in the simulator.
         if sample["connected"] == true && sample["transport"] != "sim" {
@@ -1852,6 +1879,34 @@ mod tests {
     }
 
     #[test]
+    fn home_tracks_each_sample_once_without_a_repaint_or_a_trip() {
+        let bridge = std::env::temp_dir().join(format!("home-records-{}", std::process::id()));
+        fs::create_dir(&bridge).unwrap();
+        fs::write(bridge.join("private-drive"), "").unwrap();
+        let ctrl = DashboardController::new(Paths {
+            settings: bridge.clone(), bridge: bridge.clone(), ..Paths::default()
+        }, false);
+        let publish = |speed, force| {
+            let json = serde_json::json!({"connected": true, "speed_kmh": speed, "g_lon": force});
+            atomic_write(&bridge.join("obd.json"), json.to_string().as_bytes(), false).unwrap();
+            assert_eq!(ctrl.poll_vehicle().1, None);
+        };
+        publish(0, 0.0);
+        publish(5, 0.0);
+        assert!(ctrl.perf.borrow().launch_start.is_some());
+        ctrl.perf.borrow_mut().launch_start = Some(Instant::now() - Duration::from_secs(4));
+        publish(144, 0.8);
+        assert_eq!(ctrl.poll_vehicle().1, None); // still the same sample
+        publish(0, 0.0);
+        let records = ctrl.vehicle_hud().1;
+        assert_eq!(records.vmax, "89 mph");
+        assert_eq!(records.g_peak_text, "0.60 g");
+        assert!(ctrl.perf.borrow().best_0_100.is_some());
+        assert!(!ctrl.trip_hud().active);
+        fs::remove_dir_all(bridge).unwrap();
+    }
+
+    #[test]
     fn simulated_instruments_do_not_change_real_records_or_suppress_warnings() {
         let bridge = std::env::temp_dir().join(format!("sim-{}", std::process::id()));
         fs::create_dir(&bridge).unwrap();
@@ -1863,10 +1918,10 @@ mod tests {
         assert_eq!(ctrl.vehicle_hud().1.vmax, "30 mph");
         fs::write(&sample, r#"{"connected":true,"transport":"sim","speed_kmh":160,"coolant_c":106}"#).unwrap();
         assert_eq!(ctrl.vehicle_hud().1.vmax, "99 mph");
-        assert_eq!(ctrl.poll_alert_flash().1, None);
+        assert_eq!(ctrl.poll_vehicle().1, None);
         assert!(!ctrl.diagnostics_available());
         fs::write(&sample, r#"{"connected":true,"speed_kmh":0,"coolant_c":104}"#).unwrap();
-        let (alert, event) = ctrl.poll_alert_flash();
+        let (alert, event) = ctrl.poll_vehicle();
         assert_eq!(event, Some(9));
         assert!(alert.subtitle.contains("219 °F"));
         assert_eq!(ctrl.vehicle_hud().1.vmax, "30 mph");

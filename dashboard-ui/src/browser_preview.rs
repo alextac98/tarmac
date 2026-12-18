@@ -84,7 +84,7 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         c.leave_disconnected_obd();
         c.update_break();
         c.restrict_setup();
-        c.poll_alert_flash();
+        c.poll_vehicle();
         let display = preview_display(dir)?;
         c.display = display;
         let logo_mtime = fs::metadata(dir.join("logo.png")).and_then(|m| m.modified()).ok();

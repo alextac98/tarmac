@@ -131,7 +131,9 @@ fuel, coolant and battery voltage. If oil temperature is unavailable,
 
 While moving, the dials stay visible and the tabs give way to the trip
 summary and clock. While parked, **Records** has peak speed and G-force,
-acceleration times, the engine type selector and performance reset.
+acceleration times, the engine type selector and performance reset. These
+records update in memory even during Private drive. They clear when you
+reset performance or restart Tarmac.
 
 **Control what gets saved.** Choose **This trip → Private drive** before
 moving to pause new trip recording until you resume it or restart the Pi.

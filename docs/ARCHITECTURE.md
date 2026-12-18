@@ -145,6 +145,9 @@ upload remains in `logo.png` across preset changes. A new upload clears
 the preset and becomes active. CarPlay receives three scaled PNGs on reconnect.
 
 The settings worker can update `obd.json` from GPS without an OBD adapter.
+The dashboard tracks performance and checks alerts in the background,
+including while Home is unchanged or CarPlay is visible. The file's inode
+and modification time identify a reading so a redraw cannot count it twice.
 **This trip** uses a recent active summary. Both gauge shortcuts open the
 live dials. The speedometer uses the top-level OBD speed in the same sample
 as the tachometer. Three consecutive missed speed or RPM readings clear
