@@ -90,21 +90,27 @@ latency plus 500 ms and at most 512 blocks of up to 20 ms each. At startup
 the target is 60 ms plus observed jitter, limited to the negotiated latency.
 A shallow queue can wait up to 40 ms past the first deadline for more
 samples. This limit also lets short clips drain. During playback a Tokio
-task wakes on deadlines, new data and socket writability. It sends up to
-40–120 ms ahead according to arrival jitter, capped at the negotiated
-latency. Changing this lead leaves the presentation times intact.
+task wakes on deadlines, new data and socket writability. After the first
+packet, it sends up to 250 ms ahead, capped at the negotiated latency.
+This lets the radio play through short USB stalls without adding another
+startup delay. The radio's acknowledgement window limits delivery.
 
 The clock tracks the earliest arrival error in five-second windows and
-limits corrections to 250 ppm. Blocks at least 80 ms overdue expire.
-A catch-up burst keeps its original timestamps. A rewind, a two-second
-break or 100 ms of continuously expired incoming samples starts a fresh
-buffer. These are local estimates. Neither process has a measurement of
-when the Subaru emits sound.
+limits drift corrections to 250 ppm. If the first packets were delayed,
+two consecutive arrivals over 40 ms early trigger a faster correction.
+Playback skips blocks that would overlap time already sent to the radio.
+Blocks at least 80 ms overdue expire. The clock stays in place while
+late packets catch up. A rewind, a two-second break or 100 ms of expired
+input without progress starts a fresh buffer. Long gaps advance the
+timeline in one read so playback can restart on actual audio. These are
+local estimates. Neither process can measure when the Subaru emits sound.
 
 Each `video.sock.media` datagram has a one-byte kind, a big-endian u32
 stream ID and a big-endian u64 CLOCK_MONOTONIC timestamp in microseconds.
 Prepare (0) requests focus after the first samples arrive. Data (1) carries
 PCM16 stereo after the 13-byte header. Stop (2) ends the matching stream.
+TEARDOWN cancels unsent samples so a call can take over immediately.
+An idle radio sink can restart on fresh data from the same phone stream.
 The bridge subtracts its Android Auto session start from the timestamp
 and strips the header. It obeys the radio's acknowledgement window.
 An acknowledgement confirms transport progress only.

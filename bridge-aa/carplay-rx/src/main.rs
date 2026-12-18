@@ -66,15 +66,22 @@ impl catplay_carplay::audio::AudioPlayer for Audio {
   if let Some(ring)=&mut self.ring {
    // CatPlay advances this position from RTP timestamps, including missed
    // frames. It is independent of the time our socket write succeeds.
-   let mut input_frame=(ring.stat().consumed/self.channels) as u64;
+   let stat=ring.stat();
+   let mut input_frame=(stat.consumed/self.channels) as u64;
    first_frame=pcm::output_frame(input_frame,self.rate);
-   for segment in ring.iter_segments(16384,false){
+   // A gap can span the entire ring. Consume its logical length once so
+   // the fresh audio after it is available in this callback.
+   let timed=matches!(self.route,AudioRoute::Media(_));
+   let read=if timed {stat.readable}else{16384};
+   for segment in ring.iter_segments(read,false){
     input_frame+=(segment.len()/self.channels) as u64;
     let samples=match segment {
      RingSegment::Data(samples)=>samples,
      RingSegment::Gap(count)|RingSegment::Overflow(count)=>{
       // Preserve brief holes in the RTP timeline without accumulating long outages.
-      let frames=(count/self.channels).min(self.rate as usize/20);
+      let missing=count/self.channels;
+      // Never restart playout on synthetic silence after a long break.
+      let frames=if timed&&missing>self.rate as usize/2 {0}else{missing.min(self.rate as usize/20)};
       let silence=if let Some(voice)=&mut self.voice {
        voice.gap(frames)
       }else{
@@ -1188,6 +1195,38 @@ mod audio_gap_tests {
   for _ in 0..200 {audio.enqueue(&[42;352*4]);}
   assert!(audio.dropped>0 && audio.pending.len()==16);
   assert!(audio.pending.iter().all(|b|b.len()<=PCM_PACKET_BYTES && b.len()%4==0));
+ }
+
+ #[tokio::test]
+ async fn long_rtp_hole_restarts_at_the_first_real_sample_in_one_callback() {
+  // Cover both a gap that fits in the ring and one split across an
+  // overflow and the ring's gap bitmap. No later callback may be needed.
+  for (capacity,frames) in [(262144,352),(131072,1024)] {
+   let (socket,peer)=std::os::unix::net::UnixDatagram::pair().unwrap();
+   socket.set_nonblocking(true).unwrap();
+   peer.set_nonblocking(true).unwrap();
+   let peer=tokio::net::UnixDatagram::from_std(peer).unwrap();
+   let (mut input,ring)=RingBuffer::<i16>::spsc(capacity);
+   let route=AudioRoute::Media(pcm::Player::new(&socket,Duration::from_millis(250)).unwrap());
+   let mut audio=Audio{socket,ring:Some(ring),rate:48000,channels:2,out_rate:48000,out_channels:2,phase:0,
+    previous:[0,0],voice:None,route,pending:Default::default(),pcm_buf:Vec::new(),dropped:0,gaps:0,last_pcm:None};
+   input.write(&[1;1920]);
+   audio.on_event(AudioPlayerEvent::AddedDataToRing);
+   input.advance_timeline(2*48000*2);
+   input.write(&vec![2;frames*2]);
+   audio.on_event(AudioPlayerEvent::AddedDataToRing);
+   assert_eq!(audio.ring.as_mut().unwrap().stat().readable,0);
+   audio.on_event(AudioPlayerEvent::Start);
+   let mut buf=[0;4096];
+   tokio::time::timeout(Duration::from_secs(1),async {
+    assert_eq!(peer.recv(&mut buf).await.unwrap(),13);
+    assert_eq!(buf[0],0);
+    let n=peer.recv(&mut buf).await.unwrap();
+    assert_eq!(n,13+4*frames.min(960));
+    assert_eq!(buf[0],1);
+    assert!(buf[13..n].chunks_exact(2).all(|v|v==[2,0]));
+   }).await.unwrap();
+  }
  }
 
  #[tokio::test]

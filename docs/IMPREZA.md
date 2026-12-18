@@ -370,6 +370,11 @@ silent. Compare these events around that time.
 - `CP_AUDIO_REBUFFER` marks a break in the source timeline. An
   `AUDIO_STOP reason=focus_lost` means the radio withdrew permission.
   `AUDIO_CLOCK_RESYNC` applies to the legacy raw path.
+- If audio goes silent, check for repeated `CP_AUDIO_DROP` events after
+  `CP_AUDIO_REBUFFER` with `queued_ms` stuck near `requested_ms` plus 500.
+  For persistent lag, check whether `CP_AUDIO_PLAYOUT` shows much more
+  queued audio than the phone requested. Include the report with the
+  approximate time of the skip.
 
 A consistent offset across runs is a candidate for
 [output latency calibration](ARCHITECTURE.md#carplay-media-timing).

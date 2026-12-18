@@ -230,6 +230,35 @@ int main(void){
  before=out_n;audio_pump(boot+5550000,origin);assert(out_n==before);
  playback_role(0);audio_pump(boot+5600000,origin);
  assert(media_clock.stream==3&&timestamp(out_n-1)==12600000);
+ /* With the one-block window full, more than one batch can go stale
+  * before the ACK timeout. The same phone stream must restart the sink. */
+ for(int i=1;i<=11;i++)media_packet(MEDIA_DATA,3,boot+5600000+i*20000);
+ audio_pump(boot+7600001,origin);
+ assert(!audio_streaming&&media_clock.stream==3);
+ media_packet(MEDIA_DATA,3,boot+7620000);audio_pump(boot+7620000,origin);
+ assert(audio_streaming&&timestamp(out_n-1)==14620000);
+ /* A focus change races the end of one stream and the next setup.
+  * Drop the queued PCM, preserving only the new stream's identity. */
+ media_packet(MEDIA_STOP,3,0);media_packet(MEDIA_PREPARE,4,boot+7700000);
+ media_packet(MEDIA_DATA,4,boot+7700000);
+ audio_on_focus_at(3,boot+7650000);audio_on_focus_at(1,boot+7680000);
+ audio_pump(boot+7700000,origin);
+ assert(!audio_streaming&&media_clock.stream==4);
+ media_packet(MEDIA_DATA,4,boot+7720000);audio_pump(boot+7720000,origin);
+ assert(audio_streaming&&timestamp(out_n-1)==14720000);
+ /* Teardown and a new PREPARE during shared guidance cannot stop the
+  * prompt or force its next packet to wait a full raw pre-roll. */
+ audio_on_ack((unsigned char[]){16,1},2);
+ play(1);audio_pump(boot+7740000,origin);
+ audio_on_ack((unsigned char[]){16,1},2);before=out_n;
+ media_packet(MEDIA_STOP,4,0);audio_pump(boot+7745000,origin);
+ assert(audio_streaming&&!media_clock.stream&&out_n==before);
+ media_packet(MEDIA_PREPARE,5,boot+7780000);audio_pump(boot+7750000,origin);
+ play(1);audio_pump(boot+7760000,origin);
+ assert(out_n==before+1&&!audio_prime_until&&timestamp(out_n-1)==14760000);
+ audio_on_ack((unsigned char[]){16,1},2);
+ media_packet(MEDIA_DATA,5,boot+7780000);audio_pump(boot+7780000,origin);
+ assert(timestamp(out_n-1)==14780000&&!media_clock.raw_until);
  stop_live_audio();assert(!media_clock.stream&&!media_clock.wait_until);
  close(media_fd);close(media_peer);
  puts("Audio flow: CONFIG window 4096, focus before START, new session per stream, STOP on silence and focus loss, release after 15 s: PASS");

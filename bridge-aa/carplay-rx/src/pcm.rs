@@ -18,6 +18,7 @@ const DATA: u8 = 1;
 const STOP: u8 = 2;
 const IDLE_US: u64 = 2_000_000;
 const MAX_LATE_US: u64 = 80_000;
+const MAX_LEAD_US: u64 = 250_000;
 const BLOCK_FRAMES: usize = 960; // 20 ms at the fixed 48 kHz stereo output
 const MAX_BLOCKS: usize = 512;
 
@@ -69,7 +70,8 @@ struct Clock {
     window: u64,
     earliest: i64,
     correction: i64,
-    late_since: Option<u64>,
+    late_since: Option<(u64, u64)>,
+    early: u8,
 }
 
 impl Clock {
@@ -84,6 +86,7 @@ impl Clock {
             earliest: i64::MAX,
             correction: 0,
             late_since: None,
+            early: 0,
         }
     }
     fn at(&self, frame: u64) -> u64 {
@@ -102,10 +105,36 @@ impl Clock {
         // A transient outage is followed by a catch-up burst. If *new*
         // samples keep arriving already expired at the normal rate, the
         // source actually stopped advancing. Avoid muting until teardown.
-        if now > self.at(frame) + MAX_LATE_US {
-            return now - *self.late_since.get_or_insert(now) >= 100_000;
+        let due = self.at(frame);
+        if now > due + MAX_LATE_US {
+            self.early = 0;
+            let late = now - due;
+            let (since, initial) = *self.late_since.get_or_insert((now, late));
+            if late + 10_000 < initial {
+                // A backlog can take multiple callbacks to drain. Keep
+                // the original timeline while the sender is catching up.
+                self.late_since = Some((now, late));
+            } else if now - since >= 100_000 {
+                return true;
+            }
+            return false;
         }
         self.late_since = None;
+        // The first packet can itself be delayed. Two arrivals more than
+        // 40 ms early show a bad initial anchor, not ordinary clock drift.
+        // Follow the leading edge of the burst until it stops advancing.
+        let ahead = due.saturating_sub(now + latency);
+        if ahead > 40_000 || (self.early == 2 && ahead > 0) {
+            self.early = (self.early + 1).min(2);
+            if self.early == 2 {
+                self.due = self.due.saturating_sub(ahead);
+                self.window = now;
+                self.earliest = i64::MAX;
+                self.correction = 0;
+            }
+            return false;
+        }
+        self.early = 0;
         // Use the earliest arrival in each five-second window so a delayed
         // packet cannot reset the clock. Limit corrections to 250 ppm.
         let error = (now + latency) as i64 - self.at(frame) as i64;
@@ -140,6 +169,8 @@ struct Queue {
     started: bool,
     paused: Option<u64>,
     playing: bool,
+    // Do not replay time that has already been committed to the radio.
+    committed_until: u64,
     dropped: u64,
 }
 
@@ -154,11 +185,20 @@ impl Queue {
             started: false,
             paused: None,
             playing: false,
+            committed_until: 0,
             dropped: 0,
         }
     }
     fn pop(&mut self, lost: bool) {
-        self.frames -= self.blocks.pop_front().unwrap().frames();
+        let block = self.blocks.pop_front().unwrap();
+        self.frames -= block.frames();
+        if !lost {
+            self.committed_until = self
+                .clock
+                .as_ref()
+                .unwrap()
+                .at(block.frame + block.frames());
+        }
         if lost {
             self.dropped += 1;
             if self.dropped.is_power_of_two() {
@@ -191,6 +231,7 @@ impl Queue {
             self.blocks.clear();
             self.frames = 0;
             self.clock = Some(Clock::new(frame, self.paused.unwrap_or(now), self.latency));
+            self.committed_until = self.clock.as_ref().unwrap().due;
             self.prepare = true;
             self.playing = false;
         }
@@ -224,6 +265,7 @@ impl Queue {
                     clock.window = now;
                     clock.earliest = i64::MAX;
                     clock.late_since = None;
+                    clock.early = 0;
                     self.prepare = true;
                     self.playing = false;
                 }
@@ -252,7 +294,9 @@ impl Queue {
             let due = clock.at(block.frame);
             // Never slide the whole stream to replay a backlog after a
             // genuine outage. Keep recoverable late packets in order.
-            if now >= due + MAX_LATE_US {
+            // Allow rounding and oscillator drift, but skip any overlap
+            // caused by correcting a delayed first packet.
+            if now >= due + MAX_LATE_US || due + 1_000 < self.committed_until {
                 self.pop(true);
                 continue;
             }
@@ -266,10 +310,9 @@ impl Queue {
                     due
                 }
             } else {
-                // Vary how much of the reserve is delivered to AA, never
-                // the presentation time. One short burst primes the radio.
-                let lead = (40_000 + clock.jitter).min(120_000).min(self.latency);
-                due.saturating_sub(lead)
+                // Once started, share the negotiated reserve with the radio
+                // so a USB or ACK stall can be absorbed there too.
+                due.saturating_sub(MAX_LEAD_US.min(self.latency))
             };
             return if wake > now {
                 Action::Sleep(wake - now)
@@ -315,10 +358,21 @@ impl Player {
     pub fn stop(&self, socket: &std::os::unix::net::UnixDatagram) {
         self.task.abort();
         let mut q = self.state.queue.lock().unwrap();
+        // TEARDOWN can switch directly to a call. Cancel unsent media,
+        // then let the matching STOP follow any samples already in flight.
         q.blocks.clear();
         q.frames = 0;
         q.prepare = false;
-        let _ = socket.send(&header(STOP, self.state.stream, 0));
+        let stop = header(STOP, self.state.stream, 0);
+        if let Err(e) = socket.send(&stop)
+            && e.kind() == io::ErrorKind::WouldBlock
+            && let Ok(tx) = socket.try_clone().and_then(UnixDatagram::from_std)
+        {
+            tokio::spawn(async move {
+                // The bridge also stops an idle sink after two seconds.
+                let _ = tokio::time::timeout(Duration::from_micros(IDLE_US), tx.send(&stop)).await;
+            });
+        }
     }
 }
 
@@ -346,7 +400,7 @@ async fn pump(state: Arc<Shared>, socket: UnixDatagram) {
                 let mut q = state.queue.lock().unwrap();
                 let result = match q.action(now_us()) {
                     Action::Prepare => {
-                        let due = q.clock.as_ref().unwrap().due;
+                        let due = q.clock.as_ref().unwrap().due.max(q.committed_until);
                         socket
                             .try_send(&header(PREPARE, state.stream, due))
                             .map(|_| q.prepare = false)
@@ -445,7 +499,7 @@ mod tests {
                     Action::Prepare => q.prepare = false,
                     Action::Play(due) => {
                         out.push((q.blocks[0].frame / FRAME, due));
-                        assert!(due <= now + 120_000);
+                        assert!(due <= now + MAX_LEAD_US.min(latency * 1000));
                         assert!(now <= due + MAX_LATE_US);
                         q.playing = true;
                         q.pop(false);
@@ -484,6 +538,84 @@ mod tests {
                 assert_eq!(ts, latency * 1000 + i * 20_000);
             }
         }
+    }
+
+    #[test]
+    fn delayed_first_packet_and_gradual_catch_up_do_not_lock_in_lag() {
+        for (stall_at, stall, pace) in [
+            (0, 200, 0),
+            (0, 600, 0),
+            (700, 600, 6),
+            (700, 900, 6),
+            (700, 2500, 0),
+            (700, 2500, 6),
+        ] {
+            let mut q = Queue::new(Duration::from_millis(250));
+            let mut input = 0;
+            let mut played = Vec::new();
+            for ms in 0..=6000 {
+                let now = ms * 1000;
+                while input < 275 {
+                    let mut at = input * 20;
+                    if at >= stall_at {
+                        // After an outage release one queued packet every
+                        // 'pace' milliseconds until the backlog is gone.
+                        at = at.max(stall_at + stall + (at - stall_at) / 20 * pace);
+                    }
+                    if at > ms {
+                        break;
+                    }
+                    q.push(input * FRAME, &PCM, now);
+                    input += 1;
+                }
+                if ms == 250 + if stall_at == 0 { stall } else { 0 } {
+                    q.event(AudioPlayerEvent::Start, now);
+                }
+                loop {
+                    match q.action(now) {
+                        Action::Prepare => q.prepare = false,
+                        Action::Play(due) => {
+                            played.push((q.blocks[0].frame / FRAME, due));
+                            q.playing = true;
+                            q.pop(false);
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            assert!(played.windows(2).all(|p| p[0].1 < p[1].1));
+            assert!(played.len() >= 20);
+            for (i, &(packet, due)) in played.iter().rev().take(20).enumerate() {
+                assert_eq!(packet, 274 - i as u64);
+                assert!(
+                    due.abs_diff(packet * 20_000 + 250_000) < 1_000,
+                    "{stall_at} {stall} {pace}: {packet} {due}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn radio_can_play_through_a_180_ms_ack_stall_after_priming() {
+        let mut q = Queue::new(Duration::from_millis(250));
+        for i in 0..=12 {
+            q.push(i * FRAME, &PCM, i * 20_000);
+        }
+        q.prepare = false;
+        q.event(AudioPlayerEvent::Start, 250_000);
+        assert_eq!(q.action(249_999), Action::Sleep(1));
+        for i in 0..=12 {
+            assert_eq!(q.action(250_000), Action::Play(250_000 + i * 20_000));
+            q.playing = true;
+            q.pop(false);
+        }
+        assert!(q.committed_until >= 250_000 + 180_000);
+        // No writable socket for another 180 ms.
+        for i in 13..=21 {
+            q.push(i * FRAME, &PCM, i * 20_000);
+        }
+        assert_eq!(q.action(430_000), Action::Play(510_000));
+        assert_eq!(q.dropped, 0);
     }
 
     #[test]
@@ -561,5 +693,31 @@ mod tests {
         .await
         .unwrap();
         player.stop(&tx);
+    }
+
+    #[tokio::test]
+    async fn teardown_retries_stop_after_a_full_socket_drains() {
+        let (tx, rx) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        tx.set_nonblocking(true).unwrap();
+        rx.set_nonblocking(true).unwrap();
+        let mut queued = 0;
+        while tx.send(&PCM).is_ok() {
+            queued += 1;
+        }
+        let player = Player::new(&tx, Duration::from_millis(250)).unwrap();
+        let expected = header(STOP, player.state.stream, 0);
+        player.stop(&tx);
+        drop(player);
+        let mut buf = [0; HEADER];
+        for _ in 0..queued {
+            rx.recv(&mut buf).unwrap();
+        }
+        let rx = UnixDatagram::from_std(rx).unwrap();
+        let n = tokio::time::timeout(Duration::from_secs(1), rx.recv(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(n, HEADER);
+        assert_eq!(buf, expected);
     }
 }

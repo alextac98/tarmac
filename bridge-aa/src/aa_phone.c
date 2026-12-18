@@ -274,6 +274,7 @@ static int playback_fd(void){return audio_call?call_fd:audio_fd;}
 static unsigned source_codec,source_hz,source_channels;
 static uint64_t audio_full_at,audio_stats_at,audio_pump_at,audio_pump_gap_max,audio_gap_logged_at;
 static int media_fd=-1;
+enum { MEDIA_PREPARE=0, MEDIA_DATA=1, MEDIA_STOP=2, MEDIA_HEADER=13, MEDIA_MAX_LEAD_US=275000 };
 static struct media_clock {
  uint32_t stream;
  uint64_t prepared,granted,wait_until,last_due,raw_until;
@@ -596,12 +597,12 @@ static int find_guidance_audio(const unsigned char *p,size_t n){
  }
  return -1;
 }
-static void audio_start(uint64_t now,uint64_t start){
+static void audio_start(uint64_t now,uint64_t start,int timed){
  unsigned char begin[8]={8};size_t n=1;unsigned id=++audio_session;
  do{begin[n++]=(unsigned char)((id&127)|(id>=128?128:0));id>>=7;}while(id);begin[n++]=16;begin[n++]=0;
  send_msg(audio_channel,11,0x8001,begin,n);audio_streaming=1;audio_unacked=0;audio_epoch=now-start;audio_samples=0;audio_prime_until=0;audio_paused_by_focus=0;
  if(!audio_call)media_status_update(2);
- uint64_t prepared=media_clock.prepared;
+ uint64_t prepared=timed?media_clock.prepared:0;
  session_trace("AUDIO_START session=%u discarded=%u call=%d preroll_ms=%u timed=%d waited_ms=%llu focus_ms=%llu",audio_session,audio_discarded,audio_call,prepared?0:playback_preroll()/1000,prepared!=0,
   (unsigned long long)(prepared?(now-prepared)/1000:0),
   (unsigned long long)(prepared&&media_clock.granted>prepared?(media_clock.granted-prepared)/1000:0));
@@ -638,19 +639,37 @@ static void source_format(const unsigned char *p){
  source_codec=p[1];source_channels=p[2];source_hz=hz;
 }
 static int forward_input_report(const unsigned char *report,size_t len);
-/* Drop pending blocks on loss. A new gain can resume the same stream
- * without another SETUP, even if the radio denied the original request. */
-static void media_lose_focus(const char *why){
+static uint32_t media_header(const unsigned char *packet,ssize_t n,uint64_t *due){
+ if(n<MEDIA_HEADER)return 0;
+ uint32_t stream;
+ memcpy(&stream,packet+1,4);
+ *due=0;
+ for(int k=5;k<MEDIA_HEADER;k++)*due=(*due<<8)|packet[k];
+ return ntohl(stream);
+}
+/* Stopping the AA sink does not end the phone's stream. On focus loss,
+ * discard queued samples but follow any concurrent teardown and setup. */
+static void media_suspend(const char *why,int drain){
  uint32_t stream=media_clock.stream;
  audio_stop(why);
- if(!audio_call)discard_pcm(media_fd);
+ if(drain&&!audio_call&&media_fd>=0){
+  unsigned char packet[MEDIA_HEADER];
+  ssize_t n;
+  while((n=recv(media_fd,packet,sizeof packet,MSG_DONTWAIT|MSG_TRUNC))>=0){
+   uint64_t due;
+   uint32_t id=media_header(packet,n,&due);
+   if(id&&n==MEDIA_HEADER&&packet[0]==MEDIA_PREPARE)stream=id;
+   else if(id==stream&&n==MEDIA_HEADER&&packet[0]==MEDIA_STOP)stream=0;
+   else audio_discarded++;
+  }
+ }
  media_clock.stream=stream;
 }
 static void audio_on_focus_at(unsigned state,uint64_t now){
  if(state==7){
   /* AUDIO_FOCUS_STATE_GAIN_TRANSIENT_GUIDANCE_ONLY (Uconnect VP2 reply to MAY_DUCK). */
   audio_focus=0;guidance_focus=2;
-  media_lose_focus("guidance_only");
+  media_suspend("guidance_only",1);
   session_trace("AUDIO_FOCUS state=%u guidance_only",state);
   return;
  }
@@ -670,7 +689,7 @@ static void audio_on_focus_at(unsigned state,uint64_t now){
   session_trace("AUDIO_FOCUS state=%u granted play_sent=%d",state,play_sent);
  }else{
   int was_streaming=audio_streaming,pause_sent=0;
-  media_lose_focus("focus_lost");guidance_focus=0;guidance_stop("focus_lost");
+  media_suspend("focus_lost",1);guidance_focus=0;guidance_stop("focus_lost");
   /* Hold off focus re-request while the iPhone flushes its RTP buffer after Pause. */
   audio_focus_at=now?now:1;
   if(was_streaming&&!audio_call&&(state==3||state==5)){
@@ -695,7 +714,6 @@ static void audio_on_ack(const unsigned char *body,size_t len){
 /* The receiver owns CarPlay media playout. Header fields are kind, stream
  * id and an absolute CLOCK_MONOTONIC deadline. PREPARE overlaps the radio
  * focus handshake with the phone's negotiated buffering interval. */
-enum { MEDIA_PREPARE=0, MEDIA_DATA=1, MEDIA_STOP=2, MEDIA_HEADER=13, MEDIA_MAX_LEAD_US=150000 };
 static int audio_request_due(uint64_t now){
  return !audio_focus_at||now-audio_focus_at>AUDIO_FOCUS_RETRY_US;
 }
@@ -720,11 +738,8 @@ static void media_pump(uint64_t now,uint64_t start){
   ssize_t n=recv(media_fd,packet,sizeof packet,MSG_TRUNC|MSG_DONTWAIT|(peek?MSG_PEEK:0));
   if(n<0)break;
   unsigned kind=n>0?packet[0]:255;
-  uint32_t stream=0;uint64_t due=0;
-  if(n>=MEDIA_HEADER){
-   memcpy(&stream,packet+1,4);stream=ntohl(stream);
-   for(int k=5;k<MEDIA_HEADER;k++)due=(due<<8)|packet[k];
-  }
+  uint64_t due=0;
+  uint32_t stream=media_header(packet,n,&due);
   int data=kind==MEDIA_DATA&&n>MEDIA_HEADER&&n<=(ssize_t)sizeof packet&&(n-MEDIA_HEADER)%4==0;
   int playable=data&&stream&&stream==media_clock.stream&&due>=start&&due>media_clock.last_due&&due>=media_clock.raw_until
                &&due<=now+MEDIA_MAX_LEAD_US&&due+AUDIO_MAX_LATE_US>now;
@@ -741,13 +756,19 @@ static void media_pump(uint64_t now,uint64_t start){
    if(recv(media_fd,&byte,1,MSG_DONTWAIT)<0)break;
   }
   if(!stream){audio_discarded++;continue;}
+  /* A raw navigation prompt can own the shared sink across a music
+   * teardown or restart. Only stop a sink last written by timed media. */
+  uint64_t raw_until=media_clock.raw_until;
   if(kind==MEDIA_STOP&&n==MEDIA_HEADER){
-   if(stream==media_clock.stream)audio_stop("media_end");
+   if(stream==media_clock.stream){
+    if(raw_until)media_clock=(struct media_clock){.raw_until=raw_until};
+    else audio_stop("media_end");
+   }
    continue;
   }
   if(kind==MEDIA_PREPARE&&n==MEDIA_HEADER&&due>=start&&due<=now+2100000){
-   if(audio_streaming)audio_stop("media_restart");
-   media_clock=(struct media_clock){.stream=stream,.prepared=now};
+   if(audio_streaming&&!raw_until)audio_stop("media_restart");
+   media_clock=(struct media_clock){.stream=stream,.prepared=now,.raw_until=raw_until};
    /* A cancelled setup with no samples still needs an idle release. */
    audio_last=audio_stats_at=now;
    if(audio_focus!=2&&audio_request_due(now)){request_audio_focus(1,now);audio_focus=1;}
@@ -762,9 +783,10 @@ static void media_pump(uint64_t now,uint64_t start){
   }
   audio_pump_gap_max=0;
   media_clock.last_due=due;
+  media_clock.raw_until=0;
   size_t count=(size_t)n-MEDIA_HEADER;
   audio_note_pcm(packet+MEDIA_HEADER,count,now);
-  if(!audio_streaming)audio_start(now,start);
+  if(!audio_streaming)audio_start(now,start,1);
   audio_send_block(packet+MEDIA_HEADER-8,count,due-start,now);
   /* Radios without a guidance sink insert raw prompts on this channel.
    * Continue from the end of this packet if a prompt arrives. */
@@ -815,7 +837,7 @@ static void audio_pump(uint64_t now,uint64_t start){
   audio_pump_gap_max=0;
   audio_note_pcm(pcm,(size_t)count,now);
   if(!audio_streaming){
-   if(audio_focus==2)audio_start(now,start);
+   if(audio_focus==2)audio_start(now,start,0);
    else{if(!audio_focus_at||now-audio_focus_at>AUDIO_FOCUS_RETRY_US){request_audio_focus(1,now);audio_focus=1;}audio_discarded++;continue;}
   }
   uint64_t ts=audio_epoch+audio_samples*1000000ULL/48000;
@@ -825,13 +847,13 @@ static void audio_pump(uint64_t now,uint64_t start){
    ts=elapsed;audio_epoch=ts;audio_samples=0;
   }
   audio_samples+=(uint64_t)count/4;
-  if(media_clock.stream)media_clock.raw_until=start+audio_epoch+audio_samples*1000000ULL/48000;
+  if(!audio_call)media_clock.raw_until=start+audio_epoch+audio_samples*1000000ULL/48000;
   audio_send_block(data,(size_t)count,ts,now);
   TRACE("AUDIO sent bytes=%zd\n",count);
  }
  /* Delivery counters and PCM peak level: the car log shows whether audio reached the sink. */
  if(audio_last&&now-audio_stats_at>=5000000){audio_stats_at=now;session_trace("AUDIO_STATS sent=%u acks=%u unacked=%d window=%d session=%u streaming=%d discarded=%u underflows=%u peak=%u focus=%d",audio_sent,audio_acks,audio_unacked,audio_max_unacked,audio_session,audio_streaming,audio_discarded,audio_underflows,audio_peak,audio_focus);audio_peak=0;}
- if(audio_streaming&&now-audio_last>AUDIO_STOP_IDLE_US)audio_stop("idle");
+ if(audio_streaming&&now-audio_last>AUDIO_STOP_IDLE_US)media_suspend("idle",0);
  if(audio_last&&now-audio_last>AUDIO_RELEASE_IDLE_US){if(audio_focus)request_audio_focus(4,now);audio_focus=0;audio_last=0;session_trace("AUDIO_PCM_IDLE sent=%u acks=%u underflows=%u",audio_sent,audio_acks,audio_underflows);}
 }
 
@@ -876,7 +898,7 @@ static void voice_session(int start){
  /* Uconnect VP2 needs media STOP then VoiceSessionNotification for its
   * hardware mic. Other radios can bind their volume knob to the assistant
   * while this notification is active, even as speech plays over media. */
- if(start)media_lose_focus("voice");
+ if(start)media_suspend("voice",1);
  unsigned char vs[]={8,start?1:2};
  send_msg(0,11,0x11,vs,sizeof vs);
  mic_capture.voice=start;
