@@ -148,12 +148,14 @@ about 40 seconds for discovery.
 
 Leave touch on **Automatic**. While parked, try controls on the left,
 center and right of the visible screen. If the taps line up, skip calibration.
-If they miss, keep Android Auto open, visit [Tarmac](https://tarmac.local)
-on your phone and choose **Diagnostics → Calibrate touch**. This works
-even if you cannot tap a dashboard button or CarPlay has already opened.
+If they miss, keep Android Auto open. Try **Settings → Touch →
+Calibrate touch** on the dashboard. If you cannot
+reach a dashboard button or CarPlay has already opened, visit
+[Tarmac](https://tarmac.local) on your phone and choose **Troubleshooting →
+Taps miss their target → Calibrate touch**.
 Tap the center of each ring on the car screen once, lifting your finger
 between targets. The order is upper left, upper right, then lower center.
-Wait for **Calibration saved** on the phone. It takes effect immediately.
+Wait for **Calibration saved** on either screen. It takes effect immediately.
 
 **Cancel calibration**, leaving projection, reported movement, or a
 30-second timeout on any ring preserves the previous calibration. If
@@ -164,7 +166,7 @@ mapping from the video margins.
 If anything fails, leave the Pi powered if possible. While parked, join the
 Tarmac hotspot, open `https://tarmac.local` or `https://172.31.0.2` in a
 [trusted browser](../README.md#trust-a-phone-for-private-features) and choose
-**Diagnostics → Download report**. No preview is needed. Save
+**Troubleshooting → CarPlay won’t connect → Download report**. No preview is needed. Save
 `tarmac-connection.txt` and note what was visible and which button you
 pressed. If you already unplugged, download it after the next boot.
 
@@ -188,14 +190,17 @@ device addresses and packet data. Review them before sharing.
    delivery status without recording normal tap positions. Expect
    `map=visible` on a fresh setup. If you calibrated, look for
    `AA_CALIBRATION state=saved saved=1`, then `map=calibrated` on taps.
-   After reconnecting, check for `state=loaded saved=1`. Try **System**
-   on the dashboard. Use **Diagnostics → Display recovery** only to
-   compare other mappings. **Visible area** adds the left margin and
+   After reconnecting, check for `state=loaded saved=1`. In **Settings →
+   Device**, verify the visible size, reported touch grid, mapping and
+   calibration under **Visible display**. To compare mappings, choose
+   **Touch → Manual mapping**. Wait 15 seconds if you cannot
+   reach **Undo**. The phone also offers **Adjust touch manually**. **Visible area** adds the left margin and
    optional trim, **Video pixels** passes coordinates through, and
    **Radio touch grid** scales both axes from the advertised dimensions.
    **Automatic** restores the saved mapping or the visible area. Manual
    overrides expire on reconnect.
-4. Start CarPlay again. Diagnostics distinguishes setup from streaming.
+4. Start CarPlay again. On the phone, **About & updates → Live status**
+   distinguishes setup from streaming.
    Check the Receiver section for `CP_INIT`, `CP_RECORD`, `CP_SCREEN_OPEN`
    and `CP_VIDEO_FIRST_FRAME`. Look for `CARPLAY_FIRST_FRAME` in the Android
    Auto section to confirm the bridge sent a keyframe. Check the picture,
@@ -210,11 +215,11 @@ device addresses and packet data. Review them before sharing.
    acknowledgment. `VIDEO_ACK_STALL` means the video window stayed full
    for two seconds. An acknowledgment alone cannot confirm a visible picture.
    If the screen stays black, leave Android Auto open and select
-   **Diagnostics → Display recovery → Restart video** once. This requests
+   **Troubleshooting → Picture is soft or black → Restart video** once. This requests
    fresh video setup. If the radio stays silent for a second, the bridge
    restarts with the previous channel settings. It never requests focus
    from Home.
-6. Open **Diagnostics → Live video & audio** on the phone. While parked,
+6. Open **Troubleshooting → Music cuts out → Live video & audio** on the phone. While parked,
    scroll a list continuously for at least six seconds. Repeat after a
    minute and download the report. If a static map stays soft, try
    **Display recovery → Refresh picture** to request a keyframe. The
@@ -232,7 +237,7 @@ device addresses and packet data. Review them before sharing.
    comparisons. Scene complexity changes bitrate too.
    Static screens may send very few frames. These measurements cannot
    establish the refresh rate of the physical display.
-7. With **Sunset to sunrise** off and **Theme → Automatic** selected, compare **Diagnostics → Live
+7. With **Sunset to sunrise** off and **Theme → Automatic** selected, compare **About & updates → Live
    status → Radio day/night** with the radio's appearance while parked.
    Check **CarPlay theme request** and the screen after a change. The radio
    decides when to change its signal. You can also save **Day** and
@@ -246,7 +251,7 @@ device addresses and packet data. Review them before sharing.
 
 While parked, start a track in CarPlay. With no call in progress, tap the
 shared phone button once to pause and again to resume. This is on by
-default. For phone controls only, turn off **Settings → Music → Use the
+default. For phone controls only, turn off **Settings → CarPlay → Phone calls → Use the
 phone button for play/pause between calls**, save and reconnect CarPlay.
 The shortcut requires an idle signal from the iPhone. If call status is
 unknown, the key keeps its phone function.
@@ -315,7 +320,7 @@ voice samples or caller details.
   cannot measure speaker loudness.
 
 If quality is still poor and the report shows `codec=opus`, you can try
-**Settings → Phone calls → Offer only uncompressed call audio (PCM)**.
+**Settings → CarPlay → Phone calls → Offer only uncompressed call audio (PCM)**.
 Save, reconnect CarPlay and repeat the call. Compare both ends and check
 for `codec=pcm` in the new report. Turn the option off and reconnect if
 either side goes silent or the sound gets worse. If the original call
@@ -327,8 +332,8 @@ or over the phone network.
 
 Keep the display settings and listening volume fixed. Play the same
 downloaded track on direct CarPlay and then with Tarmac. Note the codec,
-rate and channel count under **Diagnostics → Live video & audio** during
-music. If the input is AAC, save **Settings → Music → Offer only
+rate and channel count under **Troubleshooting → Music cuts out → Live video & audio** during
+music. If the input is AAC, save **CarPlay → Music quality → Offer only
 uncompressed music (PCM)** and reconnect CarPlay. Confirm that the phone
 actually switched. Repeat the scrolling test with music playing.
 
@@ -348,14 +353,14 @@ acknowledging audio while its window was full.
 ### Keeping the gauges bright with dark dashboard colors
 
 While parked after dark, turn the brightness wheel all the way up. Open
-Tarmac's **Settings** and turn on **Sunset to sunrise**. Leave **Theme**
-on **Auto** to keep CarPlay following the radio. On the phone, **Diagnostics
+Tarmac's **Display** page and turn on **Sunset to sunrise**. Leave **Theme**
+on **Auto** to keep CarPlay following the radio. On the phone, **About & updates
 → Live status** can now show **Dashboard theme** as **night (sunset to
 sunrise)** while **Radio day/night** and **CarPlay theme request** stay
 on day. Check the pairing screen and return to the dashboard. Both should
 use the same colors. The switch leaves the Subaru's backlight controls alone.
 
-If **System → Display theme** says **Waiting for GPS and time**, the
+If **Display → Tarmac** says **Waiting for GPS and time**, the
 dashboard uses the regular theme until a usable vehicle fix arrives.
 Check **Vehicle GPS** in a [trusted browser](../README.md#trust-a-phone-for-private-features).
 To follow the radio again, turn

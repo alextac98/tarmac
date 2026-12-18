@@ -53,6 +53,8 @@ pub struct GpsFix {
     pub bearing: Option<f64>,
     #[serde(default)]
     pub ts: u64,
+    #[serde(default)]
+    pub gps_age_s: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -929,20 +931,14 @@ fn haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     2.0 * R * a.sqrt().atan2((1.0 - a).sqrt())
 }
 
-fn read_car_gps() -> Option<GpsFix> {
+pub(super) fn read_car_gps() -> Option<GpsFix> {
     let path = bridge_dir().join("video.sock.gps.json");
-    if let Ok(meta) = fs::metadata(&path) {
-        if let Ok(modified) = meta.modified() {
-            if let Ok(age) = modified.elapsed() {
-                if age > Duration::from_secs(12) {
-                    return None;
-                }
-            }
-        }
-    }
+    let file_age = fs::metadata(&path).ok()?.modified().ok()?.elapsed().ok()?;
     let text = fs::read_to_string(&path).ok()?;
-    let fix: GpsFix = serde_json::from_str(&text).ok()?;
-    if fix.lat == 0.0 && fix.lon == 0.0 {
+    let mut fix: GpsFix = serde_json::from_str(&text).ok()?;
+    fix.gps_age_s = fix.gps_age_s.saturating_add(file_age.as_secs());
+    if fix.gps_age_s > 12 || (fix.lat == 0.0 && fix.lon == 0.0)
+        || !(-90.0..=90.0).contains(&fix.lat) || !(-180.0..=180.0).contains(&fix.lon) {
         return None;
     }
     Some(fix)
@@ -1208,6 +1204,7 @@ impl ActiveTrip {
     }
 
     fn save(&self) {
+        if private_drive() { return; }
         if self.samples.len() < 5 && self.distance_km < 0.02 {
             return;
         }
@@ -1455,7 +1452,7 @@ pub fn apply_simulated_json(body: &[u8]) -> Result<String, String> {
     live.connected = true;
     live.state = "simulated".into();
     live.error = None;
-    live.adapter_name = Some("Simulateur OBD-II".into());
+    live.adapter_name = Some("OBD-II simulator".into());
     live.transport = "sim".into();
     live.elm_version = Some("Tarmac Virtual ELM327".into());
     live.protocol = Some("AUTO, ISO 15765-4 (SIM)".into());
@@ -1683,7 +1680,18 @@ fn obd_worker_loop(svc: Arc<ObdService>) {
     }
 }
 
+// Shared with the dashboard. Volatile by design, across process restarts
+// but never across boots. Existing trip checkpoints remain untouched.
+fn private_drive() -> bool {
+    bridge_dir().join("private-drive").try_exists().unwrap_or(true)
+}
+
 fn update_trip_state(active_trip: &mut Option<ActiveTrip>, live: &mut ObdLiveSnapshot) {
+    if private_drive() {
+        *active_trip = None;
+        live.active_trip = None;
+        return;
+    }
     // Only trust OBD RPM/speed while the ECU link is actually live; otherwise rely solely on fresh GPS (<12 s).
     let spd = if live.connected {
         live.speed_kmh

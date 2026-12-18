@@ -62,7 +62,7 @@ class PreviewServer(ThreadingHTTPServer):
         ))
         self.session = session
 
-    def frame(self, display, night, obd, tap=None):
+    def frame(self, display, night, obd, tap=None, scroll=None):
         path = self.directory
         (path / "video.sock.display").write_text(" ".join(map(str, display)))
         (path / "video.sock.night").write_text("1" if night else "0")
@@ -80,6 +80,8 @@ class PreviewServer(ThreadingHTTPServer):
             (path / "obd.json").unlink(missing_ok=True)
 
         command = f"{tap[0]} {tap[1]}" if tap else ""
+        if scroll is not None:
+            command = f"scroll {scroll}"
         self.worker.stdin.write((command + "\n").encode())
         self.worker.stdin.flush()
         header = self.worker.stdout.readline()
@@ -131,10 +133,19 @@ class Handler(BaseHTTPRequestHandler):
             session = data["session"]
             display = data["display"]
             visible_w, visible_h = validate_display(display)
+            grid = data.get("touchGrid")
+            if grid is not None:
+                if (not isinstance(grid, list) or len(grid) != 2
+                        or not all(type(axis) is int and 2 <= axis <= 65535 for axis in grid)):
+                    return self.send_error(400)
+                display = display + grid
             night, obd, tap = data["night"], data["obd"], data.get("tap")
             if not isinstance(session, str) or not session:
                 return self.send_error(400)
             if type(night) is not bool or type(obd) is not bool:
+                return self.send_error(400)
+            scroll = data.get("scroll")
+            if scroll is not None and (tap is not None or type(scroll) is not int or abs(scroll) > 8192):
                 return self.send_error(400)
             if tap is not None:
                 if (not isinstance(tap, list) or len(tap) != 2
@@ -151,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
                 # An older tab's telemetry timer must not drive a new session.
                 if self.server.session != session:
                     return self.send_error(409, "Preview session ended")
-                page, image = self.server.frame(display, night, obd, tap)
+                page, image = self.server.frame(display, night, obd, tap, scroll)
         except (OSError, RuntimeError) as error:
             print(f"Preview error: {error}", flush=True)
             return self.send_error(500, "Dashboard unavailable")

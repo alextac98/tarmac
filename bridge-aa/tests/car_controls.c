@@ -53,6 +53,31 @@ static void test_auto_touch(void){
  touch_override=TOUCH_AUTO;
 }
 
+static void test_touch_trial(void){
+ set_touch_map(TOUCH_VISIBLE,-17,0);
+ test_touch_map(TOUCH_GRID,0,100);
+ check_touch_trial(15000099,1);
+ assert(touch_override==TOUCH_GRID&&touch_trial.deadline);
+ test_touch_map(TOUCH_VIDEO,0,1000); /* cannot extend or replace a trial */
+ check_touch_trial(15000100,1);
+ assert(touch_override==TOUCH_VISIBLE&&touch_trim==-17&&!touch_trial.deadline);
+ test_touch_map(TOUCH_VISIBLE,100,200);
+ end_touch_trial(1);
+ check_touch_trial(16000000,1);
+ assert(touch_trim==100&&!touch_trial.deadline);
+ test_touch_map(TOUCH_AUTO,0,300);
+ sensor_last_speed_e3=1;
+ check_touch_trial(301,1);
+ assert(touch_override==TOUCH_VISIBLE&&touch_trim==100&&!touch_trial.deadline);
+ test_touch_map(TOUCH_VIDEO,0,302);
+ assert(!touch_trial.deadline);
+ sensor_last_speed_e3=-1;
+ test_touch_map(TOUCH_GRID,0,400);
+ check_touch_trial(401,0);
+ assert(touch_override==TOUCH_VISIBLE&&!touch_trial.deadline);
+ set_touch_map(TOUCH_AUTO,0,0);
+}
+
 static void test_touch(int receiver){
  /* Subaru input offer on channel 2, with a separate 800x450 touchscreen. */
  const unsigned char offer[]={10,29,8,2,34,25,10,11,0x54,0x57,0x58,0x7e,0x7f,0x81,0x80,4,0x84,0x80,4,
@@ -211,6 +236,7 @@ int main(void){
  const unsigned char unknown[]={34,6,10,4,8,0x60,16,1};
  forward_car_controls(unknown,sizeof unknown);
  test_auto_touch();
+ test_touch_trial();
  test_touch(receiver);
  unsigned char pending;
  assert(recv(receiver,&pending,1,MSG_DONTWAIT)==-1&&errno==EAGAIN);

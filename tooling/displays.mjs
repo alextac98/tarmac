@@ -5,6 +5,11 @@ export function validMode(mode) {
   return w <= 3840 && h <= 2160 && x >= 0 && y >= 0 && w - x >= 320 && h - y >= 240;
 }
 
+// A grid measured at the default video size may differ at other resolutions.
+export function touchGridFor(radio, mode) {
+  return !radio.local && radio.modes?.[0]?.join() === mode.join() ? radio.defaultTouchGrid : undefined;
+}
+
 export function visibleSize([w, h, x, y]) {
   return (w - x) + ' × ' + (h - y);
 }

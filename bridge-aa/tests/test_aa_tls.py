@@ -484,7 +484,7 @@ class AndroidAutoTLS(unittest.TestCase):
         idrs = [n for n in nals(fixture) if n[0] & 31 == 5]
         self.assertEqual(menu, START + idrs[0])
         if retry_setup:
-            # System sits 52 px from the visible left edge at y=410. The
+            # Use a point 52 px from the visible left edge at y=410. The
             # very first press overlaps the advertised 800x450 grid.
             with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ui:
                 ui.bind(str(self.root / "input.sock"))
@@ -502,6 +502,8 @@ class AndroidAutoTLS(unittest.TestCase):
             # delivering the only phone keyframe on the independent socket.
             self.wait_for_event("CARPLAY_WAITING")
             marker = self.root / "video.sock.streaming"
+            resumable = self.root / "video.sock.resumable"
+            self.assertFalse(resumable.exists())
             self.assertFalse(marker.exists())
             if retry_setup:
                 (self.root / f"dashboard-wait-{size}.h264").write_bytes(fixture)
@@ -559,6 +561,7 @@ class AndroidAutoTLS(unittest.TestCase):
 
             self.wait_for_event("CARPLAY_FIRST_FRAME")
             self.assertTrue(marker.exists())
+            self.assertTrue(resumable.exists())
             if retry_setup:
                 # A late teardown from the previous attempt must not close live.
                 control.sendto(b"\x04", str(self.root / "video.sock.control"))
@@ -682,6 +685,7 @@ class AndroidAutoTLS(unittest.TestCase):
                 live.close()
                 self.wait_for_event("CARPLAY_DISCONNECTED screen=menu")
                 self.assertFalse(marker.exists())
+                self.assertFalse(resumable.exists())
                 self.assertEqual(read_video(), initial)
                 # Menu pictures alternate IDR IDs. Cancel already showed
                 # the second one in the waiting-retry case.
@@ -692,6 +696,7 @@ class AndroidAutoTLS(unittest.TestCase):
             self.assertEqual(client.read(), bytes.fromhex("0010"))
             self.assertEqual(self.child.wait(timeout=5), 0)
             self.assertFalse(display.exists())
+            self.assertFalse(resumable.exists())
             self.assertFalse(marker.exists())
             self.assertIn("CARPLAY_FIRST_FRAME", (self.root / "session.log").read_text())
 
@@ -750,6 +755,17 @@ class AndroidAutoTLS(unittest.TestCase):
             def control(event):
                 ui.sendto(bytes([event]), str(self.root / "video.sock.control"))
 
+            mapping = self.root / "video.sock.touch-map"
+            self.assertEqual(mapping.read_text().strip(), "0 0 0")
+            for decision in (22, 21):
+                ui.sendto(bytes([20, 3, 83]), str(self.root / "video.sock.control"))
+                self.wait_for_event("AA_TOUCH_TRIAL mode=visible trim=-17")
+                control(decision)
+                self.wait_for_event(f"AA_TOUCH_TRIAL kept={int(decision == 21)}")
+                self.assertEqual(mapping.read_text().strip(), "3 -17 0" if decision == 21 else "0 0 0")
+            control(12)  # A phone command also updates the dashboard status.
+            self.wait_for_event("AA_TOUCH_MAP mode=auto detected=0")
+            self.assertEqual(mapping.read_text().strip(), "0 0 0")
             # First tap, without calibration, even inside the reported 800x450 grid.
             touch(52, 410)
             for action in (0, 2, 1):
@@ -802,6 +818,7 @@ class AndroidAutoTLS(unittest.TestCase):
             self.assertEqual(peer.read(), bytes.fromhex("0010"))
             self.assertEqual(self.child.wait(timeout=5), 0)
             self.assertFalse(status.exists())
+            self.assertFalse(mapping.exists())
 
     def test_subaru_waiting_retries_home_touch_and_recovery(self):
         self.check_handoff("1920x1080", 0, retry_setup=True)

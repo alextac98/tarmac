@@ -34,7 +34,8 @@ for this workflow.
    automatic opening of the preview.
 2. Wait for the first page load to build the dashboard. The toolbar is HTML.
    The touchscreen below it is one canvas. Click directly on its controls
-   to exercise the Slint renderer and touch handler.
+   to exercise the Slint renderer and touch handler. In Settings, use the
+   wheel, drag the list or tap the arrows to scroll.
 3. After Rust, Slint or browser changes, reload the tab or click **Restart**.
    This resets temporary dashboard settings and keeps saved display choices.
    After changing the Python server, restart the command too. Stop a terminal
@@ -56,20 +57,45 @@ Run the steps that exercise your change.
 1. In **Car / radio**, search for `2024 Subaru`. Expect one STARLINK 11.6″
    result shared by several models. Select it. Under **Resolution**, choose
    **Radio default** then **Apply**. The footer should show a 1920 × 1080
-   frame with 994 × 1080 visible.
-2. Tap **Network** and edit **Hotspot name** with the on-screen keyboard.
+   frame with 994 × 1080 visible. **Settings → Device** should also show
+   the radio’s measured 800 × 450 touch grid. Return to Home.
+2. Open **Settings → Phone** and edit
+   **Hotspot name** with the on-screen keyboard.
    Tap **Save**. Check that the new name appears and that clicking the
    dashboard doesn't highlight the whole frame.
 3. In **Resolution**, paste `1024x600` into **Frame width** and click
-   **Apply**. The Network page should stay open with 1024 × 600 visible.
+   **Apply**. The Phone section should stay open with 1024 × 600 visible.
    Select the same radio through `2024 Outback`. It should keep that size.
-4. Click **Restart**. Reopen **Network** and check that the hotspot name
+4. Click **Restart**. Reopen Phone and check that the hotspot name
    reset while the size persisted. Under **Resolution**, restore
    **Radio default** and click **Apply**. Tap
-   **CarPlay** and then **Back to menu**. Check that you return home even
+   **Open CarPlay** and then **Back to menu**. Check that you return home even
    with the cropped frame.
-5. Enable **OBD demo**, open **Perf** and watch the gauges update. Disable
-   the demo and check that the dashboard returns home.
+5. Enable **OBD demo**. Check that Home replaces **Display** with **Gauges**.
+   Open it and watch the needles, estimated gear, G-force and throttle.
+   Open **Records**, go back to Home and tap **Gauges** again. Expect the
+   live dials. Disable the demo. Check that Home returns with **Display**.
+   Repeat from **This trip → Vehicle gauges** and expect to return to
+   **This trip** when you switch off the demo.
+6. Under **Settings → CarPlay**, enable **Remember this screen**. Choose
+   **Sidebar & control size → Right** and **125%**. Go back, open
+   **Display**, scroll to **Screen edges** and
+   raise the top edge by 1 px. Switch to a different display size. Check
+   that the previous choices return when you switch back.
+7. Change frame rate under **Display**. Scroll to **CarPlay app** in
+   **CarPlay**. Drag across a switch and verify it stays unchanged. Open
+   **Touch**, test the three calibration targets, then choose **Manual mapping →
+   Visible area**. Change the offset and tap **Test mapping**. Leave it
+   alone for 15 seconds, then check that the old selection returns. The
+   demo simulates these choices without remapping input or saving a fit.
+8. In **Device**, check **Visible display** for the current geometry,
+   touch settings and layout. Scroll down to **Maintenance Wi-Fi**.
+   Use sample details only.
+   Try a short password, then enter eight or more characters including
+   a symbol. Check that the input stays masked and that forgetting the
+   network requires confirmation. The demo stores only the configured
+   flag in memory. **Reset settings** clears this display's saved layout
+   and CarPlay preferences while preserving network settings.
 
 To have an agent run a specific check in T3 Code, name the panel and the
 interaction in your request. For example, “Use the T3 Browser in a separate
@@ -103,7 +129,8 @@ frame and margins on the actual radio before relying on a match.
   local to the browser profile and origin, including the port. A different
   port has its own library. Reload resets the app's temporary settings.
 - Switch **Night** and **Day** with the dashboard theme set to **Auto**.
-  Enable **OBD demo** and tap **Perf** to try the gauges, trip and diagnostics.
+  Enable **OBD demo** and open **Gauges** on Home for readings and diagnostics.
+  The simulator lets you inspect parked controls even while its speed changes.
   **CarPlay** opens the waiting screen. Tap **Back to menu** to return.
 
 The server listens on loopback. It runs the dashboard's software renderer
@@ -123,7 +150,9 @@ year or trim information when a model changes equipment.
 Give a new radio a stable `id`, a display `name` and a `cars` list. Add
 `modes` only for known layouts, default first. Each mode follows the four
 fields of `video.sock.display` in order, frame width, frame height, total
-horizontal margin and total vertical margin. Use `note` to name the source.
+horizontal margin and total vertical margin. If the radio reports a touch
+grid for its default mode, include `defaultTouchGrid` as [width, height].
+Other modes show “Not reported”. Use `note` to name the source.
 If a radio revision reports different margins at the same frame size,
 give it a separate entry. Identical pixel dimensions alone do not establish
 that two radios are the same. Without modes the editor offers the shared
@@ -170,6 +199,23 @@ Neither test drives the HTML toolbar. Use the
 overrides. For a visual review, run **Dashboard screenshots** and inspect
 the affected PNGs in `local/dev/screenshots/`. The command renders images
 without comparing them to a baseline.
+
+### Phone settings interactions
+
+With Playwright and its Chromium browser available, run
+`node --test tests/phone_settings.cjs`. This optional check loads the
+production page and stylesheet against simulated responses. It covers
+narrow screens, conflicting edits, trust expiry, recovery commands, radio
+names, trip links and a local parking download. The receiver tests and
+update rehearsal exercise the actual services separately.
+
+To keep browser test packages outside tracked files, install them locally.
+
+```sh
+npm install --prefix local/dev/phone playwright
+local/dev/phone/node_modules/.bin/playwright install chromium
+NODE_PATH="$PWD/local/dev/phone/node_modules" node --test tests/phone_settings.cjs
+```
 
 ## First run
 
@@ -266,8 +312,8 @@ quota-limited temporary filesystem ran out of space during the receiver build.
 Host checks exercise the Python helpers, Rust dashboard, supervisor,
 registry, ten C programs and two live MTP integrations. The receiver tests
 cover radio admission, configuration, loopback HTTP and OEM icons.
-The screenshot command generates 17 dashboard previews, including the
-Impreza home and waiting screens, 720p, keyboard, network, settings and diagnostics.
+The screenshot command renders Home in both themes, the Impreza layouts,
+phone access, recovery, trip controls, gauges and the static waiting frames.
 The Wi-Fi QR in the dry-run preview encodes sample text only.
 The command also renders three static pairing frames without touch controls.
 To update the USB fallback artwork, install Pillow and run the following

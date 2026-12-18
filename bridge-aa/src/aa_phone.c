@@ -969,7 +969,8 @@ static int restart_playback_on_return;
 static struct touch_transform saved_touch,gesture_transform;
 static struct point last_touch;
 static int has_calibration;
-static char calibration_status_path[4096];
+static char calibration_status_path[4096],touch_map_path[4096];
+static struct {enum touch_map mode;int trim;uint64_t deadline;} touch_trial;
 static struct {
  unsigned step;
  int shown,pressed;
@@ -1003,7 +1004,7 @@ static void select_touchscreen(const unsigned char *p,size_t n){
 static int find_input(const unsigned char *p,size_t n,uint64_t *keys){
  int selected=-1;
  geometry.touch_w=geometry.touch_h=0;
- touch_override=gesture_map=TOUCH_AUTO;has_calibration=0;
+ touch_override=gesture_map=TOUCH_AUTO;has_calibration=0;touch_trial.deadline=0;
  touch_trim=gesture_trim=gesture_pressed=0;
  *keys=0;
  size_t i=0,l;unsigned t;uint64_t v;const unsigned char *b;
@@ -1152,6 +1153,18 @@ static void update_night_mode(int night){
 static uint64_t sensor_gps_file_at;
 static uint64_t sensor_gps_utc,sensor_gps_utc_at;
 static int32_t sensor_last_speed_e3=-1;
+/* Runtime markers for the dashboard. No identifiers or positions. */
+static char moving_path[4096],resumable_path[4096];
+static int moving,resumable;
+static void dashboard_flag(const char *path,int *current,int enabled){
+ if(!path[0]||enabled==*current)return;
+ if(enabled){
+  int fd=open(path,O_WRONLY|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
+  if(fd<0)return;
+  close(fd);
+ }else if(unlink(path)&&errno!=ENOENT)return;
+ *current=enabled;
+}
 static void write_gps_status(int32_t lat_e7,int32_t lon_e7,int32_t alt_e2,int has_alt,int32_t speed_e3,int32_t bearing_e6,int has_bearing,uint64_t gps_utc,uint64_t now){
  if(sensor_gps_file_at&&now-sensor_gps_file_at<1000000ULL)return;
  sensor_gps_file_at=now;
@@ -1262,6 +1275,7 @@ static void parse_sensor_batch(const unsigned char *p,size_t n){
    }
    if(has_speed){
     sensor_last_speed_e3=speed_e3;
+    dashboard_flag(moving_path,&moving,speed_e3>0);
     unsigned char report[6]={0x28,0,0,0,0,0};
     put_le32(report+1,(uint32_t)speed_e3);
     int forwarded=forward_input_report(report,sizeof report);
@@ -1405,9 +1419,12 @@ static void set_streaming(int active){
  if(marker>=0)close(marker);else session_trace("VIDEO_STATUS_FAILED errno=%d",errno);
 }
 static void clear_display(void){
+ dashboard_flag(resumable_path,&resumable,0);
+ dashboard_flag(moving_path,&moving,0);
  if(display_path[0])unlink(display_path);
  if(rate_path[0])unlink(rate_path);
  if(calibration_status_path[0])unlink(calibration_status_path);
+ if(touch_map_path[0])unlink(touch_map_path);
  set_streaming(0);
 }
 static void publish_display(void){
@@ -1428,7 +1445,13 @@ static void reclaim_live_sockets(const char *path){
  if(snprintf(display_path,sizeof display_path,"%s.display",path)>=(int)sizeof display_path)die("Display path");
  if(snprintf(calibration_status_path,sizeof calibration_status_path,"%s.calibration",path)>=(int)sizeof calibration_status_path)die("Calibration path");
  unlink(calibration_status_path);
+ if(snprintf(touch_map_path,sizeof touch_map_path,"%s.touch-map",path)>=(int)sizeof touch_map_path)die("Touch map path");
+ unlink(touch_map_path);
  if(unlink(display_path)&&errno!=ENOENT)die("Clear stale display");
+ if(snprintf(moving_path,sizeof moving_path,"%s.moving",path)>=(int)sizeof moving_path||
+    snprintf(resumable_path,sizeof resumable_path,"%s.resumable",path)>=(int)sizeof resumable_path)die("Dashboard status path");
+ if(unlink(moving_path)&&errno!=ENOENT)die("Clear motion status");
+ if(unlink(resumable_path)&&errno!=ENOENT)die("Clear resumable status");
  if(snprintf(streaming_path,sizeof streaming_path,"%s.streaming",path)>=(int)sizeof streaming_path)die("Streaming path");
  if(unlink(streaming_path)&&errno!=ENOENT)die("Clear stale streaming status");
  if(snprintf(rate_path,sizeof rate_path,"%s.rate",path)>=(int)sizeof rate_path)die("Rate path");
@@ -1633,6 +1656,35 @@ static int dashboard_refresh(struct dashboard_picture *picture,const char *name)
  picture->changed=1;picture->next%=units;
  return 1;
 }
+/* A bad manual mapping can make the dashboard unreachable. The bridge owns
+ * the timeout, even if the dashboard dies or stops drawing during a test.
+ * map_touch snapshots the mapping at press so a change never splits a drag. */
+static void set_touch_map(enum touch_map mode,int trim,uint64_t deadline){
+ touch_override=mode;touch_trim=trim;touch_events=0;touch_trial.deadline=deadline;
+ if(!touch_map_path[0])return;
+ char tmp[sizeof touch_map_path+8];
+ snprintf(tmp,sizeof tmp,"%s.new",touch_map_path);
+ int f=open(tmp,O_CREAT|O_TRUNC|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0600);
+ if(f<0)return;
+ int ok=dprintf(f,"%d %d %d\n",mode,trim,deadline!=0)>0;
+ if(close(f)||!ok||rename(tmp,touch_map_path))unlink(tmp);
+}
+static void end_touch_trial(int keep){
+ if(!touch_trial.deadline)return;
+ if(keep)set_touch_map(touch_override,touch_trim,0);
+ else set_touch_map(touch_trial.mode,touch_trial.trim,0);
+ session_trace("AA_TOUCH_TRIAL kept=%d",keep);
+}
+static void check_touch_trial(uint64_t now,int active){
+ if(touch_trial.deadline&&(!active||now>=touch_trial.deadline||sensor_last_speed_e3>0))end_touch_trial(0);
+}
+static void test_touch_map(enum touch_map mode,int trim,uint64_t now){
+ if(touch_trial.deadline||calibration.step||sensor_last_speed_e3>0)return;
+ touch_trial.mode=touch_override;touch_trial.trim=touch_trim;
+ set_touch_map(mode,mode==TOUCH_VISIBLE?trim:0,now+15000000);
+ session_trace("AA_TOUCH_TRIAL mode=%s trim=%d",touch_names[mode],touch_trim);
+}
+
 /* Calibration owns touch only while the corresponding target is on screen.
  * All normal video and input return to the same AA session on exit. */
 static char calibration_name[48];
@@ -1695,7 +1747,7 @@ static void calibration_input(unsigned action,unsigned x,unsigned y){
  if(!fit_touch(calibration.taps,&fit)){calibration_finish("invalid");return;}
  if(!store_touch(geometry,&fit)){calibration_finish("write_failed");return;}
  saved_touch=fit;has_calibration=1;
- touch_override=TOUCH_AUTO;touch_trim=0;touch_events=0;
+ set_touch_map(TOUCH_AUTO,0,0);
  calibration_finish("saved");
 }
 
@@ -2153,6 +2205,7 @@ int main(int argc,char **argv){
   if(live_disconnected){
    live_disconnected=0;alert_flash_return=0;
    set_streaming(0);
+   dashboard_flag(resumable_path,&resumable,0);
    /* EOF belongs to this video peer. Leave an unrelated dashboard's ACK
     * window and decoder alone if the peer never took over projection. */
    if(screen==PROJECTION_CARPLAY){
@@ -2164,6 +2217,8 @@ int main(int argc,char **argv){
     session_trace("CARPLAY_DISCONNECTED screen=%s",destination);
    }
   }
+  int mapping_active=dashboard_enabled&&screen==PROJECTION_MENU&&focused&&running&&!play.stopped&&!alert_flash_return;
+  check_touch_trial(now_us(),mapping_active);
   if(control_fd>=0&&video_ch>0){unsigned char ctrl[512];
    ssize_t cn=recv(control_fd,ctrl,sizeof ctrl,MSG_DONTWAIT);
    if(cn>=8&&ctrl[0]==0x30){
@@ -2179,7 +2234,12 @@ int main(int argc,char **argv){
     }else discard_pcm(call_fd);
    }else if(cn==2&&ctrl[0]==0x32){
     update_phone_status(ctrl[1]);
+   }else if(cn==3&&ctrl[0]==20&&ctrl[1]<=TOUCH_VISIBLE&&ctrl[2]<=200){
+    if(mapping_active)test_touch_map((enum touch_map)ctrl[1],(int)ctrl[2]-100,now_us());
+   }else if(cn==1&&(ctrl[0]==21||ctrl[0]==22)){
+    end_touch_trial(ctrl[0]==21);
    }else if(cn==1&&ctrl[0]==16){
+    end_touch_trial(0);
     if(!calibration.step){
      if(!dashboard_enabled||input_channel<0||!running||!focused||play.stopped||alert_flash_return)
       calibration_status("inactive");
@@ -2191,15 +2251,14 @@ int main(int argc,char **argv){
    }else if(cn==1&&ctrl[0]==18){
     if(!calibration.step){
      if(store_touch(geometry,NULL)){
-      has_calibration=0;touch_override=TOUCH_AUTO;touch_trim=0;
+      has_calibration=0;set_touch_map(TOUCH_AUTO,0,0);
       calibration_status("cleared");
      }else calibration_status("write_failed");
     }
    }else if(calibration.step&&cn>=1&&((ctrl[0]>=11&&ctrl[0]<=15)||ctrl[0]==1||(ctrl[0]>=5&&ctrl[0]<=8))){
     /* A pending manual control cannot take over the target screen. */
    }else if(cn==2&&ctrl[0]==15&&ctrl[1]<=200){
-    touch_override=TOUCH_VISIBLE;touch_trim=(int)ctrl[1]-100;
-    touch_events=0;
+    set_touch_map(TOUCH_VISIBLE,(int)ctrl[1]-100,0);
     session_trace("AA_TOUCH_MAP mode=visible detected=0 shift=%d",(int)(geometry.margin_w/2)+touch_trim);
    }else if(cn==1){
     unsigned char event=ctrl[0];
@@ -2220,8 +2279,7 @@ int main(int argc,char **argv){
       session_trace("VIDEO_MANUAL_SETUP");
      }else session_trace("VIDEO_MANUAL_SKIPPED");
     }else if(event>=12&&event<=14){
-     touch_override=event==12?TOUCH_AUTO:event==13?TOUCH_GRID:TOUCH_VIDEO;
-     touch_trim=0;touch_events=0;
+     set_touch_map(event==12?TOUCH_AUTO:event==13?TOUCH_GRID:TOUCH_VIDEO,0,0);
      session_trace("AA_TOUCH_MAP mode=%s detected=0",touch_names[touch_override]);
     }
     /* Session-end datagrams can be from an audio-only setup or a previous
@@ -2307,6 +2365,7 @@ int main(int argc,char **argv){
     if(now_us()<resume_until){if(!live_ready)request_keyframe();}
     else{
      resume_until=0;screen=PROJECTION_WAITING;next_waiting=0;
+     dashboard_flag(resumable_path,&resumable,0);
      set_streaming(0);session_trace("VIDEO_RESUME_WAITING: no keyframe");
     }
    }else resume_until=0;
@@ -2324,7 +2383,10 @@ int main(int argc,char **argv){
     if(live_ready){
      live_used=0;
      if(sent){
+      /* Opening the dashboard clears streaming but keeps this live peer.
+       * Never advertise Resume until a phone picture was actually sent. */
       rate.sent++;set_streaming(1);
+      dashboard_flag(resumable_path,&resumable,1);
       if(screen==PROJECTION_WAITING)session_trace("CARPLAY_FIRST_FRAME after_waiting=%d",frames>0);
       screen=PROJECTION_CARPLAY;dashboard_visible=0;
      }
@@ -2418,6 +2480,7 @@ int main(int argc,char **argv){
  if(getenv("AA_VIDEO_SOCKET")){char path[4096];
   memset(&calibration,0,sizeof calibration);
   has_calibration=usable_display(geometry)&&load_touch(geometry,&saved_touch);
+  set_touch_map(TOUCH_AUTO,0,0);
   calibration_status(has_calibration?"loaded":"ready");
   publish_display();
   if(has_bt){snprintf(path,sizeof path,"%s.btmac",getenv("AA_VIDEO_SOCKET"));FILE *bf=fopen(path,"w");if(bf){fprintf(bf,"%s\n",bt_mac);fclose(bf);}fprintf(stderr,"AA_BT_MAC mac=%s\n",bt_mac);}

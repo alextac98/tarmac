@@ -1,0 +1,41 @@
+import { Action, Feature, Hint, Item, Label, Symbols } from "controls.slint";
+import { Steps } from "advanced.slint";
+
+export struct TouchStatus {
+    mode: int, trim: int, testing: bool, preview: bool,
+    calibration: string, saved: bool,
+}
+
+export component Mapping inherits VerticalLayout {
+    in property <TouchStatus> status;
+    in property <string> notice;
+    callback test(int, int);
+    private property <int> draft-mode: root.status.mode;
+    private property <int> draft-trim: root.status.trim;
+    spacing: 12px;
+    Hint { text: "Automatic uses saved calibration or the visible area. Manual settings last until Android Auto reconnects."; }
+    HorizontalLayout {
+        height: 64px; spacing: 8px;
+        for name[i] in ["Automatic", "Radio grid", "Video pixels", "Visible area"]: Action {
+            label: name; primary: i == root.draft-mode;
+            clicked => { root.draft-mode = i; }
+        }
+    }
+    if root.draft-mode == 3: VerticalLayout {
+        spacing: 6px;
+        Label { text: "Horizontal adjustment  ·  " + (root.draft-trim > 0 ? "+" : "") + root.draft-trim + " px"; }
+        HorizontalLayout {
+            spacing: 8px;
+            Action { width: 154px; label: "Center"; clicked => { root.draft-trim = 0; } }
+            Steps { value: root.draft-trim; minimum: -100; maximum: 100; adjust(value) => { root.draft-trim = value; } }
+        }
+    }
+    if root.draft-mode != 3: Feature {
+        title: root.draft-mode == 0 ? "Automatic" : root.draft-mode == 1 ? "Radio grid" : "Video pixels";
+        detail: root.draft-mode == 0 ? "Recommended for most cars. Choose Visible area to adjust taps left or right."
+            : root.draft-mode == 1 ? "Scale taps using the input dimensions reported by the radio."
+            : "Treat the radio’s touch coordinates as full video pixels, including hidden edges.";
+    }
+    Hint { text: root.notice != "" ? root.notice : root.status.preview ? "Preview only. Taps stay aligned during the test." : "If taps miss, wait 15 seconds for the previous mapping to return."; }
+    Action { height: 62px; primary: true; label: "Test mapping"; clicked => { root.test(root.draft-mode, root.draft-trim); } }
+}

@@ -353,7 +353,7 @@ impl Owner {
                 let Some(cookie) = self.redeem(&mut session, &r.body, token)? else {
                     return Ok(Reply::text(
                         401,
-                        "This code has expired or was used. Tap Trust a phone again.",
+                        "This code has expired or was used. Select New code on the car display.",
                     ));
                 };
                 let mut ok = Reply::text(200, "Browser trusted.");
@@ -615,6 +615,8 @@ mod tests {
             "/logs?which=current",
             "/diag",
             "/api/trips",
+            "/api/parking",
+            "/api/names",
             "/api/trips/123.gpx",
             "/api/obd/dtc/clear",
             "/api/obd/live",

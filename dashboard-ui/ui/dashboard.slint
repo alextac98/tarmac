@@ -2,348 +2,14 @@ import "./fonts/Inter-Regular.ttf";
 import "./fonts/Inter-SemiBold.ttf";
 import "./fonts/Inter-Bold.ttf";
 
-global Palette {
-    in property <bool> day-mode: false;
-
-    out property <color> bg: day-mode ? #eef2f7 : #080d16;
-    out property <color> bg-deep: day-mode ? #e2e8f0 : #05080f;
-    out property <color> rail: day-mode ? #ffffff : #0d1524;
-    out property <color> surface: day-mode ? #ffffff : #121c2e;
-    out property <color> surface-alt: day-mode ? #f1f5f9 : #172338;
-    out property <color> surface-hover: day-mode ? #e2e8f0 : #1d2c46;
-    out property <color> border: day-mode ? #cbd5e1 : #22324c;
-    out property <color> border-strong: day-mode ? #94a3b8 : #2f4568;
-
-    out property <color> ink: day-mode ? #0f172a : #f4f7fc;
-    out property <color> muted: day-mode ? #475569 : #8ea2be;
-    out property <color> subtle: day-mode ? #64748b : #647896;
-
-    out property <color> accent: #14d4b4;
-    out property <color> accent-dark: #0d9488;
-    out property <color> accent-bg: day-mode ? #d1fae5 : #113537;
-    out property <color> accent-border: day-mode ? #34d399 : #216667;
-    out property <color> accent-ink: #041c1a;
-
-    out property <color> blue: #38bdf8;
-    out property <color> blue-bg: day-mode ? #e0f2fe : #102a43;
-    out property <color> amber: #f59e0b;
-    out property <color> amber-bg: day-mode ? #fef3c7 : #2d2110;
-    out property <color> red: #f87171;
-    out property <color> red-bg: day-mode ? #fee2e2 : #2d141a;
-}
-
-component NavRailButton inherits Rectangle {
-    in property <string> label;
-    in property <string> icon-commands;
-    in property <bool> active: false;
-    in property <bool> pinned: false;
-    callback clicked();
-
-    height: 62px;
-    border-radius: 14px;
-    background: ta.pressed ? Palette.surface-hover
-        : active ? Palette.accent-bg
-        : pinned ? Palette.surface-alt
-        : transparent;
-    border-width: active ? 1.5px : (pinned ? 1px : 0px);
-    border-color: active ? Palette.accent-border : Palette.border;
-
-    VerticalLayout {
-        alignment: center;
-        spacing: 5px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-
-        Rectangle {
-            height: 24px;
-            Path {
-                width: 22px;
-                height: 22px;
-                x: (parent.width - self.width) / 2;
-                y: 1px;
-                viewbox-x: 0;
-                viewbox-y: 0;
-                viewbox-width: 24;
-                viewbox-height: 24;
-                commands: root.icon-commands;
-                stroke: active ? Palette.accent : (pinned ? Palette.ink : Palette.muted);
-                stroke-width: 2px;
-                stroke-line-cap: round;
-                stroke-line-join: round;
-                fill: transparent;
-            }
-        }
-
-        Text {
-            text: root.label;
-            font-size: 11px;
-            font-weight: active ? 700 : 600;
-            color: active ? Palette.accent : (pinned ? Palette.ink : Palette.muted);
-            horizontal-alignment: center;
-            overflow: elide;
-        }
-    }
-
-    ta := TouchArea {
-        clicked => { root.clicked(); }
-    }
-}
-
-component StatusPill inherits Rectangle {
-    in property <string> text;
-    in property <color> dot-color: Palette.accent;
-
-    height: 28px;
-    border-radius: 14px;
-    background: Palette.surface-alt;
-    border-width: 1px;
-    border-color: Palette.border;
-
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 11px;
-        spacing: 6px;
-        alignment: center;
-
-        Rectangle {
-            width: 7px;
-            height: 7px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 3.5px;
-            background: root.dot-color;
-        }
-
-        Text {
-            text: root.text;
-            font-size: 12px;
-            font-weight: 600;
-            color: Palette.ink;
-            vertical-alignment: center;
-        }
-    }
-}
-
-component SegmentOption inherits Rectangle {
-    in property <string> label;
-    in property <bool> selected: false;
-    callback clicked();
-
-    height: 36px;
-    min-width: 64px;
-    border-radius: 9px;
-    background: ta.pressed ? Palette.surface-hover
-        : selected ? Palette.accent
-        : transparent;
-
-    Text {
-        text: root.label;
-        font-size: 13px;
-        font-weight: selected ? 700 : 600;
-        color: selected ? Palette.accent-ink : Palette.muted;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    ta := TouchArea {
-        clicked => { root.clicked(); }
-    }
-}
-
-component ToggleSwitch inherits Rectangle {
-    in property <bool> checked: false;
-    callback toggled();
-
-    width: 60px;
-    height: 34px;
-    border-radius: 17px;
-    background: checked ? Palette.accent : Palette.surface-hover;
-    border-width: 1px;
-    border-color: checked ? Palette.accent : Palette.border-strong;
-
-    Rectangle {
-        width: 26px;
-        height: 26px;
-        border-radius: 13px;
-        y: 3px;
-        x: root.checked ? 29px : 3px;
-        background: #ffffff;
-    }
-
-    TouchArea {
-        clicked => { root.toggled(); }
-    }
-}
-
-component QuickCard inherits Rectangle {
-    in property <string> title;
-    in property <string> subtitle;
-    in property <string> icon-commands;
-    in property <color> icon-tint: Palette.accent;
-    in property <color> icon-bg: Palette.accent-bg;
-    callback clicked();
-
-    border-radius: 16px;
-    background: ta.pressed ? Palette.surface-hover : Palette.surface;
-    border-width: 1px;
-    border-color: ta.pressed ? Palette.accent-border : Palette.border;
-
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 16px;
-        spacing: 12px;
-
-        Rectangle {
-            width: 42px;
-            height: 42px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 12px;
-            background: root.icon-bg;
-
-            Path {
-                width: 20px;
-                height: 20px;
-                x: 11px;
-                y: 11px;
-                viewbox-x: 0;
-                viewbox-y: 0;
-                viewbox-width: 24;
-                viewbox-height: 24;
-                commands: root.icon-commands;
-                stroke: root.icon-tint;
-                stroke-width: 2px;
-                stroke-line-cap: round;
-                stroke-line-join: round;
-                fill: transparent;
-            }
-        }
-
-        VerticalLayout {
-            alignment: center;
-            spacing: 3px;
-            horizontal-stretch: 1;
-
-            Text {
-                text: root.title;
-                font-size: 15px;
-                font-weight: 700;
-                color: Palette.ink;
-                overflow: elide;
-            }
-
-            Text {
-                text: root.subtitle;
-                font-size: 12px;
-                font-weight: 400;
-                color: Palette.muted;
-                overflow: elide;
-            }
-        }
-
-        Path {
-            width: 16px;
-            height: 16px;
-            y: (parent.height - self.height) / 2;
-            viewbox-x: 0;
-            viewbox-y: 0;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            commands: "M 9 6 L 15 12 L 9 18";
-            stroke: Palette.subtle;
-            stroke-width: 2.2px;
-            stroke-line-cap: round;
-            stroke-line-join: round;
-            fill: transparent;
-        }
-    }
-
-    ta := TouchArea {
-        clicked => { root.clicked(); }
-    }
-}
-
-component TelemetryCard inherits Rectangle {
-    in property <string> label;
-    in property <string> value;
-    in property <string> hint;
-    in property <color> accent-color: Palette.accent;
-
-    border-radius: 16px;
-    background: Palette.surface;
-    border-width: 1px;
-    border-color: Palette.border;
-
-    VerticalLayout {
-        padding: 16px;
-        spacing: 6px;
-        alignment: space-between;
-
-        HorizontalLayout {
-            spacing: 7px;
-            alignment: start;
-
-            Rectangle {
-                width: 8px;
-                height: 8px;
-                y: 4px;
-                border-radius: 4px;
-                background: root.accent-color;
-            }
-
-            Text {
-                text: root.label;
-                font-size: 12px;
-                font-weight: 600;
-                color: Palette.muted;
-                overflow: elide;
-            }
-        }
-
-        Text {
-            text: root.value;
-            font-size: 20px;
-            font-weight: 700;
-            color: Palette.ink;
-            overflow: elide;
-        }
-
-        Text {
-            text: root.hint;
-            font-size: 11px;
-            font-weight: 400;
-            color: Palette.subtle;
-            overflow: elide;
-        }
-    }
-}
-
-component KeyCap inherits Rectangle {
-    in property <string> label;
-    in property <bool> accent: false;
-    in property <bool> muted-btn: false;
-    callback clicked();
-
-    height: 44px;
-    border-radius: 10px;
-    background: ta.pressed ? Palette.surface-hover
-        : accent ? Palette.accent
-        : muted-btn ? Palette.surface-alt
-        : Palette.surface;
-    border-width: 1px;
-    border-color: accent ? Palette.accent : Palette.border;
-
-    Text {
-        text: root.label;
-        font-size: 16px;
-        font-weight: 700;
-        color: accent ? Palette.accent-ink : Palette.ink;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    ta := TouchArea {
-        clicked => { root.clicked(); }
-    }
-}
+import { Palette, Symbols, Glyph, Label, Hint, Item, Feature, Metric, Action, KeyCap } from "controls.slint";
+import { Instruments } from "gauges.slint";
+import { Home, Scenery } from "home.slint";
+import { CarSettings, Icons, IconPicker, Edge } from "advanced.slint";
+import { SettingsList, Setting, Section, Group, Reading, MusicQuality } from "settings.slint";
+import { DisplaySummary } from "device.slint";
+import { TouchStatus, Mapping } from "touch.slint";
+import { LayoutPreview } from "layout-preview.slint";
 
 export component DashboardWindow inherits Window {
     preferred-width: 800px;
@@ -359,7 +25,7 @@ export component DashboardWindow inherits Window {
     in property <length> target-y;
     // The USB bridge can show a static pairing frame before the UI is ready.
     in property <bool> static-wait: false;
-    in-out property <string> active-page: "home"; // home | obd | settings | network | trust | forget | system | keyboard
+    in-out property <string> active-page: "home";
     in-out property <bool> day-mode: false;
     // Safe-area insets matching CarPlay CP_VIEW_AREA margins (e.g. Uconnect 7": y=16px top/bottom)
     in property <length> safe-inset-x: 0px;
@@ -381,17 +47,19 @@ export component DashboardWindow inherits Window {
     in property <bool> maintenance-active: false;
 
     // CarPlay & Radio settings
-    in property <bool> auto-start: true;
-    in property <string> sidebar: "left";     // left | right | bottom
+    in property <CarSettings> car;
+    in property <TouchStatus> touch-status;
+    callback recover(string);
+    callback test-mapping(int, int);
+    callback preview-tap(bool);
     in property <string> theme: "auto";       // auto | day | night
     in property <string> solar-status: "off"; // off | waiting | active
-    in property <string> fps: "30";           // 10 | 15 | 20 | 30
-    in property <string> scale-percent: "85"; // 75 | 85 | 100 | 115 | 125
+
     in property <string> wifi-name: "Tarmac";
     in property <string> bluetooth-name: "Tarmac";
 
     // Keyboard state
-    in property <string> edit-target: "wifi"; // wifi | bluetooth
+    in property <string> edit-target: "wifi"; // wifi | bluetooth | app | ssid | password
     in property <string> draft: "";
     in property <bool> shift: false;
 
@@ -422,6 +90,12 @@ export component DashboardWindow inherits Window {
     in property <bool> perf-shift-urgent: false;
     in property <string> perf-shift-reason: "";
     in property <string> perf-speed-num: "—";
+    in property <float> speed-mph;
+    in property <float> coolant-f;
+    in property <float> battery-v;
+    in property <float> secondary-temp-f;
+    in property <string> secondary-temp;
+    in property <bool> intake-temp;
     in property <string> perf-power-hp: "— hp";
     in property <string> perf-torque-lb-ft: "— lb-ft";
     in property <string> perf-pedal-pct: "—";
@@ -441,7 +115,7 @@ export component DashboardWindow inherits Window {
     in property <bool> perf-t-0-100-live: false;
     in property <bool> perf-t-80-120-live: false;
     in property <string> perf-vmax: "—";
-    in property <string> perf-tab: "corsa"; // "corsa" | "voyage" | "sante"
+    in property <string> perf-tab: "voyage"; // Gauges | Estimates | Records | Diagnostics
     in property <string> perf-instant-mpg: "—";
     in property <string> perf-avg-mpg: "—";
     in property <string> perf-range-miles: "—";
@@ -495,11 +169,19 @@ export component DashboardWindow inherits Window {
     callback set-sidebar(string);
     callback set-theme(string);
     callback set-dashboard-solar(bool);
-    callback set-fps(string);
+    callback save-option(string, string);
+    callback choose-icon(string);
+    callback reset-settings();
     callback set-scale(string);
     callback open-editor(string);
     callback key-press(string);
     callback key-shift();
+    callback key-symbols();
+    callback forget-station();
+    in property <bool> preview;
+    in property <bool> station-available;
+    in property <bool> station-saved;
+    in property <bool> symbols;
     callback key-erase();
     callback key-clear();
     callback key-save();
@@ -508,2458 +190,619 @@ export component DashboardWindow inherits Window {
     // Sync theme global
     changed day-mode => { Palette.day-mode = root.day-mode; }
 
-    // =========================================================================
-    // WAITING SCREEN (CarPlay pairing / connecting)
-    // =========================================================================
-    // Background menu renders can occur mid-tap. Keep the waiting button
-    // alive so Slint can deliver the release to the original TouchArea.
+    in property <string> clock-period;
+    in property <string> calendar-date;
+    in property <string> requested-mode;
+    in property <bool> resumable;
+    in property <bool> pending-start;
+    in property <bool> moving;
+    in property <bool> private-drive;
+    in property <bool> remembered;
+    callback remember(bool);
+    in property <string> trip-speed;
+    in property <int> break-minutes;
+    in property <string> reminder;
+    in property <string> page-title;
+    in-out property <length> settings-y;
+    out property <bool> in-settings: root.active-page == "settings" || root.active-page == "display"
+        || root.active-page == "touch" || root.active-page == "network" || root.active-page == "help" || root.active-page == "system";
+    private property <string> icon-name: root.car.icon == "day" ? "Day" : root.car.icon == "night" ? "Night"
+        : root.car.icon == "upload" ? "Custom" : "Tarmac";
+    private property <string> requested: root.requested-mode == "unknown" ? "Waiting for radio"
+        : (root.requested-mode == "day" ? "Day" : "Night") + (root.theme == "auto" ? " · Radio" : "");
+    private property <bool> invalid-edges: (root.car.inset-top < 0 ? root.car.radio-top : root.car.inset-top)
+        + (root.car.inset-bottom < 0 ? root.car.radio-bottom : root.car.inset-bottom) + 120 > root.car.canvas-height;
+    callback set-music(bool);
+    callback set-break(int);
+    callback set-private(bool);
+    callback stay();
+    callback wait-help();
+
+    private property <string> display-mode: root.day-mode ? "Day" : "Night";
+    private property <string> trip-summary: root.private-drive ? "Private drive" : root.reminder == "Break due" ? root.reminder
+        : root.perf-trip-active ? root.perf-trip-dist + " · " + root.perf-trip-dur : "No trip yet";
+    private property <string> projection: root.resumable ? "Resume CarPlay" : "Open CarPlay";
+    private property <bool> tall: root.height - root.safe-inset-y * 2 >= 720px;
+
+    // The bridge caches this picture separately. Keep its touch areas alive
+    // across a menu repaint between press and release.
     Rectangle {
         visible: root.waiting-mode;
-        x: root.safe-inset-x;
-        y: root.safe-inset-y;
-        width: root.width - root.safe-inset-x * 2;
-        height: root.height - root.safe-inset-y * 2;
-        clip: true;
-        background: root.day-mode
-            ? @linear-gradient(155deg, Palette.bg 0%, Palette.blue-bg 52%, Palette.bg-deep 100%)
-            : @linear-gradient(155deg, #07131d 0%, #0b1e29 52%, #07111a 100%);
-
-        // Subtle ambient accent bar at top
-        Rectangle {
-            x: 0;
-            y: 0;
-            width: 100%;
-            height: 3px;
-            background: @linear-gradient(90deg, transparent 0%, #14d4b4 50%, transparent 100%);
-        }
-
-        // Main centered pairing card
-        Rectangle {
-            x: (parent.width - 800px) / 2 + 44px;
-            y: (parent.height - 480px) / 2 + 42px;
-            width: 712px;
-            height: 318px;
-            border-radius: 24px;
-            background: Palette.surface;
-            border-width: 1.5px;
-            border-color: Palette.border;
-
-            HorizontalLayout {
-                padding: 32px;
-                spacing: 28px;
-
-                // Left visual emblem
-                Rectangle {
-                    width: 148px;
-                    height: 148px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 36px;
-                    background: @linear-gradient(145deg, #123c42 0%, #0d2534 100%);
-                    border-width: 2px;
-                    border-color: #207674;
-
-                    // Wireless CarPlay waves + phone icon
-                    Path {
-                        width: 76px;
-                        height: 76px;
-                        x: 36px;
-                        y: 36px;
-                        viewbox-x: 0;
-                        viewbox-y: 0;
-                        viewbox-width: 24;
-                        viewbox-height: 24;
-                        commands: "M 5 12.55 C 8.85 9.15 15.15 9.15 19 12.55 M 8.5 16.1 C 10.45 14.3 13.55 14.3 15.5 16.1 M 2 9 C 7.6 4.1 16.4 4.1 22 9 M 12 19.5 L 12.01 19.5";
-                        stroke: #22e3c3;
-                        stroke-width: 2.1px;
-                        stroke-line-cap: round;
-                        stroke-line-join: round;
-                        fill: transparent;
-                    }
-                }
-
-                // Right instructions
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 14px;
-                    horizontal-stretch: 1;
-
-                    Text {
-                        text: "WIRELESS CARPLAY";
-                        font-size: 12px;
-                        font-weight: 700;
-                        letter-spacing: 1.6px;
-                        color: root.day-mode ? #076658 : #22e3c3;
-                    }
-
-                    Text {
-                        text: "Waiting for video";
-                        font-size: 32px;
-                        font-weight: 700;
-                        color: Palette.ink;
-                    }
-
-                    Text {
-                        text: "First time? In iPhone Settings › Bluetooth, select";
-                        font-size: 15px;
-                        color: Palette.muted;
-                    }
-
-                    // Highlighted Bluetooth SSID badge
-                    Rectangle {
-                        height: 48px;
-                        border-radius: 12px;
-                        background: Palette.accent-bg;
-                        border-width: 1.5px;
-                        border-color: Palette.accent-border;
-
-                        HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            spacing: 10px;
-                            alignment: start;
-
-                            Rectangle {
-                                width: 10px;
-                                height: 10px;
-                                y: 19px;
-                                border-radius: 5px;
-                                background: #14d4b4;
-                            }
-
-                            Text {
-                                text: root.bluetooth-name;
-                                font-size: 20px;
-                                font-weight: 700;
-                                color: root.day-mode ? #076658 : #5ef3d9;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                        }
-                    }
-
-                    Text {
-                        text: "Keep Wi-Fi and Bluetooth on. Allow CarPlay if prompted.";
-                        font-size: 13px;
-                        color: Palette.muted;
-                    }
-                }
+        x: root.safe-inset-x; y: root.safe-inset-y;
+        width: parent.width - 2 * self.x; height: parent.height - 2 * self.y;
+        clip: true; background: Palette.bg;
+        VerticalLayout {
+            width: min(760px, parent.width - 48px);
+            x: (parent.width - self.width)/2;
+            height: root.tall ? 466px : 414px;
+            y: (parent.height - self.height)/2;
+            spacing: 18px;
+            Label { text: "Wireless CarPlay"; color: Palette.accent; font-size: 25px; height: 42px; }
+            Feature {
+                icon: Symbols.phone;
+                title: "Connect your iPhone";
+                detail: "Keep Wi-Fi and Bluetooth on. In iPhone Settings → Bluetooth, choose “" + root.bluetooth-name + "” and allow CarPlay.";
             }
-        }
-
-        // Bottom left Back button + right status
-        if !root.static-wait: Rectangle {
-            x: (parent.width - 800px) / 2 + 44px;
-            y: (parent.height - 480px) / 2 + 386px;
-            width: 248px;
-            height: 58px;
-            border-radius: 15px;
-            background: wb_ta.pressed ? Palette.surface-hover : Palette.surface;
-            border-width: 1.5px;
-            border-color: Palette.border-strong;
-
-            HorizontalLayout {
-                alignment: center;
-                spacing: 10px;
-
-                Path {
-                    width: 18px;
-                    height: 18px;
-                    y: 20px;
-                    viewbox-x: 0;
-                    viewbox-y: 0;
-                    viewbox-width: 24;
-                    viewbox-height: 24;
-                    commands: "M 15 18 L 9 12 L 15 6";
-                    stroke: Palette.ink;
-                    stroke-width: 2.3px;
-                    stroke-line-cap: round;
-                    stroke-line-join: round;
-                    fill: transparent;
-                }
-
-                Text {
-                    text: "Back to menu";
-                    font-size: 17px;
-                    font-weight: 700;
-                    color: Palette.ink;
-                    vertical-alignment: center;
-                }
+            if !root.static-wait: HorizontalLayout {
+                height: 68px;
+                spacing: 14px;
+                Action { label: "Back to menu"; icon: Symbols.back; clicked => { root.wait-back(); } }
+                Action { label: "Can’t connect?"; icon: Symbols.help; clicked => { root.wait-help(); } }
             }
-
-            wb_ta := TouchArea {
-                clicked => { root.wait-back(); }
-            }
-        }
-
-        Text {
-            x: (parent.width - 800px) / 2 + (root.static-wait ? 44px : 320px);
-            y: (parent.height - 480px) / 2 + 405px;
-            width: root.static-wait ? 712px : 436px;
-            text: (root.ssh-settings ? "Settings via SSH · See Network" : "Settings · https://" + root.web-url)
-                + (root.static-wait ? "" : "  ·  " + root.version-text);
-            font-size: root.static-wait ? 16px : 13px;
-            color: Palette.muted;
-            horizontal-alignment: root.static-wait ? center : right;
         }
     }
 
-    // =========================================================================
-    // MAIN AUTOMOTIVE SHELL (Safe-area inset to match CarPlay view area)
-    // =========================================================================
     if !root.waiting-mode: Rectangle {
-        x: root.safe-inset-x;
-        y: root.safe-inset-y;
-        width: root.width - root.safe-inset-x * 2;
-        height: root.height - root.safe-inset-y * 2;
-        background: Palette.bg;
-        clip: true;
+        x: root.safe-inset-x; y: root.safe-inset-y;
+        width: parent.width - 2 * self.x; height: parent.height - 2 * self.y;
+        background: Palette.bg; clip: true;
 
-        HorizontalLayout {
-            width: 100%;
-            height: 100%;
-
-        // ---------------------------------------------------------------------
-        // LEFT NAVIGATION RAIL (86px) — CarPlay / OEM style dock
-        // ---------------------------------------------------------------------
-        Rectangle {
-            width: 86px;
-            background: Palette.rail;
-
-            // Right hairline divider
-            Rectangle {
-                x: parent.width - 1px;
-                y: 0;
-                width: 1px;
-                height: 100%;
-                background: Palette.border;
-            }
-
-            VerticalLayout {
-                padding-left: 8px;
-                padding-right: 9px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 6px;
-
-                NavRailButton {
-                    height: root.obd-connected ? 62px : 79px;
-                    label: "Home";
-                    active: root.active-page == "home";
-                    icon-commands: "M 3 10.5 L 12 3 L 21 10.5 M 5 9.5 L 5 20 L 19 20 L 19 9.5";
-                    clicked => { root.navigate("home"); }
-                }
-
-                if root.obd-connected: NavRailButton {
-                    label: "Perf";
-                    active: root.active-page == "perf";
-                    icon-commands: "M 5 20 L 5 4 M 5 5 L 19 5 L 16 9.5 L 19 14 L 5 14";
-                    clicked => { root.navigate("perf"); }
-                }
-
-                NavRailButton {
-                    height: root.obd-connected ? 62px : 79px;
-                    label: "Settings";
-                    active: root.active-page == "settings";
-                    icon-commands: "M 4 7 L 20 7 M 9 4 L 9 10 M 4 17 L 20 17 M 15 14 L 15 20";
-                    clicked => { root.navigate("settings"); }
-                }
-
-                NavRailButton {
-                    height: root.obd-connected ? 62px : 79px;
-                    label: "Network";
-                    active: root.active-page == "network" || root.active-page == "keyboard"
-                        || root.active-page == "trust" || root.active-page == "forget";
-                    icon-commands: "M 5 12.5 C 8.9 9 15.1 9 19 12.5 M 8.5 16 C 10.5 14.2 13.5 14.2 15.5 16 M 2 9 C 7.6 4 16.4 4 22 9 M 12 19.5 L 12.01 19.5";
-                    clicked => { root.navigate("network"); }
-                }
-
-                NavRailButton {
-                    height: root.obd-connected ? 62px : 79px;
-                    label: "System";
-                    active: root.active-page == "system";
-                    icon-commands: "M 4 14 L 8 14 L 10.5 7 L 13.5 17 L 16 12 L 20 12";
-                    clicked => { root.navigate("system"); }
-                }
-
-                Rectangle { vertical-stretch: 1; }
-
-                NavRailButton {
-                    label: "CarPlay";
-                    pinned: true;
-                    icon-commands: "M 5 3 H 19 Q 22 3 22 6 V 18 Q 22 21 19 21 H 5 Q 2 21 2 18 V 6 Q 2 3 5 3 Z M 10 8 L 16 12 L 10 16 Z";
-                    clicked => {
-                        if root.maintenance-active { root.navigate("system"); }
-                        else { root.start-carplay(); }
-                    }
-                }
+        if root.active-page == "home": Home {
+            day: root.day-mode;
+            logo: root.car.icon == "day" ? Icons.day : root.car.icon == "night" ? Icons.night : root.car-logo;
+            custom-logo: root.car.icon == "day" || root.car.icon == "night" || (root.car.icon == "upload" && root.has-car-logo);
+            moving: root.moving;
+            obd-connected: root.obd-connected;
+            status: root.maintenance-active ? "Maintenance" : root.pending-start ? "Opening CarPlay soon"
+                : root.resumable ? "iPhone connected" : "Wireless CarPlay";
+            action: root.maintenance-active ? "Update status" : root.pending-start ? "Stay in Tarmac" : root.projection;
+            action-icon: root.maintenance-active ? Symbols.info : root.pending-start ? Symbols.moon : Symbols.cast;
+            clock: root.clock-time;
+            period: root.clock-period;
+            date: root.calendar-date;
+            notice: root.notice;
+            trip: root.trip-summary;
+            appearance: (root.solar-status == "active" ? "Solar" : root.theme == "auto" ? "Auto" : "Manual") + " · " + root.display-mode;
+            open(page) => { root.navigate(page); }
+            launch => {
+                if root.maintenance-active { root.navigate("system"); }
+                else if root.pending-start { root.stay(); }
+                else { root.start-carplay(); }
             }
         }
 
-        // ---------------------------------------------------------------------
-            // RIGHT WORKSPACE (714 x 480 minus safe-area insets)
-            // ---------------------------------------------------------------------
-            VerticalLayout {
-                horizontal-stretch: 1;
-                padding-left: 18px;
-                padding-right: 18px;
-                padding-top: 10px;
-                padding-bottom: 10px;
-                spacing: 10px;
+        if root.active-page != "home": VerticalLayout {
+            x: (parent.width - self.width)/2;
+            width: min(1060px, parent.width);
+            padding-left: 24px; padding-right: 24px;
+            padding-top: root.tall ? 25px : 16px;
+            padding-bottom: root.tall ? 30px : 18px;
+            spacing: root.tall ? 17px : 9px;
 
-                // TOP HEADER BAR
-                HorizontalLayout {
-                    height: 38px;
-                spacing: 10px;
-                alignment: space-between;
-
-                HorizontalLayout {
-                    spacing: 10px;
-                    alignment: start;
-
-                    if root.active-page == "home": Rectangle {
-                        width: 36px;
-                        height: 36px;
-                        y: 1px;
-                        border-radius: 9px;
-                        clip: true;
-                        Image { width: 100%; height: 100%; image-fit: contain; source: @image-url("../../bridge-aa/carplay-rx/assets/car.png"); }
-                    }
-                    Text {
-                        text: root.active-page == "home" ? "Tarmac"
-                            : root.active-page == "perf" ? "Performance"
-                            : root.active-page == "settings" ? "CarPlay Settings"
-                            : root.active-page == "network" ? "Wi-Fi & Bluetooth"
-                            : root.active-page == "trust" ? "Trust a phone"
-                            : root.active-page == "forget" ? "Forget trusted phones"
-                            : root.active-page == "system" ? "System & Sensors"
-                            : root.edit-target == "wifi" ? "Wi-Fi name"
-                            : "Bluetooth name";
-                        font-size: 24px;
-                        font-weight: 700;
-                        color: Palette.ink;
-                        vertical-alignment: center;
+            HorizontalLayout {
+                height: root.tall ? 70px : 56px;
+                spacing: 15px;
+                Action {
+                    width: self.height; icon: Symbols.back;
+                    clicked => {
+                        if root.active-page == "mapping" && root.touch-status.testing { root.recover("undo"); }
+                        else { root.navigate("back"); }
                     }
                 }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: end;
-
-                    StatusPill {
-                        y: 8px;
-                        text: root.night-status;
-                        dot-color: Palette.blue;
-                    }
-
-                    if root.has-car-logo: Rectangle {
-                        width: 40px;
-                        height: 40px;
-                        y: 2px;
-                        border-radius: 10px;
-                        background: Palette.surface-alt;
-                        border-width: 1px;
-                        border-color: Palette.border;
-                        clip: true;
-
-                        Image {
-                            width: 32px;
-                            height: 32px;
-                            x: 4px;
-                            y: 4px;
-                            source: root.car-logo;
-                            image-fit: contain;
-                        }
-                    }
+                Label { text: root.page-title; font-size: root.tall ? 34px : 28px; horizontal-stretch: root.in-settings || root.active-page == "perf" ? 0 : 1; }
+                if root.active-page == "perf": HorizontalLayout {
+                    horizontal-stretch: 1; spacing: 8px;
+                    Rectangle { width: 9px; height: 9px; border-radius: 5px; background: Palette.accent; y: (parent.height - self.height)/2; }
+                    Hint { text: root.preview ? "OBD-II demo" : root.obd-status; wrap: no-wrap; horizontal-stretch: 1; min-width: 0px; }
+                }
+                if root.in-settings: Hint {
+                    horizontal-stretch: 1; min-width: 0px; font-size: 16px;
+                    text: root.notice != "" ? root.notice : root.active-page == "system" ? root.update-status : "";
+                }
+                if !root.maintenance-active && !root.touch-status.testing && root.active-page != "clear-touch"
+                    && root.active-page != "reset" && root.active-page != "profile" && root.active-page != "hide-app" && root.active-page != "forget-station"
+                    && root.active-page != "trust" && root.active-page != "forget"
+                    && root.active-page != "keyboard" && root.active-page != "join" && root.active-page != "web": Action {
+                    width: 234px; label: root.projection; icon: Symbols.launch; primary: true;
+                    clicked => { root.start-carplay(); }
                 }
             }
 
-            // =================================================================
-            // PAGE 1: ACCUEIL VIVANT (CarPlay Hero + Horloge + Résumé Voiture + Trajet)
-            // =================================================================
-            if root.active-page == "home": VerticalLayout {
-                vertical-stretch: 1;
-                spacing: 10px;
+            if root.in-settings: SettingsList {
+                section: root.active-page; offset <=> root.settings-y;
+                select(page) => { root.navigate(page); }
 
-                body := Rectangle {
+                if root.active-page == "settings": VerticalLayout {
+                    spacing: 6px;
+                    Setting {
+                        title: "Start automatically"; detail: "Open CarPlay when the radio connects";
+                        toggle: true; checked: root.car.auto-start;
+                        clicked => { root.toggle-auto-start(); }
+                    }
+                    MusicQuality { pcm: root.car.pcm-music; select(pcm) => { root.set-music(pcm); } }
+                    Section { text: "Layout"; }
+                    Setting {
+                        title: "Remember this screen"; toggle: true; checked: root.remembered;
+                        detail: root.remembered ? "Separate sidebar, size and screen edges" : "Use a separate layout for this display";
+                        clicked => { root.remember(!self.checked); }
+                    }
+                    Setting {
+                        title: "Sidebar & control size";
+                        detail: (root.car.sidebar == "left" ? "Left" : root.car.sidebar == "right" ? "Right" : "Bottom") + " sidebar · " + root.car.scale-percent + "%";
+                        clicked => { root.navigate("layout"); }
+                    }
+                    Section { text: "Phone calls"; }
+                    Setting {
+                        title: "Play/pause between calls"; detail: "Use the steering-wheel phone button";
+                        toggle: true; checked: root.car.phone-play-pause;
+                        clicked => { root.save-option("phone_play_pause", self.checked ? "false" : "true"); }
+                    }
+                    Setting {
+                        title: "Uncompressed calls (PCM)"; detail: "Leave off to let your iPhone choose";
+                        toggle: true; checked: root.car.pcm-calls;
+                        clicked => { root.save-option("pcm_calls", self.checked ? "false" : "true"); }
+                    }
+                    Section { text: "CarPlay app"; }
+                    Setting {
+                        title: "Show app in CarPlay"; toggle: true; checked: root.car.show-app;
+                        detail: "Open Tarmac from the CarPlay app grid";
+                        clicked => {
+                            if self.checked { root.navigate("hide-app"); }
+                            else { root.save-option("return_button", "true"); }
+                        }
+                    }
+                    Setting { title: "App name"; detail: root.car.app-name; clicked => { root.open-editor("app"); } }
+                    Setting { title: "App icon"; detail: root.icon-name; clicked => { root.navigate("icons"); } }
+                }
+
+                if root.active-page == "display": VerticalLayout {
+                    spacing: 6px;
+                    Section { text: "Appearance"; }
+                    HorizontalLayout {
+                        height: 56px; spacing: 6px;
+                        Action { label: "Auto"; primary: root.theme == "auto"; clicked => { root.set-theme("auto"); } }
+                        Action { label: "Day"; icon: Symbols.sun; primary: root.theme == "day"; clicked => { root.set-theme("day"); } }
+                        Action { label: "Night"; icon: Symbols.moon; primary: root.theme == "night"; clicked => { root.set-theme("night"); } }
+                    }
+                    Setting {
+                        title: "Sunset to sunrise"; detail: "Use local daylight for Tarmac only";
+                        toggle: true; checked: root.solar-status != "off"; clicked => { root.set-dashboard-solar(!self.checked); }
+                    }
+                    Group {
+                        Reading { label: "Tarmac"; value: root.display-mode + (root.solar-status == "active" ? " · Solar" : root.solar-status == "waiting" ? " · Waiting for GPS" : ""); }
+                        Reading { label: "CarPlay request"; value: root.requested; }
+                    }
+                    Section { text: "Maximum resolution"; }
+                    HorizontalLayout {
+                        height: 56px; spacing: 6px;
+                        for res in ["0", "480", "720", "1080"]: Action {
+                            label: res == "0" ? "Auto" : res + "p"; primary: res == root.car.resolution;
+                            clicked => { root.save-option("max_resolution", res); }
+                        }
+                    }
+                    Hint { height: 30px; font-size: 16px; text: "The radio chooses a supported size. Restart to apply."; }
+                    Section { text: "Maximum frame rate"; }
+                    HorizontalLayout {
+                        height: 56px; spacing: 6px;
+                        for rate in ["10", "15", "20", "30"]: Action {
+                            label: rate + " fps"; primary: rate == root.car.fps;
+                            clicked => { root.save-option("fps", rate); }
+                        }
+                    }
+                    Setting {
+                        title: "Uconnect video compatibility"; toggle: true; checked: root.car.compatibility;
+                        detail: "Adapt video for the radio decoder";
+                        clicked => { root.save-option("h264_poc2", self.checked ? "0" : "1"); }
+                    }
+                    Section { text: root.remembered ? "Screen edges · This screen" : "Screen edges · Shared layout"; }
+                    Hint {
+                        height: 48px; font-size: 16px; color: root.invalid-edges ? Palette.red : Palette.muted;
+                        text: root.invalid-edges ? "CarPlay will ignore these margins. Leave at least 120 px visible."
+                            : "Increase an edge to bring clipped controls into view. Auto uses the radio margin.";
+                    }
+                    Edge {
+                        edge: "Top"; inset: root.car.inset-top; margin: root.car.radio-top;
+                        save(value) => { root.save-option("inset_top", value); }
+                    }
+                    Edge {
+                        edge: "Bottom"; inset: root.car.inset-bottom; margin: root.car.radio-bottom;
+                        save(value) => { root.save-option("inset_bottom", value); }
+                    }
+                }
+
+                if root.active-page == "touch": VerticalLayout {
+                    spacing: 5px;
+                    Setting {
+                        title: "Assisted touch"; detail: "Turn off for direct, high-precision input";
+                        toggle: true; checked: root.car.assisted;
+                        clicked => { root.save-option("assist_buttons", self.checked ? "false" : "true"); }
+                    }
+                    Setting {
+                        title: "Calibrate touch"; detail: root.touch-status.saved ? "Saved for this display" : "Align taps with three targets";
+                        clicked => { root.navigate("calibrate"); }
+                    }
+                    Setting {
+                        title: "Manual mapping";
+                        detail: root.touch-status.mode == 0 ? "Automatic" : root.touch-status.mode == 1 ? "Radio grid" : root.touch-status.mode == 2 ? "Video pixels" : "Visible area · " + root.touch-status.trim + " px";
+                        clicked => { root.navigate("mapping"); }
+                    }
+                    Setting { title: "Recover from your phone"; detail: "If taps don’t land"; clicked => { root.navigate("join"); } }
+                    Group {
+                        Reading { label: "Visible display"; value: root.display-status; }
+                        Reading { label: "Radio touch grid"; value: root.car.touch-grid == "" ? "Not reported" : root.car.touch-grid; }
+                    }
+                }
+
+                if root.active-page == "network": VerticalLayout {
+                    spacing: 6px;
+                    if !root.resumable: Setting { title: "Pair an iPhone"; clicked => { root.start-carplay(); } }
+                    Setting { title: "Settings on your phone"; detail: "Join " + root.wifi-name + " Wi-Fi"; clicked => { root.navigate("join"); } }
+                    Section { text: "Device names · Apply on restart"; }
+                    Setting { title: "Hotspot name"; detail: root.wifi-name; clicked => { root.open-editor("wifi"); } }
+                    Setting { title: "Bluetooth name"; detail: root.bluetooth-name; clicked => { root.open-editor("bluetooth"); } }
+                    if root.can-manage-trust: Section { text: "Browser access"; }
+                    if root.can-manage-trust: Setting { title: "Trust a browser"; clicked => { root.navigate("consent"); } }
+                    if root.can-manage-trust: Setting { title: "Revoke browser access"; danger: true; clicked => { root.navigate("forget"); } }
+                }
+
+                if root.active-page == "help": VerticalLayout {
+                    spacing: 6px;
+                    Setting { title: "Phone won’t connect"; clicked => { root.navigate("connection"); } }
+                    Setting { title: "Blank or blurry screen"; clicked => { root.navigate("picture"); } }
+                    Setting { title: "Taps miss the target"; clicked => { root.navigate("touch"); } }
+                    MusicQuality { pcm: root.car.pcm-music; select(pcm) => { root.set-music(pcm); } }
+                    Hint { height: 52px; text: "Download a diagnostic report from a trusted browser."; }
+                }
+
+                if root.active-page == "system": VerticalLayout {
+                    spacing: 6px;
+                    DisplaySummary {
+                        car: root.car; touch: root.touch-status; visible-size: root.display-status;
+                        theme: root.theme; solar: root.solar-status; current-mode: root.display-mode;
+                        requested: root.requested; remembered: root.remembered; icon-name: root.icon-name;
+                        wifi-name: root.wifi-name; bluetooth-name: root.bluetooth-name;
+                        private-drive: root.private-drive; break-minutes: root.break-minutes;
+                    }
+                    Section { text: "Device status"; }
+                    Group {
+                        Reading { label: "Tarmac"; value: root.version-text + " · " + root.build-text; }
+                        Reading { label: "Vehicle GPS"; value: root.gps-status; }
+                        Reading { label: "CPU temperature"; value: root.cpu-temp; }
+                    }
+                    if !root.maintenance-active && root.station-available: Setting {
+                        title: "Maintenance Wi-Fi"; detail: root.station-saved ? "Network saved" : "Set up a network";
+                        clicked => { root.navigate("station"); }
+                    }
+                    if !root.maintenance-active: Setting { title: "Software updates"; clicked => { root.navigate("updates"); } }
+                    if !root.maintenance-active: Setting { title: "Reset settings"; danger: true; clicked => { root.navigate("reset"); } }
+                }
+            }
+
+            if root.active-page == "profile": VerticalLayout {
+                spacing: 14px;
+                Feature { icon: Symbols.display; title: "Forget this layout?"; detail: "This removes the saved sidebar, size and edges for this screen. CarPlay will use the shared layout on reconnect."; }
+                if root.notice != "": Hint { text: root.notice; }
+                HorizontalLayout {
+                    height: 62px; spacing: 8px;
+                    Action { label: "Cancel"; clicked => { root.navigate("back"); } }
+                    Action { label: "Forget layout"; danger: true; clicked => { root.remember(false); } }
+                }
+            }
+            if root.active-page == "layout": VerticalLayout {
+                spacing: 14px;
+                LayoutPreview {
+                    sidebar: root.car.sidebar; scale-percent: root.car.scale-percent; tall: root.tall;
+                    set-side(side) => { root.set-sidebar(side); }
+                    set-size(size) => { root.set-scale(size); }
+                }
+                Hint { text: root.notice != "" ? root.notice : "Applies on reconnect. Your iPhone chooses the final layout."; }
+            }
+            if root.active-page == "hide-app": VerticalLayout {
+                spacing: 12px;
+                Feature { icon: Symbols.cast; title: "Hide the Tarmac shortcut?"; detail: "You’ll lose the shortcut back to this dashboard. To restore it, open CarPlay settings on your phone and turn on Show the app."; }
+                if root.notice != "": Hint { text: root.notice; }
+                HorizontalLayout {
+                    height: 64px; spacing: 10px;
+                    Action { label: "Cancel"; clicked => { root.navigate("back"); } }
+                    Action { label: "Hide app"; danger: true; clicked => { root.save-option("return_button", "false"); } }
+                }
+            }
+            if root.active-page == "icons": IconPicker {
+                current: root.car.icon; upload: root.car-logo; has-upload: root.has-car-logo; notice: root.notice;
+                choose(value) => { root.choose-icon(value); }
+                open-phone => { root.navigate("join"); }
+            }
+            if root.active-page == "join": VerticalLayout {
+                spacing: 12px;
+                Feature {
+                    show-qr: root.has-qr-wifi; qr: root.qr-wifi-image; icon: Symbols.wifi;
+                    title: "1. Join the hotspot";
+                    detail: (root.has-qr-wifi ? "Scan with your camera or choose “" : "Choose “") + root.wifi-name + "” in Wi-Fi settings. Stay connected even without internet.";
+                }
+                Action { height: 64px; primary: true; label: "I’m connected"; clicked => { root.navigate("web"); } }
+            }
+            if root.active-page == "web": VerticalLayout {
+                spacing: 12px;
+                Feature {
+                    show-qr: root.has-qr-web; qr: root.qr-web-image; icon: Symbols.phone;
+                    title: root.ssh-settings ? "2. Connect by SSH" : "2. Open settings";
+                    detail: root.ssh-settings ? "On a computer, use your Pi username.\nssh -N -L 127.0.0.1:8080:127.0.0.1:80 pi@172.31.0.2\nOpen http://127.0.0.1:8080 there."
+                        : "Open https://" + root.web-url + (root.web-url == "tarmac.local" ? " or https://172.31.0.2" : "") + ". Verify the certificate. This link grants no private access.";
+                }
+                Action { label: "Done"; height: 62px; primary: true; clicked => { root.navigate("home"); } }
+            }
+            if root.active-page == "consent": VerticalLayout {
+                spacing: 14px;
+                Feature { icon: Symbols.lock; title: "Use your own phone"; detail: "While parked, join " + root.wifi-name + " Wi-Fi. A trusted browser can view location, trips and logs, run diagnostics and install updates."; }
+                HorizontalLayout {
+                    height: 64px; spacing: 12px;
+                    Action { label: "Wi-Fi help"; clicked => { root.navigate("join"); } }
+                    Action { label: "Show trust code"; primary: true; clicked => { root.navigate("trust"); } }
+                }
+            }
+            if root.active-page == "trust": VerticalLayout {
+                spacing: 14px;
+                Feature {
+                    show-qr: root.has-qr-trust; qr: root.qr-trust-image; icon: Symbols.lock;
+                    title: root.has-qr-trust ? "Scan with your phone" : "Browser access";
+                    detail: root.has-qr-trust ? "One use · Expires in 2 minutes\nUse the browser you want to keep. Leaving this screen cancels the code." : root.trust-notice;
+                }
+                HorizontalLayout {
+                    height: 64px; spacing: 12px;
+                    Action { label: root.has-qr-trust ? "Cancel code" : "Done"; clicked => { root.navigate("network"); } }
+                    Action { label: "New code"; clicked => { root.navigate("trust"); } }
+                }
+            }
+            if root.active-page == "forget": VerticalLayout {
+                spacing: 14px;
+                Feature { icon: Symbols.lock; title: root.phones-forgotten ? "Access revoked" : "Sign out all trusted browsers?"; detail: root.trust-notice != "" ? root.trust-notice : "Everyone will need to request access again. Wi-Fi and CarPlay stay paired."; }
+                HorizontalLayout {
+                    height: 64px; spacing: 12px;
+                    Action { label: root.phones-forgotten ? "Done" : "Cancel"; clicked => { root.navigate("network"); } }
+                    if !root.phones-forgotten: Action { label: "Revoke access"; danger: true; clicked => { root.forget-phones(); } }
+                }
+            }
+
+            if root.active-page == "connection": VerticalLayout {
+                spacing: 12px;
+                Feature { icon: Symbols.wifi; title: "Check your iPhone"; detail: "Turn on Wi-Fi and Bluetooth. In Settings → General → CarPlay, allow CarPlay while locked. Try again before restarting the connection."; }
+                HorizontalLayout {
+                    height: 64px; spacing: 12px;
+                    Action { label: "Restart connection"; clicked => { root.navigate("restart"); } }
+                    Action { label: "Try again"; primary: true; clicked => { root.start-carplay(); } }
+                }
+            }
+            if root.active-page == "restart": VerticalLayout {
+                spacing: 12px;
+                Feature { icon: Symbols.reset; title: "Restart CarPlay?"; detail: "This interrupts the current session, including music and directions. Pairing and preferences stay saved."; }
+                Action { height: 62px; label: "Restart CarPlay"; primary: true; clicked => { root.restart-carplay(); } }
+            }
+            if root.active-page == "picture": VerticalLayout {
+                spacing: 9px;
+                if root.resumable: Item { title: "Refresh & resume"; icon: Symbols.cast; detail: "Request a fresh picture"; clicked => { root.start-carplay(); } }
+                Item { title: "Restart video"; icon: Symbols.reset; detail: "Keep your phone paired"; clicked => { root.recover("video"); } }
+                Item { title: "Video settings"; icon: Symbols.display; detail: "Resolution & frame rate"; clicked => { root.navigate("display"); } }
+                Item { title: "Recover from your phone"; icon: Symbols.phone; detail: "For a blank screen"; clicked => { root.navigate("join"); } }
+                Hint { text: root.notice != "" ? root.notice : "Restarting video briefly interrupts the picture. Keep Android Auto open."; }
+            }
+            if root.active-page == "calibrate": VerticalLayout {
+                spacing: 12px;
+                Feature {
+                    title: "Line up your taps"; icon: Symbols.sliders;
+                    detail: root.preview ? "Tap the center of each of three rings. Tap outside a ring to cancel the preview." : "While parked, tap the center of each of three rings. Tarmac saves the result for this display. Wait 30 seconds without tapping to cancel.";
+                }
+                Hint { text: root.notice != "" ? root.notice : root.touch-status.calibration; }
+                HorizontalLayout {
+                    height: 64px; spacing: 10px;
+                    if root.touch-status.saved: Action { label: "Clear calibration"; clicked => { root.navigate("clear-touch"); } }
+                    Action { label: root.touch-status.saved ? "Recalibrate" : "Start calibration"; primary: true; clicked => { root.recover("calibrate"); } }
+                }
+            }
+            if root.active-page == "clear-touch": VerticalLayout {
+                spacing: 12px;
+                Feature { title: "Clear this calibration?"; icon: Symbols.reset; detail: "Taps will follow the radio margins again. Other saved screens stay the same."; }
+                if root.notice != "": Hint { text: root.notice; }
+                HorizontalLayout {
+                    height: 64px; spacing: 10px;
+                    Action { label: "Cancel"; clicked => { root.navigate("back"); } }
+                    Action { label: "Clear calibration"; danger: true; clicked => { root.recover("clear"); } }
+                }
+            }
+            if root.active-page == "mapping" && !root.touch-status.testing: Mapping {
+                status: root.touch-status; notice: root.notice;
+                test(mode, trim) => { root.test-mapping(mode, trim); }
+            }
+            if root.active-page == "mapping" && root.touch-status.testing: VerticalLayout {
+                spacing: 12px;
+                Feature { title: "Do your taps line up?"; icon: Symbols.check; detail: "Tap Keep mapping to use it until Android Auto reconnects. If you can’t tap, the previous mapping returns automatically after 15 seconds."; }
+                if root.notice != "": Hint { text: root.notice; }
+                HorizontalLayout {
+                    height: 72px; spacing: 12px;
+                    Action { label: "Undo"; clicked => { root.recover("undo"); } }
+                    Action { label: "Keep mapping"; primary: true; clicked => { root.recover("keep"); } }
+                }
+            }
+            if root.active-page == "updates": VerticalLayout {
+                spacing: 12px;
+                Feature { icon: Symbols.phone; title: "Park and use stable power"; detail: "Trust a browser before disconnecting USB data. Keep power connected. Rejoin Tarmac Wi-Fi and open About & updates on your phone."; }
+                Action { label: "Settings on your phone"; height: 62px; clicked => { root.navigate("join"); } }
+            }
+            if root.active-page == "station": VerticalLayout {
+                spacing: 12px;
+                Feature {
+                    icon: Symbols.wifi;
+                    title: root.station-saved ? "Maintenance network saved" : "Wi-Fi for software updates";
+                    detail: "Use a trusted 2.4 GHz WPA2 network with internet access. Tarmac connects only during parked maintenance. Your CarPlay hotspot stays the same.";
+                }
+                if root.notice != "" || root.preview: Hint { text: root.notice != "" ? root.notice : "Preview only. Use sample details here."; }
+                HorizontalLayout {
+                    height: 64px; spacing: 10px;
+                    if root.station-saved: Action { label: "Forget network"; clicked => { root.navigate("forget-station"); } }
+                    Action { label: root.station-saved ? "Replace network" : "Add network"; primary: true; clicked => { root.open-editor("ssid"); } }
+                }
+            }
+            if root.active-page == "forget-station": VerticalLayout {
+                spacing: 12px;
+                Feature { title: "Forget maintenance Wi-Fi?"; icon: Symbols.reset; detail: "You’ll need to enter a network again before checking for updates. Your CarPlay pairing stays saved."; }
+                if root.notice != "": Hint { text: root.notice; }
+                HorizontalLayout {
+                    height: 64px; spacing: 10px;
+                    Action { label: "Cancel"; clicked => { root.navigate("back"); } }
+                    Action { label: "Forget network"; danger: true; clicked => { root.forget-station(); } }
+                }
+            }
+            if root.active-page == "reset": VerticalLayout {
+                spacing: 12px;
+                Feature { icon: Symbols.reset; title: "Restore default settings?"; detail: "Reset CarPlay, theme, app name, uploaded icon and this screen’s layout. Keep other screens, calibration, device names, pairings and trips."; }
+                if root.notice != "": Hint { text: root.notice; }
+                HorizontalLayout {
+                    height: 64px; spacing: 10px;
+                    Action { label: "Cancel"; clicked => { root.navigate("back"); } }
+                    Action { label: "Reset settings"; danger: true; clicked => { root.reset-settings(); } }
+                }
+            }
+
+            if root.active-page == "trip": VerticalLayout {
+                z: -1; // Keep the landscape behind the navigation buttons.
+                spacing: 11px;
+                Rectangle {
                     vertical-stretch: 1;
-                    // The Impreza's 1080p offer leaves a tall central viewport.
-                    property <bool> stacked: self.height > self.width;
-
-                    hero := Rectangle {
-                        x: 0;
-                        y: 0;
-                        width: body.stacked ? body.width : (body.width - 12px) * 0.52;
-                        height: body.stacked ? (body.height - 12px) * 0.47 : body.height;
-                        border-radius: 20px;
-                        background: root.day-mode
-                            ? @linear-gradient(145deg, #0d3b3e 0%, #0a2533 100%)
-                            : @linear-gradient(145deg, #10323a 0%, #0d1d2e 60%, #091322 100%);
-                        border-width: 1.5px;
-                        border-color: #1f5c63;
-
-                        VerticalLayout {
-                            padding: 18px;
-                            spacing: 10px;
-                            alignment: space-between;
-
-                            // Top row: Live status pill + Big Clock
-                            HorizontalLayout {
-                                alignment: space-between;
-
-                                VerticalLayout {
-                                    spacing: 4px;
-                                    alignment: start;
-
-                                    Rectangle {
-                                        height: 26px;
-                                        width: 126px;
-                                        border-radius: 13px;
-                                        background: #14494e;
-                                        border-width: 1px;
-                                        border-color: #24787a;
-
-                                        HorizontalLayout {
-                                            padding-left: 9px;
-                                            padding-right: 9px;
-                                            spacing: 6px;
-                                            alignment: center;
-                                            Rectangle {
-                                                width: 7px; height: 7px; y: 9px; border-radius: 3.5px;
-                                                background: #22e3c3;
-                                            }
-                                            Text {
-                                                text: "WIRELESS";
-                                                font-size: 10px; font-weight: 700; color: #6ff7df;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        text: root.version-text + " · " + root.bluetooth-name;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        color: #7ea3b8;
-                                        overflow: elide;
-                                    }
-                                }
-
-                                Text {
-                                    text: root.clock-time;
-                                    font-size: 38px;
-                                    font-weight: 700;
-                                    color: #f8fafc;
-                                    vertical-alignment: top;
-                                }
-                            }
-
-                            // Center Hero Title
-                            VerticalLayout {
-                                spacing: 4px;
-                                Text {
-                                    text: "Apple CarPlay";
-                                    font-size: 30px;
-                                    font-weight: 700;
-                                    color: #f8fafc;
-                                }
-                                Text {
-                                    text: root.maintenance-active ? "Paused for maintenance"
-                                        : root.auto-start ? "Auto-start enabled"
-                                        : "Tap Start to connect wirelessly";
-                                    font-size: 12px;
-                                    color: #93afc4;
-                                    overflow: elide;
-                                }
-                            }
-
-                            // Primary CTA + Restart button row
-                            HorizontalLayout {
-                                height: 56px;
-                                spacing: 8px;
-
-                                Rectangle {
-                                    horizontal-stretch: 1;
-                                    border-radius: 14px;
-                                    background: cp_ta.pressed ? #0fb89b
-                                        : @linear-gradient(90deg, #14d4b4 0%, #22c1dc 100%);
-
-                                    HorizontalLayout {
-                                        padding-left: 16px;
-                                        padding-right: 16px;
-                                        alignment: space-between;
-                                        Text {
-                                            text: root.maintenance-active ? "Maintenance" : "Start CarPlay";
-                                            font-size: 17px;
-                                            font-weight: 700;
-                                            color: #041d1c;
-                                            vertical-alignment: center;
-                                        }
-                                        Path {
-                                            width: 20px; height: 20px; y: 18px;
-                                            viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
-                                            commands: "M 5 12 L 19 12 M 13 6 L 19 12 L 13 18";
-                                            stroke: #041d1c; stroke-width: 2.5px;
-                                            stroke-line-cap: round; stroke-line-join: round; fill: transparent;
-                                        }
-                                    }
-
-                                    cp_ta := TouchArea {
-                                        clicked => {
-                                            if root.maintenance-active { root.navigate("system"); }
-                                            else { root.start-carplay(); }
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    width: 56px;
-                                    border-radius: 14px;
-                                    background: rst_ta.pressed ? #264857 : #142c3b;
-                                    border-width: 1px;
-                                    border-color: #275366;
-
-                                    Path {
-                                        width: 22px; height: 22px; x: 17px; y: 17px;
-                                        viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
-                                        commands: "M 20 12 A 8 8 0 1 1 17.5 6.2 M 17.5 3 L 17.5 7 L 13.5 7";
-                                        stroke: #fbbf24; stroke-width: 2.2px;
-                                        stroke-line-cap: round; stroke-line-join: round; fill: transparent;
-                                    }
-
-                                    rst_ta := TouchArea {
-                                        enabled: !root.maintenance-active;
-                                        clicked => { root.restart-carplay(); }
-                                    }
-                                }
-                            }
-                        }
+                    // The landscape extends behind the header to the visible radio edges.
+                    Scenery {
+                        private property <length> header: parent.absolute-position.y - root.safe-inset-y;
+                        width: root.width - 2 * root.safe-inset-x;
+                        // Limit the crop on portrait screens so the sun stays in view.
+                        height: min(parent.height + self.header, self.width);
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height - self.header) / 2;
+                        day: root.day-mode;
+                        tall: root.tall;
+                        trip: true;
                     }
-
-                    if !root.obd-connected: VerticalLayout {
-                        x: body.stacked ? 0px : hero.width + 12px;
-                        y: body.stacked ? hero.height + 12px : 0px;
-                        width: body.width - self.x;
-                        height: body.height - self.y;
-                        spacing: 10px;
-
-                        QuickCard {
-                            height: (parent.height - 20px) / 3;
-                            title: "Wi-Fi & Bluetooth";
-                            subtitle: "Pair with " + root.bluetooth-name;
-                            icon-tint: Palette.blue;
-                            icon-bg: Palette.blue-bg;
-                            icon-commands: "M 7 7 L 17 17 L 12 22 L 12 2 L 17 7 L 7 17";
-                            clicked => { root.navigate("network"); }
-                        }
-                        QuickCard {
-                            height: (parent.height - 20px) / 3;
-                            title: "Display";
-                            subtitle: root.display-status;
-                            icon-commands: "M 4 4 H 20 Q 22 4 22 6 V 16 Q 22 18 20 18 H 4 Q 2 18 2 16 V 6 Q 2 4 4 4 Z M 8 21 H 16";
-                            clicked => { root.navigate("settings"); }
-                        }
-                        QuickCard {
-                            height: (parent.height - 20px) / 3;
-                            title: "System";
-                            subtitle: root.ssh-settings ? "Status and settings" : "Status and updates";
-                            icon-tint: Palette.amber;
-                            icon-bg: Palette.amber-bg;
-                            icon-commands: "M 2 12 H 7 L 10 4 L 14 20 L 17 12 H 22";
-                            clicked => { root.navigate("system"); }
-                        }
+                    VerticalLayout {
+                        alignment: center; padding-left: 28px; spacing: 10px;
+                        Label { text: root.private-drive ? "Trip recording paused" : root.obd-connected ? "Vehicle data" : "Vehicle GPS"; color: Palette.accent; }
+                        Label { text: root.perf-trip-active && !root.private-drive ? root.perf-trip-dist : root.private-drive ? "Private drive" : "No trip yet"; font-size: root.perf-trip-active && !root.private-drive ? 62px : 40px; }
+                        Label { text: root.private-drive ? "Until restart or manual resume" : root.perf-trip-active ? root.perf-trip-dur + root.trip-speed : root.obd-connected || root.gps-status == "Vehicle fix" ? "Waiting for movement" : "Waiting for vehicle GPS"; font-size: 19px; }
                     }
-
-                    if root.obd-connected: VerticalLayout {
-                        x: body.stacked ? 0px : hero.width + 12px;
-                        y: body.stacked ? hero.height + 12px : 0px;
-                        width: body.width - self.x;
-                        height: body.height - self.y;
-                        spacing: 10px;
-
-                        // LIVE VEHICLE STATUS CARD (Fuel + Range + Battery + Engine Temp)
-                        Rectangle {
-                            height: max(148px, parent.height * 0.39);
-                            border-radius: 18px;
-                            background: Palette.surface;
-                            border-width: 1px;
-                            border-color: root.obd-dpf-regen ? Palette.amber : Palette.border;
-
-                            VerticalLayout {
-                                padding: 14px;
-                                spacing: 8px;
-                                alignment: space-between;
-
-                                HorizontalLayout {
-                                    alignment: space-between;
-                                    Text {
-                                        text: "VEHICLE DATA";
-                                        font-size: 11px;
-                                        font-weight: 700;
-                                        color: Palette.muted;
-                                    }
-                                    Text {
-                                        text: root.obd-dpf-regen ? "DPF ACTIVE"
-                                            : root.obd-connected ? "● OBD online"
-                                            : "○ OBD offline";
-                                        font-size: 11px;
-                                        font-weight: 700;
-                                        color: root.obd-dpf-regen ? Palette.amber
-                                            : root.obd-connected ? Palette.accent
-                                            : Palette.subtle;
-                                    }
-                                }
-
-                                // Fuel level bar + Range
-                                VerticalLayout {
-                                    spacing: 5px;
-                                    HorizontalLayout {
-                                        alignment: space-between;
-                                        Text {
-                                            text: "Fuel  " + root.obd-fuel;
-                                            font-size: 15px;
-                                            font-weight: 700;
-                                            color: Palette.ink;
-                                        }
-                                        Text {
-                                            text: root.perf-range-miles;
-                                            font-size: 14px;
-                                            font-weight: 700;
-                                            color: Palette.accent;
-                                        }
-                                    }
-                                    Rectangle {
-                                        height: 9px;
-                                        border-radius: 4.5px;
-                                        background: Palette.surface-alt;
-                                        clip: true;
-                                        Rectangle {
-                                            x: 0; y: 0;
-                                            height: parent.height;
-                                            width: parent.width * root.obd-fuel-ratio;
-                                            border-radius: 4.5px;
-                                            background: root.obd-fuel-ratio <= 0.16 ? Palette.red
-                                                : root.obd-fuel-ratio <= 0.28 ? Palette.amber
-                                                : Palette.accent;
-                                        }
-                                    }
-                                }
-
-                                // 3 Mini Vitals (Eau, Batterie, Conso)
-                                HorizontalLayout {
-                                    spacing: 8px;
-
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        height: 44px;
-                                        border-radius: 10px;
-                                        background: Palette.surface-alt;
-                                        VerticalLayout {
-                                            padding: 6px; alignment: center;
-                                            Text { text: "COOLANT"; font-size: 9px; font-weight: 700; color: Palette.muted; horizontal-alignment: center; }
-                                            Text { text: root.obd-coolant; font-size: 14px; font-weight: 700; color: Palette.blue; horizontal-alignment: center; }
-                                        }
-                                    }
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        height: 44px;
-                                        border-radius: 10px;
-                                        background: Palette.surface-alt;
-                                        VerticalLayout {
-                                            padding: 6px; alignment: center;
-                                            Text { text: "BATTERY"; font-size: 9px; font-weight: 700; color: Palette.muted; horizontal-alignment: center; }
-                                            Text { text: root.obd-battery; font-size: 14px; font-weight: 700; color: Palette.accent; horizontal-alignment: center; }
-                                        }
-                                    }
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        height: 44px;
-                                        border-radius: 10px;
-                                        background: Palette.surface-alt;
-                                        VerticalLayout {
-                                            padding: 6px; alignment: center;
-                                            Text { text: "MPG"; font-size: 9px; font-weight: 700; color: Palette.muted; horizontal-alignment: center; }
-                                            Text { text: root.obd-consumption; font-size: 13px; font-weight: 700; color: Palette.ink; horizontal-alignment: center; overflow: elide; }
-                                        }
-                                    }
-                                }
-                            }
-
-                            TouchArea { clicked => { root.navigate("perf"); } }
-                        }
-
-                        // ACTIVE TRIP LIVE CARD
-                        Rectangle {
-                            height: max(102px, parent.height * 0.30);
-                            border-radius: 16px;
-                            background: Palette.surface;
-                            border-width: 1px;
-                            border-color: root.perf-trip-active ? Palette.accent-border : Palette.border;
-
-                            VerticalLayout {
-                                padding: 13px;
-                                spacing: 6px;
-                                alignment: space-between;
-
-                                HorizontalLayout {
-                                    alignment: space-between;
-                                    Text {
-                                        text: root.perf-trip-active ? "● TRIP ACTIVE" : "TRIP & ECONOMY";
-                                        font-size: 11px;
-                                        font-weight: 700;
-                                        color: root.perf-trip-active ? Palette.accent : Palette.muted;
-                                    }
-                                    Text {
-                                        text: "Eco " + root.perf-eco-score;
-                                        font-size: 11px;
-                                        font-weight: 700;
-                                        color: Palette.blue;
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    spacing: 10px;
-                                    alignment: space-between;
-
-                                    VerticalLayout {
-                                        Text { text: root.perf-trip-dist; font-size: 22px; font-weight: 700; color: Palette.ink; }
-                                        Text { text: "Distance"; font-size: 10px; color: Palette.muted; }
-                                    }
-                                    VerticalLayout {
-                                        Text { text: root.perf-trip-dur; font-size: 22px; font-weight: 700; color: Palette.ink; }
-                                        Text { text: "Time"; font-size: 10px; color: Palette.muted; }
-                                    }
-                                    VerticalLayout {
-                                        Text { text: root.perf-avg-mpg; font-size: 20px; font-weight: 700; color: Palette.accent; horizontal-alignment: right; }
-                                        Text { text: "Average"; font-size: 10px; color: Palette.muted; horizontal-alignment: right; }
-                                    }
-                                }
-                            }
-
-                            TouchArea {
-                                clicked => {
-                                    root.set-perf-tab("voyage");
-                                    root.navigate("perf");
-                                }
-                            }
-                        }
-
-                        // QUICK SHORTCUTS ROW (Perf Corsa + Test Flash Alerte)
+                }
+                if !root.moving: HorizontalLayout {
+                    height: 68px; spacing: 12px;
+                    Setting {
+                        title: "Private drive"; toggle: true; checked: root.private-drive;
+                        detail: self.checked ? "Tap to resume recording" : "Pause recording until restart";
+                        width: root.private-drive ? parent.width : parent.width * 0.46;
+                        clicked => { root.set-private(!self.checked); }
+                    }
+                    if !root.private-drive: VerticalLayout {
+                        spacing: 4px;
+                        Label { height: 20px; font-size: 17px; text: root.reminder + " · This trip"; }
                         HorizontalLayout {
-                            vertical-stretch: 1;
-                            spacing: 10px;
-
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                border-radius: 14px;
-                                background: p_go.pressed ? #54101f : @linear-gradient(120deg, #330914 0%, #19070d 100%);
-                                border-width: 1px;
-                                border-color: #781c33;
-
-                                HorizontalLayout {
-                                    padding-left: 14px; padding-right: 14px; alignment: space-between;
-                                    Text { text: "Performance"; font-size: 14px; font-weight: 700; color: #ff4d6a; vertical-alignment: center; }
-                                    Text { text: "›"; font-size: 18px; font-weight: 700; color: #ff4d6a; vertical-alignment: center; }
-                                }
-                                p_go := TouchArea {
-                                    clicked => {
-                                        root.set-perf-tab("corsa");
-                                        root.navigate("perf");
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                width: 132px;
-                                border-radius: 14px;
-                                background: fl_go.pressed ? Palette.amber-bg : Palette.surface;
-                                border-width: 1px;
-                                border-color: Palette.border;
-
-                                Text {
-                                    text: "Test alert";
-                                    font-size: 13px;
-                                    font-weight: 700;
-                                    color: Palette.amber;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                fl_go := TouchArea { clicked => { root.test-alert-flash(); } }
+                            spacing: 5px;
+                            for mins in [0, 90, 120, 150]: Action {
+                                label: mins == 0 ? "Off" : mins + " min"; primary: root.break-minutes == mins;
+                                size: 16px; min-height: 44px; clicked => { root.set-break(mins); }
                             }
                         }
                     }
                 }
-
-                // BOTTOM NOTICE / WEB BAR
-                Rectangle {
-                    height: 30px;
-                    border-radius: 9px;
-                    background: root.notice != "" ? Palette.accent-bg : Palette.surface;
-                    border-width: 1px;
-                    border-color: root.notice != "" ? Palette.accent-border : Palette.border;
-
-                    HorizontalLayout {
-                        padding-left: 12px; padding-right: 12px; alignment: space-between;
-                        Text {
-                            text: root.maintenance-active ? root.update-status
-                                : root.notice != "" ? root.notice
-                                : root.ssh-settings ? "Settings via SSH · See Network" : "Settings & updates · https://" + root.web-url;
-                            font-size: 12px;
-                            font-weight: root.notice != "" ? 600 : 400;
-                            color: root.notice != "" ? Palette.accent : Palette.muted;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: root.gps-status;
-                            font-size: 11px;
-                            font-weight: 600;
-                            color: Palette.subtle;
-                            vertical-alignment: center;
-                        }
-                    }
+                if root.notice != "" || root.private-drive: Hint {
+                    text: root.notice != "" ? root.notice : "Earlier trips stay saved. GPS, CarPlay and diagnostic logs remain active.";
                 }
+                if !root.moving && root.obd-connected: Item { title: "Vehicle gauges"; detail: "Live readings & diagnostics"; icon: Symbols.gauge; height: root.tall ? 115px : 66px; clicked => { root.navigate("perf"); } }
+                if root.moving && !root.private-drive: Hint { text: root.reminder == "Break due" ? "Time for a break when safe." : "Park to change trip options."; }
             }
-
-            // =================================================================
-            // PAGE 2: RÉGLAGES CARPLAY (Direct Segmented Controls + Toggle)
-            // =================================================================
-            if root.active-page == "settings": VerticalLayout {
-                vertical-stretch: 1;
-                spacing: 10px;
-
-                // Row 1: Auto-start toggle
-                Rectangle {
-                    height: 60px;
-                    border-radius: 14px;
-                    background: Palette.surface;
-                    border-width: 1px;
-                    border-color: Palette.border;
-
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        alignment: space-between;
-
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 2px;
-                            Text { text: "Start CarPlay automatically"; font-size: 15px; font-weight: 700; color: Palette.ink; }
-                            Text { text: "Starts 2 seconds after the radio connects"; font-size: 12px; color: Palette.muted; }
-                        }
-
-                        ToggleSwitch {
-                            y: 13px;
-                            checked: root.auto-start;
-                            toggled => { root.toggle-auto-start(); }
-                        }
-                    }
+            if root.active-page == "perf": VerticalLayout {
+                spacing: 7px;
+                if !root.moving: HorizontalLayout {
+                    height: 56px; spacing: 7px;
+                    Action { label: "Gauges"; primary: root.perf-tab == "voyage"; clicked => { root.set-perf-tab("voyage"); } }
+                    Action { label: "Estimates"; primary: root.perf-tab == "estimates"; clicked => { root.set-perf-tab("estimates"); } }
+                    Action { label: "Records"; primary: root.perf-tab == "records"; clicked => { root.set-perf-tab("records"); } }
+                    Action { label: "Diagnostics"; primary: root.perf-tab == "sante"; clicked => { root.set-perf-tab("sante"); } }
                 }
-
-                // Row 2: Sidebar position
-                Rectangle {
-                    height: 60px;
-                    border-radius: 14px;
-                    background: Palette.surface;
-                    border-width: 1px;
-                    border-color: Palette.border;
-
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 12px;
-                        alignment: space-between;
-
-                        Text { text: "CarPlay sidebar"; font-size: 15px; font-weight: 700; color: Palette.ink; vertical-alignment: center; }
-
-                        Rectangle {
-                            height: 44px;
-                            y: 8px;
-                            border-radius: 11px;
-                            background: Palette.bg-deep;
-                            border-width: 1px;
-                            border-color: Palette.border;
-
-                            HorizontalLayout {
-                                padding: 4px;
-                                spacing: 4px;
-                                SegmentOption { label: "Left"; min-width: 82px; selected: root.sidebar == "left"; clicked => { root.set-sidebar("left"); } }
-                                SegmentOption { label: "Right"; min-width: 82px; selected: root.sidebar == "right"; clicked => { root.set-sidebar("right"); } }
-                                SegmentOption { label: "Bottom"; min-width: 72px; selected: root.sidebar == "bottom"; clicked => { root.set-sidebar("bottom"); } }
-                            }
-                        }
-                    }
+                // Reserve the tab row while moving so the dials stay in place at stops.
+                if root.moving: HorizontalLayout {
+                    height: 56px; spacing: 12px;
+                    Glyph { commands: root.private-drive ? Symbols.lock : Symbols.route; y: (parent.height - self.height)/2; }
+                    Label { text: root.trip-summary; horizontal-stretch: 1; }
+                    if root.clock-time != "": Label { text: root.clock-time + " " + root.clock-period; }
                 }
-
-                // The solar schedule only changes Tarmac's own screens.
-                Rectangle {
-                    height: 60px;
-                    border-radius: 14px;
-                    background: Palette.surface;
-                    border-width: 1px;
-                    border-color: Palette.border;
-
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 12px;
-                        alignment: space-between;
-
-                        HorizontalLayout {
-                            spacing: 16px;
-                            alignment: start;
-                            VerticalLayout {
-                                width: 166px;
-                                alignment: center;
-                                spacing: 2px;
-                                Text { text: "Sunset to sunrise"; font-size: 15px; font-weight: 700; color: Palette.ink; }
-                                Text {
-                                    text: root.solar-status == "waiting" ? "Waiting for GPS and time" : "Tarmac dashboard only";
-                                    font-size: 12px;
-                                    color: Palette.muted;
-                                }
-                            }
-                            ToggleSwitch {
-                                y: 13px;
-                                checked: root.solar-status != "off";
-                                toggled => { root.set-dashboard-solar(!self.checked); }
-                            }
-                        }
-
-                        Rectangle { width: 1px; height: 36px; y: 12px; background: Palette.border; }
-                        Text {
-                            text: root.solar-status == "active" ? "CarPlay theme" : "Theme";
-                            font-size: 15px;
-                            font-weight: 700;
-                            color: Palette.ink;
-                            vertical-alignment: center;
-                        }
-
-                        Rectangle {
-                            height: 44px;
-                            y: 8px;
-                            border-radius: 11px;
-                            background: Palette.bg-deep;
-                            border-width: 1px;
-                            border-color: Palette.border;
-
-                            HorizontalLayout {
-                                padding: 4px;
-                                spacing: 4px;
-                                SegmentOption { label: "Auto"; min-width: 78px; selected: root.theme == "auto"; clicked => { root.set-theme("auto"); } }
-                                SegmentOption { label: "Day"; min-width: 78px; selected: root.theme == "day"; clicked => { root.set-theme("day"); } }
-                                SegmentOption { label: "Night"; min-width: 78px; selected: root.theme == "night"; clicked => { root.set-theme("night"); } }
-                            }
-                        }
-                    }
+                if root.obd-dpf-regen: Label { text: "Diesel particulate filter regeneration in progress"; }
+                if root.perf-tab == "voyage": Instruments {
+                    performance: {
+                        gear: root.obd-gear, shift: root.obd-shift-hint, urgent: root.perf-shift-urgent,
+                        force: root.perf-g-total-text, longitudinal: root.perf-g-lon, lateral: root.perf-g-lat,
+                        power: root.perf-power-hp, torque: root.perf-torque-lb-ft,
+                        pedal: root.perf-pedal-pct, pedal-ratio: root.perf-pedal-ratio,
+                    };
+                    speed: root.perf-speed-num; mph: root.speed-mph;
+                    rpm: root.perf-rpm-num; rpm-ratio: root.perf-rpm-ratio;
+                    gasoline: root.perf-fuel-type == "petrol";
+                    fuel: root.obd-fuel; fuel-ratio: root.obd-fuel-ratio;
+                    battery: root.obd-battery; volts: root.battery-v;
+                    coolant: root.obd-coolant; coolant-f: root.coolant-f;
+                    aux-temp: root.secondary-temp; aux-f: root.secondary-temp-f; intake: root.intake-temp;
                 }
-
-                // Row 4: FPS
-                Rectangle {
-                    height: 60px;
-                    border-radius: 14px;
-                    background: Palette.surface;
-                    border-width: 1px;
-                    border-color: Palette.border;
-
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 12px;
-                        alignment: space-between;
-
-                        Text { text: "Frames per second"; font-size: 15px; font-weight: 700; color: Palette.ink; vertical-alignment: center; }
-
-                        Rectangle {
-                            height: 44px;
-                            y: 8px;
-                            border-radius: 11px;
-                            background: Palette.bg-deep;
-                            border-width: 1px;
-                            border-color: Palette.border;
-
-                            HorizontalLayout {
-                                padding: 4px;
-                                spacing: 4px;
-                                SegmentOption { label: "10"; min-width: 56px; selected: root.fps == "10"; clicked => { root.set-fps("10"); } }
-                                SegmentOption { label: "15"; min-width: 56px; selected: root.fps == "15"; clicked => { root.set-fps("15"); } }
-                                SegmentOption { label: "20"; min-width: 56px; selected: root.fps == "20"; clicked => { root.set-fps("20"); } }
-                                SegmentOption { label: "30"; min-width: 56px; selected: root.fps == "30"; clicked => { root.set-fps("30"); } }
-                            }
-                        }
-                    }
-                }
-
-                // Row 5: Scale + Apply/Restart
-                Rectangle {
-                    height: 60px;
-                    border-radius: 14px;
-                    background: Palette.surface;
-                    border-width: 1px;
-                    border-color: Palette.border;
-
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 12px;
-                        alignment: space-between;
-
-                        Text { text: "CarPlay scale"; font-size: 15px; font-weight: 700; color: Palette.ink; vertical-alignment: center; }
-
-                        Rectangle {
-                            height: 44px;
-                            y: 8px;
-                            border-radius: 11px;
-                            background: Palette.bg-deep;
-                            border-width: 1px;
-                            border-color: Palette.border;
-
-                            HorizontalLayout {
-                                padding: 4px;
-                                spacing: 4px;
-                                SegmentOption { label: "75%"; min-width: 54px; selected: root.scale-percent == "75"; clicked => { root.set-scale("75"); } }
-                                SegmentOption { label: "85%"; min-width: 54px; selected: root.scale-percent == "85"; clicked => { root.set-scale("85"); } }
-                                SegmentOption { label: "100%"; min-width: 58px; selected: root.scale-percent == "100"; clicked => { root.set-scale("100"); } }
-                                SegmentOption { label: "115%"; min-width: 58px; selected: root.scale-percent == "115"; clicked => { root.set-scale("115"); } }
-                            }
-                        }
-                    }
-                }
-
-                // Footer action row
-                HorizontalLayout {
-                    height: 46px;
-                    spacing: 12px;
-                    alignment: space-between;
-
-                    Text {
-                        horizontal-stretch: 1;
-                        text: root.notice != "" ? root.notice : "Themes apply now. Restart CarPlay for other changes.";
-                        font-size: 13px;
-                        font-weight: 600;
-                        color: root.notice != "" ? Palette.accent : Palette.muted;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-
-                    Rectangle {
-                        width: 224px;
-                        border-radius: 12px;
-                        background: rs_ta.pressed ? Palette.accent-dark : Palette.accent;
-
-                        Text {
-                            text: root.maintenance-active ? "CarPlay paused" : "Restart CarPlay";
-                            font-size: 14px;
-                            font-weight: 700;
-                            color: Palette.accent-ink;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-
-                        rs_ta := TouchArea {
-                            enabled: !root.maintenance-active;
-                            clicked => { root.restart-carplay(); }
-                        }
-                    }
-                }
-            }
-
-            // =================================================================
-            // PAGE 1B: PERF TRIPLE-VUE (CORSA | VOYAGE / ÉCO | SANTÉ / DIAG)
-            // =================================================================
-            if root.active-page == "perf" && root.obd-connected: Rectangle {
-                vertical-stretch: 1;
-                border-radius: 16px;
-                background: root.perf-tab == "corsa"
-                    ? @linear-gradient(148deg, #090407 0%, #16060b 46%, #2b0711 100%)
-                    : root.perf-tab == "voyage"
-                        ? @linear-gradient(148deg, #060d12 0%, #091a1f 55%, #0a2526 100%)
-                        : @linear-gradient(148deg, #080d16 0%, #0d1729 55%, #111f38 100%);
-                border-width: 1.5px;
-                border-color: root.perf-tab == "corsa"
-                    ? (root.perf-shift-urgent ? #ff1e3c : #5a1828)
-                    : root.perf-tab == "voyage" ? #1c5e5c
-                    : #274066;
-                clip: true;
-
-                // Top glowing accent stripe matching active sub-mode
-                Rectangle {
-                    x: 0; y: 0; width: parent.width; height: 3px;
-                    background: root.perf-tab == "corsa"
-                        ? @linear-gradient(90deg, transparent 0%, #ff1e3c 30%, #ff6b2b 70%, transparent 100%)
-                        : root.perf-tab == "voyage"
-                            ? @linear-gradient(90deg, transparent 0%, #14d4b4 50%, transparent 100%)
-                            : @linear-gradient(90deg, transparent 0%, #38bdf8 50%, transparent 100%);
-                }
-
-                VerticalLayout {
-                    padding: 10px;
+                if root.perf-tab == "estimates": VerticalLayout {
                     spacing: 8px;
-
-                    // 3-VIEW MODE SWITCHER BAR (CORSA | VOYAGE | SANTÉ & DIAG)
                     HorizontalLayout {
-                        height: 30px;
-                        spacing: 6px;
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            border-radius: 9px;
-                            background: root.perf-tab == "corsa"
-                                ? @linear-gradient(90deg, #8c1229 0%, #d91c3c 100%)
-                                : #180c12;
-                            border-width: 1px;
-                            border-color: root.perf-tab == "corsa" ? #ff3b5c : #3b1c26;
-
-                            Text {
-                                text: "SPORT";
-                                font-size: 12px; font-weight: 700;
-                                color: root.perf-tab == "corsa" ? #ffffff : #b57b8a;
-                                horizontal-alignment: center; vertical-alignment: center;
-                            }
-                            TouchArea { clicked => { root.set-perf-tab("corsa"); } }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            border-radius: 9px;
-                            background: root.perf-tab == "voyage"
-                                ? @linear-gradient(90deg, #0d6e66 0%, #14b8a6 100%)
-                                : #0d1921;
-                            border-width: 1px;
-                            border-color: root.perf-tab == "voyage" ? #2dd4bf : #223b47;
-
-                            Text {
-                                text: "TRIP & ECONOMY";
-                                font-size: 12px; font-weight: 700;
-                                color: root.perf-tab == "voyage" ? #041d1c : #82b0b5;
-                                horizontal-alignment: center; vertical-alignment: center;
-                            }
-                            TouchArea { clicked => { root.set-perf-tab("voyage"); } }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            border-radius: 9px;
-                            background: root.perf-tab == "sante"
-                                ? @linear-gradient(90deg, #0369a1 0%, #38bdf8 100%)
-                                : #0f1726;
-                            border-width: 1px;
-                            border-color: root.perf-tab == "sante" ? #7dd3fc : #253652;
-
-                            Text {
-                                text: root.perf-dtc-count > 0 ? "DIAGNOSTICS · " + root.perf-dtc-count + " DTC" : "DIAGNOSTICS";
-                                font-size: 12px; font-weight: 700;
-                                color: root.perf-tab == "sante" ? #041524 : (root.perf-dtc-count > 0 ? #f87171 : #8fa8cc);
-                                horizontal-alignment: center; vertical-alignment: center;
-                            }
-                            TouchArea { clicked => { root.set-perf-tab("sante"); } }
-                        }
-                    }
-
-                    if root.obd-dpf-regen: Rectangle {
-                        height: 26px;
-                        border-radius: 8px;
-                        background: @linear-gradient(90deg, #451018 0%, #7c1d1d 50%, #451018 100%);
-                        border-width: 1px;
-                        border-color: #ff6b2b;
-
-                        Text {
-                            text: "DIESEL PARTICULATE FILTER REGENERATION IN PROGRESS";
-                            font-size: 11px; font-weight: 700; color: #fde047;
-                            horizontal-alignment: center; vertical-alignment: center;
-                        }
-                    }
-
-                    // ---- VUE 1: CORSA (Crimson Racing Cluster) ----
-                    if root.perf-tab == "corsa": VerticalLayout {
-                        vertical-stretch: 1;
                         spacing: 8px;
-                    // ---------------------------------------------------------
-                    // TOP F1 20-LED SHIFT-LIGHT STRIP + BOLD DIGITAL RPM
-                    // ---------------------------------------------------------
-                    Rectangle {
-                        height: 60px;
-                        border-radius: 12px;
-                        background: @linear-gradient(180deg, #1a0911 0%, #0b060a 100%);
-                        border-width: 1px;
-                        border-color: root.perf-shift-urgent ? #ff1e3c : #541827;
-
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            spacing: 14px;
-
-                            // Big 20-LED F1 Shift-Light Bar (full stretch width)
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                height: 60px;
-
-                                HorizontalLayout {
-                                    x: 0;
-                                    y: 15px;
-                                    width: parent.width;
-                                    height: 30px;
-                                    spacing: 4px;
-
-                                    for led-idx in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]: Rectangle {
-                                        horizontal-stretch: 1;
-                                        height: 30px;
-                                        border-radius: 5px;
-                                        property <float> thr: (led-idx + 0.5) / 20.0;
-                                        property <bool> lit: root.perf-rpm-ratio >= self.thr;
-                                        background: !self.lit ? #1d0e15
-                                            : led-idx >= 15 ? #ff1e3c
-                                            : led-idx >= 10 ? #ff5526
-                                            : led-idx >= 5 ? #f59e0b
-                                            : #22c55e;
-                                        border-width: self.lit ? 0px : 1px;
-                                        border-color: #3a1724;
-                                    }
-                                }
-                            }
-
-                            // Digital RPM Readout on right
-                            VerticalLayout {
-                                width: 124px;
-                                alignment: center;
-                                spacing: 0px;
-
-                                Text {
-                                    text: root.perf-rpm-num;
-                                    font-size: 30px;
-                                    font-weight: 700;
-                                    color: root.perf-rpm-ratio >= 0.80 ? #ff2a4b
-                                        : root.perf-rpm-ratio >= 0.60 ? #ff7b29
-                                        : #ffffff;
-                                    horizontal-alignment: right;
-                                }
-                                Text {
-                                    text: root.perf-fuel-type == "diesel" ? "RPM · DIESEL" : "RPM · GAS";
-                                    font-size: 9px;
-                                    font-weight: 700;
-                                    color: #b86c80;
-                                    horizontal-alignment: right;
-                                }
-                            }
-                        }
+                        Metric { label: "Fuel economy"; value: root.perf-instant-mpg; }
+                        Metric { label: "Trip average"; value: root.perf-avg-mpg; }
                     }
-
-                    // ---------------------------------------------------------
-                    // MAIN 3-COLUMN RACING STAGE: G-FORCE | HERO GEAR/SPEED | CHRONOS
-                    // ---------------------------------------------------------
                     HorizontalLayout {
-                        vertical-stretch: 1;
-                        spacing: 9px;
-
-                        // COLUMN 1 (LEFT): PRECISION 2D G-FORCE SPHERE (Crimson Racing Glow)
-                        Rectangle {
-                            width: 214px;
-                            border-radius: 13px;
-                            background: @linear-gradient(170deg, #170810 0%, #0a0509 100%);
-                            border-width: 1.5px;
-                            border-color: root.perf-g-total >= 0.65 ? #ff1e3c
-                                : root.perf-g-total >= 0.32 ? #ff6b2b
-                                : #4a1826;
-
-                            VerticalLayout {
-                                padding: 9px;
-                                spacing: 4px;
-                                alignment: space-between;
-
-                                HorizontalLayout {
-                                    height: 22px;
-                                    alignment: space-between;
-
-                                    Text {
-                                        text: "G-FORCE";
-                                        font-size: 11px;
-                                        font-weight: 700;
-                                        color: #d494a4;
-                                        vertical-alignment: center;
-                                    }
-
-                                    Rectangle {
-                                        height: 22px;
-                                        border-radius: 11px;
-                                        background: @linear-gradient(90deg, #4a0e1b 0%, #7a1426 100%);
-                                        border-width: 1px;
-                                        border-color: root.perf-g-total >= 0.45 ? #ff1e3c : #c8233c;
-
-                                        HorizontalLayout {
-                                            padding-left: 8px;
-                                            padding-right: 8px;
-                                            Text {
-                                                text: root.perf-g-total-text;
-                                                font-size: 12px;
-                                                font-weight: 700;
-                                                color: #ffffff;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Concentric Racing G-Sphere (166 x 166 · scale: ±0.60G lon / ±0.35G lat)
-                                Rectangle {
-                                    height: 170px;
-
-                                    g-sphere := Rectangle {
-                                        width: 166px;
-                                        height: 166px;
-                                        x: (parent.width - self.width) / 2;
-                                        y: (parent.height - self.height) / 2;
-                                        border-radius: 83px;
-                                        background: @radial-gradient(circle, #2a0a14 0%, #12060b 55%, #070407 100%);
-                                        border-width: 1.5px;
-                                        border-color: #6b1d30;
-
-                                        // Outer mid-ring (~0.40G lon / ~0.23G lat)
-                                        Rectangle {
-                                            width: 108px;
-                                            height: 108px;
-                                            x: 29px;
-                                            y: 29px;
-                                            border-radius: 54px;
-                                            background: transparent;
-                                            border-width: 1px;
-                                            border-color: #4f1726;
-                                        }
-
-                                        // Inner ring (~0.20G lon / ~0.12G lat)
-                                        Rectangle {
-                                            width: 52px;
-                                            height: 52px;
-                                            x: 57px;
-                                            y: 57px;
-                                            border-radius: 26px;
-                                            background: transparent;
-                                            border-width: 1px;
-                                            border-color: #3d121e;
-                                        }
-
-                                        // Crosshairs
-                                        Rectangle { x: 8px; y: 82.5px; width: 150px; height: 1px; background: #4a1826; }
-                                        Rectangle { x: 82.5px; y: 8px; width: 1px; height: 150px; background: #4a1826; }
-
-                                        // Axis labels with real scales (±0.60G vertical, ±0.35G lateral)
-                                        Text { x: 0; y: 4px; width: parent.width; text: "BRAKE 0.6"; font-size: 8px; font-weight: 700; color: #ff2a4b; horizontal-alignment: center; }
-                                        Text { x: 0; y: 151px; width: parent.width; text: "ACCEL 0.6"; font-size: 8px; font-weight: 700; color: #ff8c38; horizontal-alignment: center; }
-                                        Text { x: 5px; y: 76px; text: "L .35"; font-size: 8px; font-weight: 700; color: #b8788a; }
-                                        Text { x: 136px; y: 76px; text: ".35 R"; font-size: 8px; font-weight: 700; color: #b8788a; }
-
-                                        // Glowing 2D G-Ball: full travel at ±0.60 G lon (accel/brake) and ±0.35 G lat (left/right)
-                                        property <float> clat: max(-1.0, min(1.0, root.perf-g-lat / 0.35));
-                                        property <float> clon: max(-1.0, min(1.0, root.perf-g-lon / 0.60));
-                                        property <length> cx: 83px + self.clat * 66px;
-                                        property <length> cy: 83px + self.clon * 66px;
-                                        property <color> ball-color: root.perf-g-total >= 0.45 ? #ff1e3c
-                                            : root.perf-g-total >= 0.22 ? #ff6b2b
-                                            : #ff3b5c;
-
-                                        Rectangle {
-                                            width: 36px;
-                                            height: 36px;
-                                            x: g-sphere.cx - 18px;
-                                            y: g-sphere.cy - 18px;
-                                            border-radius: 18px;
-                                            background: g-sphere.ball-color.transparentize(0.78);
-                                        }
-                                        Rectangle {
-                                            width: 22px;
-                                            height: 22px;
-                                            x: g-sphere.cx - 11px;
-                                            y: g-sphere.cy - 11px;
-                                            border-radius: 11px;
-                                            background: g-sphere.ball-color.transparentize(0.45);
-                                        }
-                                        Rectangle {
-                                            width: 12px;
-                                            height: 12px;
-                                            x: g-sphere.cx - 6px;
-                                            y: g-sphere.cy - 6px;
-                                            border-radius: 6px;
-                                            background: #ffffff;
-                                            border-width: 2.5px;
-                                            border-color: g-sphere.ball-color;
-                                        }
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    alignment: space-between;
-                                    Text { text: root.perf-g-axes-text; font-size: 10px; font-weight: 600; color: #a87584; }
-                                    Text { text: "PEAK " + root.perf-g-peak-text; font-size: 10px; font-weight: 700; color: #ff6b2b; }
-                                }
-                            }
-                        }
-
-                        // COLUMN 2 (CENTER): MASSIVE HERO GEAR + SPEED + CH/NM (Crimson Radial Glow)
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            border-radius: 13px;
-                            background: @radial-gradient(circle, #330915 0%, #16070d 55%, #090407 100%);
-                            border-width: 1.5px;
-                            border-color: root.perf-shift-urgent ? #ff1e3c
-                                : root.obd-shift-hint == "up" ? #ff6b2b
-                                : root.obd-shift-hint == "down" ? #38bdf8
-                                : #61192a;
-
-                            VerticalLayout {
-                                padding: 10px;
-                                spacing: 6px;
-                                alignment: space-between;
-
-                                // Top shift reason pill or SPORT label
-                                HorizontalLayout {
-                                    height: 22px;
-                                    alignment: center;
-
-                                    Rectangle {
-                                        height: 22px;
-                                        border-radius: 11px;
-                                        background: root.perf-shift-urgent ? #6b0f22
-                                            : root.obd-shift-hint == "up" ? #4f2209
-                                            : root.obd-shift-hint == "down" ? #0e2a47
-                                            : #2a0d16;
-                                        border-width: 1px;
-                                        border-color: root.perf-shift-urgent ? #ff1e3c
-                                            : root.obd-shift-hint == "up" ? #ff6b2b
-                                            : root.obd-shift-hint == "down" ? #38bdf8
-                                            : #781f35;
-
-                                        HorizontalLayout {
-                                            padding-left: 10px;
-                                            padding-right: 10px;
-                                            Text {
-                                                text: root.perf-shift-reason != ""
-                                                    ? (root.obd-shift-hint == "up" ? "▲ " : "▼ ") + root.perf-shift-reason
-                                                    : (root.perf-fuel-type == "diesel" ? "DIESEL" : "GASOLINE");
-                                                font-size: 10px;
-                                                font-weight: 700;
-                                                color: root.perf-shift-urgent ? #ff4d6a
-                                                    : root.obd-shift-hint == "up" ? #ff8c38
-                                                    : root.obd-shift-hint == "down" ? #38bdf8
-                                                    : #f5b8c6;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // MASSIVE RACING GEAR FRAME WITH SHIFT CHEVRONS
-                                Rectangle {
-                                    height: 108px;
-
-                                    Rectangle {
-                                        width: 120px;
-                                        height: 106px;
-                                        x: (parent.width - self.width) / 2;
-                                        y: 1px;
-                                        border-radius: 16px;
-                                        background: root.perf-shift-urgent
-                                            ? @linear-gradient(180deg, #6b0c1f 0%, #2b060d 100%)
-                                            : root.obd-shift-hint == "up"
-                                                ? @linear-gradient(180deg, #4d1f0a 0%, #1f0a06 100%)
-                                                : root.obd-shift-hint == "down"
-                                                    ? @linear-gradient(180deg, #0d2b47 0%, #071526 100%)
-                                                    : @linear-gradient(180deg, #2d0914 0%, #110509 100%);
-                                        border-width: 2px;
-                                        border-color: root.perf-shift-urgent ? #ff1e3c
-                                            : root.obd-shift-hint == "up" ? #ff6b2b
-                                            : root.obd-shift-hint == "down" ? #38bdf8
-                                            : #d91c3c;
-
-                                        if root.obd-shift-hint == "up": Path {
-                                            x: (parent.width - self.width) / 2;
-                                            y: 5px;
-                                            width: 28px;
-                                            height: 16px;
-                                            viewbox-x: 0;
-                                            viewbox-y: 0;
-                                            viewbox-width: 24;
-                                            viewbox-height: 16;
-                                            commands: "M 3 13 L 12 3 L 21 13";
-                                            stroke: root.perf-shift-urgent ? #ff1e3c : #ff7b29;
-                                            stroke-width: 3.4px;
-                                            stroke-line-cap: round;
-                                            stroke-line-join: round;
-                                            fill: transparent;
-                                        }
-
-                                        Text {
-                                            x: 0;
-                                            y: 16px;
-                                            width: parent.width;
-                                            height: 72px;
-                                            text: root.obd-gear;
-                                            font-size: 62px;
-                                            font-weight: 700;
-                                            color: root.perf-shift-urgent ? #ff3355
-                                                : root.obd-shift-hint == "up" ? #ff8c38
-                                                : root.obd-shift-hint == "down" ? #38bdf8
-                                                : #ffffff;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-
-                                        if root.obd-shift-hint == "down": Path {
-                                            x: (parent.width - self.width) / 2;
-                                            y: parent.height - 21px;
-                                            width: 28px;
-                                            height: 16px;
-                                            viewbox-x: 0;
-                                            viewbox-y: 0;
-                                            viewbox-width: 24;
-                                            viewbox-height: 16;
-                                            commands: "M 3 3 L 12 13 L 21 3";
-                                            stroke: #38bdf8;
-                                            stroke-width: 3.4px;
-                                            stroke-line-cap: round;
-                                            stroke-line-join: round;
-                                            fill: transparent;
-                                        }
-                                    }
-                                }
-
-                                // GIANT SPEEDOMETER + POWER/TORQUE STRIP
-                                VerticalLayout {
-                                    spacing: 1px;
-                                    alignment: center;
-
-                                    HorizontalLayout {
-                                        alignment: center;
-                                        spacing: 5px;
-
-                                        Text {
-                                            text: root.perf-speed-num;
-                                            font-size: 46px;
-                                            font-weight: 700;
-                                            color: #ffffff;
-                                            vertical-alignment: bottom;
-                                        }
-                                        Text {
-                                            text: "mph";
-                                            font-size: 13px;
-                                            font-weight: 700;
-                                            color: #b06a7c;
-                                            vertical-alignment: bottom;
-                                        }
-                                    }
-
-                                    HorizontalLayout {
-                                        alignment: center;
-                                        spacing: 10px;
-                                        Text { text: root.perf-power-hp; font-size: 15px; font-weight: 700; color: #ff2a4b; }
-                                        Text { text: "·"; font-size: 15px; font-weight: 700; color: #6e3545; }
-                                        Text { text: root.perf-torque-lb-ft; font-size: 15px; font-weight: 700; color: #ff8c38; }
-                                    }
-                                }
-                            }
-                        }
-
-                        // COLUMN 3 (RIGHT): DIESEL/ESSENCE TOGGLE + CHRONOS + ENGINE GUARD + THROTTLE + RESET
-                        VerticalLayout {
-                            width: 222px;
-                            spacing: 6px;
-
-                            // Fuel-Type Switcher (DIESEL / ESSENCE) + Reset Button
-                            HorizontalLayout {
-                                height: 32px;
-                                spacing: 6px;
-
-                                Rectangle {
-                                    horizontal-stretch: 1;
-                                    border-radius: 9px;
-                                    background: ft_ta.pressed ? #4d1322 : @linear-gradient(90deg, #240a13 0%, #14070c 100%);
-                                    border-width: 1px;
-                                    border-color: root.perf-fuel-type == "diesel" ? #ff6b2b : #ff1e3c;
-
-                                    HorizontalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 8px;
-                                        alignment: space-between;
-                                        Text {
-                                            text: root.perf-fuel-type == "diesel" ? "DIESEL" : "GAS";
-                                            font-size: 11px;
-                                            font-weight: 700;
-                                            color: root.perf-fuel-type == "diesel" ? #ff8c38 : #ff3355;
-                                            vertical-alignment: center;
-                                        }
-                                        Text {
-                                            text: root.perf-fuel-type == "diesel" ? "5k" : "7k";
-                                            font-size: 10px;
-                                            font-weight: 700;
-                                            color: #b06a7c;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-
-                                    ft_ta := TouchArea {
-                                        clicked => { root.toggle-fuel-type(); }
-                                    }
-                                }
-
-                                Rectangle {
-                                    width: 68px;
-                                    border-radius: 9px;
-                                    background: reset_ta.pressed ? #6b0f22 : #1e0a11;
-                                    border-width: 1px;
-                                    border-color: #6b1d30;
-
-                                    Text {
-                                        text: "RESET";
-                                        font-size: 11px;
-                                        font-weight: 700;
-                                        color: #f8d4dc;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-
-                                    reset_ta := TouchArea {
-                                        clicked => { root.reset-perf(); }
-                                    }
-                                }
-                            }
-
-                            // 3 Sleek Horizontal Motorsport Chrono Bars (Crimson-Tinted)
-                            Rectangle {
-                                height: 42px;
-                                border-radius: 10px;
-                                background: root.perf-t-0-50-live
-                                    ? @linear-gradient(90deg, #540f1e 0%, #1c080f 100%)
-                                    : @linear-gradient(90deg, #1b0910 0%, #0d060a 100%);
-                                border-width: 1px;
-                                border-color: root.perf-t-0-50-live ? #ff3b5c : #431623;
-                                clip: true;
-
-                                Rectangle { x: 0; y: 0; width: 4px; height: parent.height; background: #ff3b5c; }
-                                HorizontalLayout {
-                                    padding-left: 12px;
-                                    padding-right: 11px;
-                                    alignment: space-between;
-                                    Text { text: "0–50 km/h"; font-size: 12px; font-weight: 700; color: #d494a4; vertical-alignment: center; }
-                                    Text {
-                                        text: root.perf-t-0-50;
-                                        font-size: 20px;
-                                        font-weight: 700;
-                                        color: root.perf-t-0-50-live ? #ff4d6a : #ffffff;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                height: 42px;
-                                border-radius: 10px;
-                                background: root.perf-t-0-100-live
-                                    ? @linear-gradient(90deg, #6b0c1f 0%, #24070f 100%)
-                                    : @linear-gradient(90deg, #1b0910 0%, #0d060a 100%);
-                                border-width: 1px;
-                                border-color: root.perf-t-0-100-live ? #ff1e3c : #431623;
-                                clip: true;
-
-                                Rectangle { x: 0; y: 0; width: 4px; height: parent.height; background: #ff1e3c; }
-                                HorizontalLayout {
-                                    padding-left: 12px;
-                                    padding-right: 11px;
-                                    alignment: space-between;
-                                    Text { text: "0–100 km/h"; font-size: 12px; font-weight: 700; color: #d494a4; vertical-alignment: center; }
-                                    Text {
-                                        text: root.perf-t-0-100;
-                                        font-size: 20px;
-                                        font-weight: 700;
-                                        color: root.perf-t-0-100-live ? #ff1e3c : #ffffff;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                height: 42px;
-                                border-radius: 10px;
-                                background: root.perf-t-80-120-live
-                                    ? @linear-gradient(90deg, #52200a 0%, #1c0b06 100%)
-                                    : @linear-gradient(90deg, #1b0910 0%, #0d060a 100%);
-                                border-width: 1px;
-                                border-color: root.perf-t-80-120-live ? #ff7b29 : #431623;
-                                clip: true;
-
-                                Rectangle { x: 0; y: 0; width: 4px; height: parent.height; background: #ff7b29; }
-                                HorizontalLayout {
-                                    padding-left: 12px;
-                                    padding-right: 11px;
-                                    alignment: space-between;
-                                    Text { text: "80–120 km/h"; font-size: 12px; font-weight: 700; color: #d494a4; vertical-alignment: center; }
-                                    Text {
-                                        text: root.perf-t-80-120;
-                                        font-size: 20px;
-                                        font-weight: 700;
-                                        color: root.perf-t-80-120-live ? #ff8c38 : #ffffff;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-
-                            // Vmax + Engine Warmth Guard
-                            HorizontalLayout {
-                                height: 38px;
-                                spacing: 6px;
-
-                                Rectangle {
-                                    horizontal-stretch: 1;
-                                    border-radius: 9px;
-                                    background: #14080d;
-                                    border-width: 1px;
-                                    border-color: #431623;
-
-                                    VerticalLayout {
-                                        padding: 5px;
-                                        alignment: center;
-                                        Text { text: "TOP SPEED"; font-size: 8px; font-weight: 700; color: #a87584; horizontal-alignment: center; }
-                                        Text { text: root.perf-vmax; font-size: 13px; font-weight: 700; color: #ffffff; horizontal-alignment: center; }
-                                    }
-                                }
-
-                                Rectangle {
-                                    horizontal-stretch: 1.35;
-                                    border-radius: 9px;
-                                    background: root.perf-coolant-state == "hot" ? #540d1b
-                                        : root.perf-coolant-state == "cold" ? #0e2742
-                                        : #14080d;
-                                    border-width: 1px;
-                                    border-color: root.perf-coolant-state == "hot" ? #ff1e3c
-                                        : root.perf-coolant-state == "cold" ? #38bdf8
-                                        : #431623;
-
-                                    VerticalLayout {
-                                        padding: 5px;
-                                        alignment: center;
-                                        Text { text: "ENGINE"; font-size: 8px; font-weight: 700; color: #a87584; horizontal-alignment: center; }
-                                        Text {
-                                            text: root.perf-coolant-label;
-                                            font-size: 12px;
-                                            font-weight: 700;
-                                            color: root.perf-coolant-state == "hot" ? #ff2a4b
-                                                : root.perf-coolant-state == "cold" ? #38bdf8
-                                                : #22c55e;
-                                            horizontal-alignment: center;
-                                            overflow: elide;
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Racing Crimson Gradient Throttle Bar
-                            Rectangle {
-                                vertical-stretch: 1;
-                                border-radius: 9px;
-                                background: #14080d;
-                                border-width: 1px;
-                                border-color: #431623;
-
-                                VerticalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 10px;
-                                    padding-top: 6px;
-                                    padding-bottom: 6px;
-                                    alignment: space-between;
-
-                                    HorizontalLayout {
-                                        alignment: space-between;
-                                        Text { text: "THROTTLE"; font-size: 9px; font-weight: 700; color: #a87584; }
-                                        Text { text: root.perf-pedal-pct; font-size: 11px; font-weight: 700; color: root.perf-pedal-ratio >= 0.80 ? #ff1e3c : #ff7b29; }
-                                    }
-
-                                    Rectangle {
-                                        height: 7px;
-                                        border-radius: 3.5px;
-                                        background: #240c14;
-                                        clip: true;
-
-                                        Rectangle {
-                                            x: 0;
-                                            y: 0;
-                                            height: parent.height;
-                                            width: parent.width * root.perf-pedal-ratio;
-                                            border-radius: 3.5px;
-                                            background: @linear-gradient(90deg, #991b1b 0%, #ff1e3c 65%, #ff8c38 100%);
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        spacing: 8px;
+                        Metric { label: "Estimated range"; value: root.perf-range-miles; }
+                        Metric { label: "Eco score"; value: root.perf-eco-score; }
                     }
-                    }
-
-                    // ---- VUE 2: VOYAGE & ÉCO ----
-                    if root.perf-tab == "voyage": VerticalLayout {
-                        vertical-stretch: 1;
-                        spacing: 10px;
-
-                        // Top Row: Giant Instant Conso + Gear Eco + Speed
-                        HorizontalLayout {
-                            height: 138px;
-                            spacing: 10px;
-
-                            Rectangle {
-                                horizontal-stretch: 1.4;
-                                border-radius: 14px;
-                                background: @linear-gradient(155deg, #0d2b2e 0%, #09171e 100%);
-                                border-width: 1.5px;
-                                border-color: #1f6b69;
-
-                                VerticalLayout {
-                                    padding: 14px;
-                                    alignment: space-between;
-                                    Text { text: "CURRENT FUEL ECONOMY"; font-size: 11px; font-weight: 700; color: #7dd3c8; }
-                                    HorizontalLayout {
-                                        alignment: start; spacing: 8px;
-                                        Text { text: root.perf-instant-mpg; font-size: 52px; font-weight: 700; color: #ffffff; vertical-alignment: bottom; }
-                                        Text { text: "mpg"; font-size: 16px; font-weight: 700; color: #14d4b4; vertical-alignment: bottom; }
-                                    }
-                                    Text { text: "Trip average · " + root.perf-avg-mpg + "  ·  Eco score · " + root.perf-eco-score; font-size: 12px; font-weight: 600; color: #9ec5c8; }
-                                }
-                            }
-
-                            // Eco Shift Gear + Speed
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                border-radius: 14px;
-                                background: #0c1821;
-                                border-width: 1px;
-                                border-color: #1e3b47;
-
-                                HorizontalLayout {
-                                    padding: 14px;
-                                    spacing: 14px;
-                                    alignment: space-between;
-
-                                    Rectangle {
-                                        width: 82px; height: 104px; border-radius: 13px;
-                                        background: root.obd-shift-hint == "up" ? #123b35 : root.obd-shift-hint == "down" ? #0e2a47 : #11222e;
-                                        border-width: 1.5px;
-                                        border-color: root.obd-shift-hint == "up" ? #14d4b4 : root.obd-shift-hint == "down" ? #38bdf8 : #264857;
-
-                                        if root.obd-shift-hint == "up": Path {
-                                            x: 29px; y: 6px; width: 24px; height: 14px;
-                                            viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 16;
-                                            commands: "M 3 13 L 12 3 L 21 13";
-                                            stroke: #14d4b4; stroke-width: 3px; stroke-line-cap: round; stroke-line-join: round; fill: transparent;
-                                        }
-                                        Text {
-                                            x: 0; y: 20px; width: parent.width; height: 60px;
-                                            text: root.obd-gear; font-size: 46px; font-weight: 700;
-                                            color: root.obd-shift-hint == "down" ? #38bdf8 : #14d4b4;
-                                            horizontal-alignment: center; vertical-alignment: center;
-                                        }
-                                        if root.obd-shift-hint == "down": Path {
-                                            x: 29px; y: 82px; width: 24px; height: 14px;
-                                            viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 16;
-                                            commands: "M 3 3 L 12 13 L 21 3";
-                                            stroke: #38bdf8; stroke-width: 3px; stroke-line-cap: round; stroke-line-join: round; fill: transparent;
-                                        }
-                                    }
-
-                                    VerticalLayout {
-                                        horizontal-stretch: 1; alignment: center; spacing: 4px;
-                                        Text { text: root.perf-speed-num; font-size: 46px; font-weight: 700; color: #38bdf8; horizontal-alignment: center; }
-                                        Text { text: "mph · " + root.perf-rpm-num + " rpm"; font-size: 12px; font-weight: 600; color: #8ab4c4; horizontal-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Middle Row: Big Fuel Tank Gauge + Estimated Range
-                        Rectangle {
-                            height: 82px;
-                            border-radius: 14px;
-                            background: #0c1821;
-                            border-width: 1px;
-                            border-color: #1e3b47;
-
-                            VerticalLayout {
-                                padding: 13px;
-                                spacing: 8px;
-                                alignment: space-between;
-
-                                HorizontalLayout {
-                                    alignment: space-between;
-                                    Text { text: "FUEL LEVEL (PID 012F) · " + root.obd-fuel; font-size: 13px; font-weight: 700; color: #e2f1f5; }
-                                    Text { text: "Estimated range · " + root.perf-range-miles; font-size: 14px; font-weight: 700; color: #14d4b4; }
-                                }
-
-                                Rectangle {
-                                    height: 16px; border-radius: 8px; background: #132533; clip: true;
-                                    Rectangle {
-                                        x: 0; y: 0; height: parent.height;
-                                        width: parent.width * root.obd-fuel-ratio;
-                                        border-radius: 8px;
-                                        background: root.obd-fuel-ratio <= 0.16 ? #f87171
-                                            : root.obd-fuel-ratio <= 0.28 ? #f59e0b
-                                            : @linear-gradient(90deg, #0d9488 0%, #14d4b4 100%);
-                                    }
-                                }
-                            }
-                        }
-
-                        // Bottom Row: Active Trip Distance, Duration, Eco Score, Coolant
-                        HorizontalLayout {
-                            vertical-stretch: 1;
-                            spacing: 10px;
-
-                            Rectangle {
-                                horizontal-stretch: 1; border-radius: 13px; background: #0c1821; border-width: 1px; border-color: #1e3b47;
-                                VerticalLayout {
-                                    padding: 11px; alignment: space-between;
-                                    Text { text: "DISTANCE"; font-size: 10px; font-weight: 700; color: #7fa6b5; }
-                                    Text { text: root.perf-trip-dist; font-size: 24px; font-weight: 700; color: #ffffff; }
-                                }
-                            }
-                            Rectangle {
-                                horizontal-stretch: 1; border-radius: 13px; background: #0c1821; border-width: 1px; border-color: #1e3b47;
-                                VerticalLayout {
-                                    padding: 11px; alignment: space-between;
-                                    Text { text: "TRIP TIME"; font-size: 10px; font-weight: 700; color: #7fa6b5; }
-                                    Text { text: root.perf-trip-dur; font-size: 24px; font-weight: 700; color: #ffffff; }
-                                }
-                            }
-                            Rectangle {
-                                horizontal-stretch: 1; border-radius: 13px; background: #0c1821; border-width: 1px; border-color: #1e3b47;
-                                VerticalLayout {
-                                    padding: 11px; alignment: space-between;
-                                    Text { text: "ECO SCORE"; font-size: 10px; font-weight: 700; color: #7fa6b5; }
-                                    Text { text: root.perf-eco-score; font-size: 24px; font-weight: 700; color: #14d4b4; }
-                                }
-                            }
-                            Rectangle {
-                                horizontal-stretch: 1; border-radius: 13px; background: #0c1821; border-width: 1px; border-color: #1e3b47;
-                                VerticalLayout {
-                                    padding: 11px; alignment: space-between;
-                                    Text { text: "COOLANT / BATTERY"; font-size: 10px; font-weight: 700; color: #7fa6b5; }
-                                    Text { text: root.obd-coolant + " · " + root.obd-battery; font-size: 16px; font-weight: 700; color: #38bdf8; overflow: elide; }
-                                }
-                            }
-                        }
-                    }
-
-                    // ---- VUE 3: SANTÉ MULTIJET & DIAGNOSTIC DTC ----
-                    if root.perf-tab == "sante": VerticalLayout {
-                        vertical-stretch: 1;
-                        spacing: 9px;
-
-                        // Row 1: 4 MultiJet Engine Health Tiles
-                        HorizontalLayout {
-                            height: 74px;
-                            spacing: 8px;
-
-                            Rectangle {
-                                horizontal-stretch: 1; border-radius: 12px; background: #0d1626; border-width: 1px; border-color: #223554;
-                                VerticalLayout {
-                                    padding: 10px; alignment: space-between;
-                                    Text { text: "DPF SOOT / TEMP"; font-size: 9px; font-weight: 700; color: #8aa2c4; }
-                                    Text { text: root.perf-dpf-soot + " · " + root.perf-dpf-temp; font-size: 17px; font-weight: 700; color: root.obd-dpf-regen ? #f59e0b : #14d4b4; overflow: elide; }
-                                }
-                            }
-                            Rectangle {
-                                horizontal-stretch: 1; border-radius: 12px; background: #0d1626; border-width: 1px; border-color: #223554;
-                                VerticalLayout {
-                                    padding: 10px; alignment: space-between;
-                                    Text { text: "RAIL PRESSURE"; font-size: 9px; font-weight: 700; color: #8aa2c4; }
-                                    Text { text: root.perf-rail-psi; font-size: 19px; font-weight: 700; color: #38bdf8; }
-                                }
-                            }
-                            Rectangle {
-                                horizontal-stretch: 1; border-radius: 12px; background: #0d1626; border-width: 1px; border-color: #223554;
-                                VerticalLayout {
-                                    padding: 10px; alignment: space-between;
-                                    Text { text: "EGR / λ"; font-size: 9px; font-weight: 700; color: #8aa2c4; }
-                                    Text { text: root.perf-egr-pct + " · λ " + root.perf-lambda-val; font-size: 16px; font-weight: 700; color: #ffffff; overflow: elide; }
-                                }
-                            }
-                            Rectangle {
-                                horizontal-stretch: 1; border-radius: 12px; background: #0d1626; border-width: 1px; border-color: #223554;
-                                VerticalLayout {
-                                    padding: 10px; alignment: space-between;
-                                    Text { text: "COOLANT / OIL / V"; font-size: 9px; font-weight: 700; color: #8aa2c4; }
-                                    Text { text: root.obd-coolant + " · " + root.obd-battery; font-size: 16px; font-weight: 700; color: #14d4b4; overflow: elide; }
-                                }
-                            }
-                        }
-
-                        // Row 2: Live DTC Diagnostic Panel + Read / Clear Controls
-                        Rectangle {
-                            vertical-stretch: 1;
-                            border-radius: 14px;
-                            background: #0c1424;
-                            border-width: 1.5px;
-                            border-color: root.perf-dtc-count > 0 ? #f87171 : #1f5c63;
-
-                            VerticalLayout {
-                                padding: 14px;
-                                spacing: 10px;
-                                alignment: space-between;
-
-                                HorizontalLayout {
-                                    alignment: space-between;
-                                    Text {
-                                        text: root.perf-dtc-count > 0 ? "TROUBLE CODES (" + root.perf-dtc-count + ")" : "ECU DIAGNOSTICS (MODES 03 & 07)";
-                                        font-size: 13px; font-weight: 700;
-                                        color: root.perf-dtc-count > 0 ? #f87171 : #14d4b4;
-                                    }
-                                    Text {
-                                        text: root.obd-connected ? root.obd-status : "OBD offline";
-                                        font-size: 11px; font-weight: 600; color: #7e97b8;
-                                    }
-                                }
-
-                                Rectangle {
-                                    vertical-stretch: 1;
-                                    border-radius: 10px;
-                                    background: #080e1a;
-                                    border-width: 1px;
-                                    border-color: #1c2c47;
-
-                                    Text {
-                                        x: 12px; y: 10px;
-                                        width: parent.width - 24px;
-                                        height: parent.height - 20px;
-                                        text: root.perf-dtc-list;
-                                        font-size: 14px;
-                                        font-weight: 600;
-                                        color: root.perf-dtc-count > 0 ? #fecaca : #a7f3d0;
-                                        wrap: word-wrap;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    height: 44px;
-                                    spacing: 10px;
-
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        border-radius: 11px;
-                                        background: rd_ta.pressed ? #0284c7 : #38bdf8;
-                                        Text {
-                                            text: "Read codes";
-                                            font-size: 14px; font-weight: 700; color: #041524;
-                                            horizontal-alignment: center; vertical-alignment: center;
-                                        }
-                                        rd_ta := TouchArea { clicked => { root.diag-read-dtcs(); } }
-                                    }
-
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        border-radius: 11px;
-                                        background: root.dtc-clear-armed ? #dc2626 : #2d141a;
-                                        border-width: 1.5px;
-                                        border-color: #f87171;
-                                        Text {
-                                            text: root.dtc-clear-armed ? "CONFIRM CLEAR" : "Clear codes (Mode 04)";
-                                            font-size: 13px; font-weight: 700;
-                                            color: root.dtc-clear-armed ? #ffffff : #fca5a5;
-                                            horizontal-alignment: center; vertical-alignment: center;
-                                        }
-                                        TouchArea { clicked => { root.diag-clear-dtcs(); } }
-                                    }
-                                }
-
-                                if root.diag-feedback != "": Text {
-                                    text: root.diag-feedback;
-                                    font-size: 11px;
-                                    font-weight: 600;
-                                    color: #fbbf24;
-                                }
-                            }
-                        }
-                    }
+                    Hint { text: "Estimates depend on vehicle data. Check the car’s fuel gauge before planning a stop."; }
                 }
-            }
-
-            // =================================================================
-            // PAGE 3: WI-FI & BLUETOOTH + QR CODES DE CONNEXION RAPIDE
-            // =================================================================
-            if root.active-page == "network": VerticalLayout {
-                vertical-stretch: 1;
-                spacing: 10px;
-
-                // Top Row: Wi-Fi & Bluetooth Name Editors side by side
-                HorizontalLayout {
-                    height: 82px;
-                    spacing: 10px;
-
-                    QuickCard {
-                        horizontal-stretch: 1;
-                        title: "Hotspot name";
-                        subtitle: root.wifi-name;
-                        icon-tint: Palette.blue;
-                        icon-bg: Palette.blue-bg;
-                        icon-commands: "M 5 12.5 C 8.9 9 15.1 9 19 12.5 M 8.5 16 C 10.5 14.2 13.5 14.2 15.5 16 M 2 9 C 7.6 4 16.4 4 22 9 M 12 19.5 L 12.01 19.5";
-                        clicked => { root.open-editor("wifi"); }
-                    }
-
-                    QuickCard {
-                        horizontal-stretch: 1;
-                        title: "Bluetooth name";
-                        subtitle: root.bluetooth-name;
-                        icon-tint: Palette.accent;
-                        icon-bg: Palette.accent-bg;
-                        icon-commands: "M 7 7 L 17 17 L 12 22 L 12 2 L 17 7 L 7 17";
-                        clicked => { root.open-editor("bluetooth"); }
-                    }
-                }
-
-                // Hotspot access and platform-specific settings instructions
-                HorizontalLayout {
-                    vertical-stretch: 1;
-                    spacing: 12px;
-
-                    // QR CODE 1: WIFI AUTO-JOIN
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        border-radius: 16px;
-                        background: Palette.surface;
-                        border-width: 1px;
-                        border-color: Palette.border;
-
-                        HorizontalLayout {
-                            padding: 14px;
-                            spacing: 14px;
-                            alignment: start;
-
-                            Rectangle {
-                                width: 158px;
-                                height: 158px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 12px;
-                                background: #ffffff;
-
-                                if !root.has-qr-wifi: Text {
-                                    text: "QR unavailable";
-                                    color: #475569;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                if root.has-qr-wifi: Image {
-                                    x: 5px; y: 5px;
-                                    width: 148px; height: 148px;
-                                    source: root.qr-wifi-image;
-                                    image-fit: contain;
-                                    image-rendering: pixelated;
-                                }
-                            }
-
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                spacing: 6px;
-
-                                Text {
-                                    text: "1. Join Wi-Fi";
-                                    font-size: 18px;
-                                    font-weight: 700;
-                                    color: Palette.blue;
-                                }
-                                Text {
-                                    text: root.has-qr-wifi ? "Scan this code while parked." : "Join the hotspot manually.";
-                                    font-size: 12px;
-                                    color: Palette.muted;
-                                    wrap: word-wrap;
-                                }
-                                Text {
-                                    text: root.wifi-name;
-                                    font-size: 13px;
-                                    font-weight: 700;
-                                    color: Palette.ink;
-                                    overflow: elide;
-                                }
-                            }
-                        }
-                    }
-
-                    // Raspberry Pi OS exposes settings only through loopback.
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        border-radius: 16px;
-                        background: Palette.surface;
-                        border-width: 1px;
-                        border-color: Palette.border;
-
-                        if root.ssh-settings: VerticalLayout {
-                            padding: 14px;
-                            spacing: 7px;
-                            alignment: center;
-
-                            Text {
-                                text: "2. Settings via SSH";
-                                font-size: 18px;
-                                font-weight: 700;
-                                color: Palette.accent;
-                            }
-                            Text {
-                                text: "On your computer, run this with your Pi username.";
-                                font-size: 13px;
-                                color: Palette.muted;
-                                wrap: word-wrap;
-                            }
-                            Text {
-                                text: "ssh -N -L 127.0.0.1:8080:127.0.0.1:80 pi@172.31.0.2";
-                                font-size: 14px;
-                                color: Palette.ink;
-                                wrap: word-wrap;
-                            }
-                            Text {
-                                text: "Open http://127.0.0.1:8080 there.";
-                                font-size: 13px;
-                                color: Palette.muted;
-                                wrap: word-wrap;
-                            }
-                        }
-                        HorizontalLayout {
-                            visible: !root.ssh-settings;
-                            padding: 14px;
-                            spacing: 14px;
-                            alignment: start;
-
-                            Rectangle {
-                                width: 158px;
-                                height: 158px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 12px;
-                                background: #ffffff;
-
-                                if !root.has-qr-web: Text {
-                                    text: "QR unavailable";
-                                    color: #475569;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                if root.has-qr-web: Image {
-                                    x: 5px; y: 5px;
-                                    width: 148px; height: 148px;
-                                    source: root.qr-web-image;
-                                    image-fit: contain;
-                                    image-rendering: pixelated;
-                                }
-                            }
-
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                spacing: 6px;
-
-                                Text {
-                                    text: "2. Settings";
-                                    font-size: 18px;
-                                    font-weight: 700;
-                                    color: Palette.accent;
-                                }
-                                Text {
-                                    text: "Scan to open settings." + (root.web-url == "tarmac.local" ? " Or use https://172.31.0.2" : "");
-                                    font-size: 12px;
-                                    color: Palette.muted;
-                                    wrap: word-wrap;
-                                }
-                                Text {
-                                    text: "https://" + root.web-url;
-                                    font-size: 14px;
-                                    font-weight: 700;
-                                    color: Palette.ink;
-                                    overflow: elide;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if !root.ssh-settings && root.can-manage-trust: HorizontalLayout {
-                    height: 76px;
-                    spacing: 10px;
-                    QuickCard {
-                        horizontal-stretch: 1;
-                        title: "Trust a phone";
-                        subtitle: "Unlock logs and updates";
-                        icon-commands: "M 3 3 H 9 V 9 H 3 Z M 15 3 H 21 V 9 H 15 Z M 3 15 H 9 V 21 H 3 Z M 15 15 H 18 V 18 H 21 M 15 21 H 15.1 M 21 21 H 21.1";
-                        clicked => { root.navigate("trust"); }
-                    }
-                    QuickCard {
-                        horizontal-stretch: 1;
-                        title: "Forget trusted phones";
-                        subtitle: "Remove access for all browsers";
-                        icon-tint: Palette.amber;
-                        icon-bg: Palette.amber-bg;
-                        icon-commands: "M 5 10 H 19 V 21 H 5 Z M 8 10 V 7 A 4 4 0 0 1 16 7 V 10 M 12 15 V 17";
-                        clicked => { root.navigate("forget"); }
-                    }
-                }
-            }
-
-            if root.active-page == "trust" || root.active-page == "forget": VerticalLayout {
-                vertical-stretch: 1;
-                spacing: 12px;
-                Rectangle {
-                    vertical-stretch: 1;
-                    border-radius: 16px;
-                    background: Palette.surface;
-                    border-color: Palette.border;
-                    border-width: 1px;
+                if root.perf-tab == "records": VerticalLayout {
+                    spacing: 8px;
                     HorizontalLayout {
-                        padding: 22px;
-                        spacing: 24px;
-                        if root.active-page == "trust" && root.has-qr-trust: Rectangle {
-                            width: 246px;
-                            height: 246px;
-                            y: (parent.height - self.height) / 2;
-                            background: #ffffff;
-                            border-radius: 12px;
-                            Image {
-                                source: root.qr-trust-image;
-                                x: 6px;
-                                y: 6px;
-                                width: parent.width - 12px;
-                                height: parent.height - 12px;
-                                image-rendering: pixelated;
-                                image-fit: contain;
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 12px;
-                            horizontal-stretch: 1;
-                            Text {
-                                text: root.trust-notice != "" ? root.trust-notice
-                                    : root.active-page == "forget" ? "Remove access for every browser?"
-                                    : "Scan once while parked";
-                                color: root.active-page == "forget" ? Palette.amber : Palette.accent;
-                                font-size: 21px;
-                                font-weight: 700;
-                                wrap: word-wrap;
-                            }
-                            Text {
-                                text: root.active-page == "forget"
-                                    ? "Browsers will need a new code to open logs, trips and updates. This keeps your Wi-Fi and CarPlay pairings."
-                                    : root.has-qr-trust
-                                        ? "Join the " + root.wifi-name + " hotspot and scan with your camera. Your browser will remember access to trips, logs and software updates."
-                                        : "Use the same browser and address when you return.";
-                                color: Palette.ink;
-                                font-size: 16px;
-                                wrap: word-wrap;
-                            }
-                            if root.active-page == "trust" && root.has-qr-trust: Text {
-                                text: "One use · Expires in 2 minutes";
-                                color: Palette.muted;
-                                font-size: 14px;
-                            }
-                        }
+                        spacing: 8px;
+                        Metric { label: "Top speed"; value: root.perf-vmax; }
+                        Metric { label: "Peak force"; value: root.perf-g-peak-text; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Metric { label: "0–50 km/h"; value: root.perf-t-0-50; }
+                        Metric { label: "0–100 km/h"; value: root.perf-t-0-100; }
+                        Metric { label: "80–120 km/h"; value: root.perf-t-80-120; }
+                    }
+                    Hint { text: "Times and peaks reset when Tarmac restarts."; }
+                    HorizontalLayout {
+                        height: 54px; spacing: 8px;
+                        Action { label: root.perf-fuel-type == "petrol" ? "Fuel · Gasoline" : "Fuel · Diesel"; clicked => { root.toggle-fuel-type(); } }
+                        Action { label: "Reset performance"; clicked => { root.reset-perf(); } }
                     }
                 }
-                HorizontalLayout {
-                    height: 62px;
-                    spacing: 12px;
-                    QuickCard {
-                        horizontal-stretch: 1;
-                        title: "Back to Network";
-                        subtitle: root.active-page == "trust" && root.has-qr-trust ? "Cancel this code" : "Wi-Fi and Bluetooth";
-                        icon-commands: "M 20 12 H 4 M 10 6 L 4 12 L 10 18";
-                        clicked => { root.navigate("network"); }
-                    }
-                    if root.active-page == "trust": QuickCard {
-                        horizontal-stretch: 1;
-                        title: "New code";
-                        subtitle: "Replace the previous code";
-                        icon-commands: "M 20 12 A 8 8 0 1 1 17.5 6 M 18 2 V 7 H 13";
-                        clicked => { root.navigate("trust"); }
-                    }
-                    if root.active-page == "forget" && !root.phones-forgotten: QuickCard {
-                        horizontal-stretch: 1;
-                        title: "Forget all phones";
-                        subtitle: "End trusted access now";
-                        icon-tint: Palette.red;
-                        icon-bg: Palette.red-bg;
-                        icon-commands: "M 4 6 H 20 M 9 6 V 3 H 15 V 6 M 6 6 L 7 21 H 17 L 18 6 M 10 10 V 17 M 14 10 V 17";
-                        clicked => { root.forget-phones(); }
+                if root.perf-tab == "sante": VerticalLayout {
+                    spacing: 8px;
+                    Hint { text: "Oil " + root.perf-oil-temp + "    ·    Rail " + root.perf-rail-psi + "    ·    EGR " + root.perf-egr-pct + "    ·    λ " + root.perf-lambda-val; }
+                    if root.perf-fuel-type == "diesel": Hint { text: "DPF soot " + root.perf-dpf-soot + "    ·    Temperature " + root.perf-dpf-temp; }
+                    Hint { vertical-stretch: 1; text: root.perf-dtc-list; font-size: 19px; color: root.perf-dtc-count > 0 ? Palette.red : Palette.ink; }
+                    if root.diag-feedback != "": Hint { text: root.diag-feedback; }
+                    HorizontalLayout {
+                        height: 58px; spacing: 8px;
+                        Action { label: "Test alert"; clicked => { root.test-alert-flash(); } }
+                        Action { label: "Read codes"; clicked => { root.diag-read-dtcs(); } }
+                        Action { label: root.dtc-clear-armed ? "Confirm clear" : "Clear codes"; danger: true; clicked => { root.diag-clear-dtcs(); } }
                     }
                 }
             }
 
-            // =================================================================
-            // PAGE 4: SYSTÈME & CAPTEURS VOITURE
-            // =================================================================
-            if root.active-page == "system": VerticalLayout {
-                vertical-stretch: 1;
-                spacing: 12px;
-
-                HorizontalLayout {
-                    vertical-stretch: 1;
-                    spacing: 12px;
-
-                    TelemetryCard {
-                        horizontal-stretch: 1;
-                        label: "TARMAC VERSION";
-                        value: root.version-text;
-                        hint: "Build " + root.build-text;
-                        accent-color: Palette.accent;
-                    }
-
-                    TelemetryCard {
-                        horizontal-stretch: 1;
-                        label: "CPU TEMPERATURE";
-                        value: root.cpu-temp;
-                        hint: "Raspberry Pi Zero 2 W";
-                        accent-color: Palette.amber;
-                    }
-
-                    TelemetryCard {
-                        horizontal-stretch: 1;
-                        label: "RADIO DISPLAY";
-                        value: root.display-status;
-                        hint: "Android Auto projection";
-                        accent-color: Palette.blue;
-                    }
-                }
-
-                HorizontalLayout {
-                    vertical-stretch: 1;
-                    spacing: 12px;
-
-                    TelemetryCard {
-                        horizontal-stretch: 1;
-                        label: "CAR GPS (iAP2)";
-                        value: root.gps-status;
-                        hint: "Vehicle antenna to iPhone";
-                        accent-color: Palette.accent;
-                    }
-
-                    TelemetryCard {
-                        horizontal-stretch: 1;
-                        label: "DISPLAY THEME";
-                        value: root.night-status;
-                        hint: root.solar-status == "active" ? "Sunset to sunrise"
-                            : root.solar-status == "waiting" ? "Waiting for GPS and time"
-                            : root.theme != "auto" ? "Manual override"
-                            : root.night-status == "Auto" ? "Waiting for radio"
-                            : "Following radio";
-                        accent-color: Palette.blue;
-                    }
-
-                    TelemetryCard {
-                        horizontal-stretch: 1;
-                        label: "WI-FI HOTSPOT";
-                        value: root.wifi-name;
-                        hint: root.ssh-settings ? "Settings via SSH" : "https://" + root.web-url;
-                        accent-color: Palette.accent;
-                    }
-                }
-
-                QuickCard {
-                    height: 68px;
-                    title: root.ssh-settings ? "Settings via SSH" : "Parked maintenance";
-                    subtitle: root.ssh-settings ? "Tap for port forwarding instructions." : root.update-status;
-                    icon-commands: "M 12 3 L 12 15 M 7 10 L 12 15 L 17 10 M 4 16 L 4 20 L 20 20 L 20 16";
-                    icon-tint: root.maintenance-active ? Palette.amber : Palette.accent;
-                    icon-bg: root.maintenance-active ? Palette.amber-bg : Palette.accent-bg;
-                    clicked => { root.navigate("network"); }
-                }
-            }
-
-            // =================================================================
-            // PAGE 5: CLAVIER TACTILE (Édition Wi-Fi / Bluetooth)
-            // =================================================================
             if root.active-page == "keyboard": VerticalLayout {
                 vertical-stretch: 1;
                 spacing: 8px;
@@ -2978,7 +821,9 @@ export component DashboardWindow inherits Window {
                         alignment: space-between;
 
                         Text {
-                            text: root.draft != "" ? root.draft : "Enter a name…";
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: root.draft != "" ? root.draft : root.edit-target == "password" ? "Enter password…" : "Enter a name…";
                             font-size: 20px;
                             font-weight: 600;
                             color: root.draft != "" ? Palette.ink : Palette.subtle;
@@ -2987,7 +832,7 @@ export component DashboardWindow inherits Window {
                         }
 
                         Text {
-                            text: root.notice != "" ? root.notice : "1–32 characters";
+                            text: root.notice != "" ? root.notice : root.edit-target == "password" ? "8–63 characters" : "1–32 characters";
                             font-size: 12px;
                             font-weight: 600;
                             color: root.notice != "" ? Palette.red : Palette.subtle;
@@ -2997,7 +842,7 @@ export component DashboardWindow inherits Window {
                 }
 
                 // Row 1: digits
-                HorizontalLayout {
+                if !root.symbols: HorizontalLayout {
                     spacing: 6px;
                     for ch in ["1","2","3","4","5","6","7","8","9","0"]: KeyCap {
                         horizontal-stretch: 1;
@@ -3007,7 +852,7 @@ export component DashboardWindow inherits Window {
                 }
 
                 // Row 2: qwertyuiop
-                HorizontalLayout {
+                if !root.symbols: HorizontalLayout {
                     spacing: 6px;
                     for pair in [
                         { l: "q", u: "Q" }, { l: "w", u: "W" }, { l: "e", u: "E" }, { l: "r", u: "R" }, { l: "t", u: "T" },
@@ -3020,7 +865,7 @@ export component DashboardWindow inherits Window {
                 }
 
                 // Row 3: asdfghjkl
-                HorizontalLayout {
+                if !root.symbols: HorizontalLayout {
                     spacing: 6px;
                     for pair in [
                         { l: "a", u: "A" }, { l: "s", u: "S" }, { l: "d", u: "D" }, { l: "f", u: "F" }, { l: "g", u: "G" },
@@ -3033,7 +878,7 @@ export component DashboardWindow inherits Window {
                 }
 
                 // Row 4: zxcvbnm._-
-                HorizontalLayout {
+                if !root.symbols: HorizontalLayout {
                     spacing: 6px;
                     padding-left: 16px;
                     padding-right: 16px;
@@ -3047,18 +892,36 @@ export component DashboardWindow inherits Window {
                     }
                 }
 
+                if root.symbols: VerticalLayout {
+                    spacing: 6px; vertical-stretch: 4;
+                    for row in [
+                        ["!", "@", "#", "$", "%", "^", "&", "*"],
+                        ["(", ")", "-", "_", "+", "=", "/", "\\"],
+                        ["?", ".", ",", ":", ";", "'", "\"", "`"],
+                        ["[", "]", "{", "}", "<", ">", "|", "~"]
+                    ]: HorizontalLayout {
+                        spacing: 6px;
+                        for ch in row: KeyCap {
+                            horizontal-stretch: 1;
+                            label: ch; clicked => { root.key-press(ch); }
+                        }
+                    }
+                }
+
                 // Row 5: controls
                 HorizontalLayout {
                     spacing: 6px;
                     KeyCap { horizontal-stretch: 14; muted-btn: true; label: "Cancel"; clicked => { root.key-cancel(); } }
-                    KeyCap { horizontal-stretch: 12; muted-btn: !root.shift; accent: root.shift; label: "Shift"; clicked => { root.key-shift(); } }
+                    if root.edit-target == "app" || root.edit-target == "ssid" || root.edit-target == "password": KeyCap {
+                        horizontal-stretch: 11; muted-btn: true; label: root.symbols ? "ABC" : "#+="; clicked => { root.key-symbols(); }
+                    }
+                    if !root.symbols: KeyCap { horizontal-stretch: 12; muted-btn: !root.shift; accent: root.shift; label: "Shift"; clicked => { root.key-shift(); } }
                     KeyCap { horizontal-stretch: 22; muted-btn: true; label: "Space"; clicked => { root.key-press(" "); } }
                     KeyCap { horizontal-stretch: 14; muted-btn: true; label: "Delete"; clicked => { root.key-erase(); } }
                     KeyCap { horizontal-stretch: 12; muted-btn: true; label: "Clear"; clicked => { root.key-clear(); } }
-                    KeyCap { horizontal-stretch: 20; accent: true; label: "Save"; clicked => { root.key-save(); } }
+                    KeyCap { horizontal-stretch: 20; accent: true; label: root.edit-target == "ssid" ? "Next" : "Save"; clicked => { root.key-save(); } }
                 }
             }
-        }
         }
     }
 
@@ -3144,6 +1007,11 @@ export component DashboardWindow inherits Window {
         width: 100%;
         height: 100%;
         background: #080d16;
+        if root.preview: TouchArea {
+            clicked => {
+                root.preview-tap(abs(self.mouse-x - root.target-x) <= 46px && abs(self.mouse-y - root.target-y) <= 46px);
+            }
+        }
         VerticalLayout {
             x: root.safe-inset-x;
             y: (parent.height - self.height) / 2;
@@ -3167,7 +1035,7 @@ export component DashboardWindow inherits Window {
                 horizontal-alignment: center;
             }
             Text {
-                text: "Keep the car parked. Cancel from your phone.";
+                text: root.preview ? "Preview · Tap outside the ring to cancel." : "Keep the car parked. Wait 30 seconds to cancel.";
                 color: #acbed6;
                 font-size: 18px;
                 horizontal-alignment: center;

@@ -29,6 +29,7 @@
   .picker b { font-weight: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px }
   main { flex: 1; min-height: 0; display: grid; place-items: center; margin: 16px; container-type: size }
   canvas {
+    touch-action: none;
     width: min(100cqw, 100cqh * var(--ratio)); height: auto;
     -webkit-tap-highlight-color: transparent;
     border-radius: 6px; box-shadow: 0 0 0 1px #344359, 0 12px 36px #0005;

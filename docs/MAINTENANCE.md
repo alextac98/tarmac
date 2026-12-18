@@ -57,6 +57,11 @@ location data. Keep them private. Never share the contents of
   the provisioned owner code invalidates saved tokens. A recovery sign-in lasts 30 minutes or until
   the supervisor restarts. Forgetting all phones also ends recovery and
   cancels any outstanding QR code.
+- **Settings → Device → Maintenance Wi-Fi** uses the same private socket
+  to save or forget a network. The supervisor reports only whether one
+  is configured. A dashboard paired with an older supervisor hides the
+  editor. The trusted phone form remains available. The dashboard cannot
+  start an update over the socket.
 - [The controller](../supervisor/src/controller.rs) saves the maintenance
   SSID as hex and the derived WPA2 key in a root-only file. Treat this key
   as a password. Forgetting the network removes the file. This does not
@@ -94,9 +99,9 @@ checks](OS_UPDATES.md#bench-acceptance) when testing a new system image.
    certificate and key-only SSH. Confirm boot without an uplink. Test
    `https://tarmac.local` and `https://172.31.0.2` with the same certificate.
    On the parked display, verify a new browser can change the theme but
-   cannot read logs. Scan **Network → Trust a phone** and check logs after
+   cannot read logs. Scan **Settings → Phone → Trust a browser → Show trust code** and check logs after
    reboot. Check that another browser cannot reuse the code and that
-   **Forget trusted phones** revokes access without breaking CarPlay.
+   **Revoke browser access** revokes access without breaking CarPlay.
 2. Use **Check only** first. Verify no unsolicited station-side access over
    IPv4 or IPv6, including when the maintenance LAN uses the AP subnet.
    Exercise bad Wi-Fi credentials, no DHCP, DNS failure, loss of internet,

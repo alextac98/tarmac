@@ -99,16 +99,71 @@ A missing or invalid fix, an unusable clock or a fix older than five
 minutes restores the regular theme until
 the next valid sample. The receiver continues to use `theme` and the radio
 reading for CarPlay.
-The rail opens CarPlay from any dashboard page. The CarPlay app opens the
-dashboard through RequestUI. Existing custom labels and artwork are kept.
-The default app is Tarmac. For Android Auto the bridge sets both the label
-and device name during service discovery. A radio may cache its own label.
 
-The dashboard checks the connection flag in `obd.json` because GPS can
-update that file without an OBD adapter. Disconnecting closes Performance
-and cancels any pending trouble-code confirmation. CPU temperature appears
-in Celsius under System. The Python dashboard in the Pi OS tooling is a
-legacy fallback.
+Home has one CarPlay action with **This trip** and **Settings** on either
+side of the center shortcut. The center shows **Gauges** while a fresh OBD
+snapshot reports a connection and **Display** otherwise. A GPS-only trip
+keeps Display. The Tarmac app in CarPlay opens Home through RequestUI.
+Existing custom labels and artwork are kept. A live phone must deliver
+video before the dashboard offers Resume. The bridge clears the streaming
+flag while Home is open and keeps the resume flag until the peer disconnects
+or a resume attempt times out. Auto-start allows five seconds to opt out
+once per display session. Opening a task or selecting **Stay in Tarmac**
+consumes the pending launch. Maintenance also suppresses the timer.
+
+When the receiver gets an iAP2 device time update, it writes local time
+to a volatile file using the zone and daylight offsets. The UI advances
+that value by file age for up to a day. Without usable time it shows a
+welcome message. Home compares the visible trip summary and clock before
+encoding another frame. The cached waiting frame is separate from Home
+and keeps both exit targets in the same place as the touch handler.
+
+Settings keeps six sections in a fixed sidebar and scrolls the selected
+list. Switching sections replaces the previous one in navigation history.
+Editors and confirmation dialogs preserve the list position. Slint handles
+drag recognition and inertia from the radio's press, move and release
+reports. The daemon coalesces scrolling between video frames. In the browser
+preview, a wheel or drag sends a signed distance in visible pixels to the
+same list, scaled to the dashboard's logical coordinates.
+
+**Remember this screen** stores only scale, sidebar and insets in a
+`layout-v1-<canvas>-<margins>-<input>.txt` file alongside `options.txt`.
+Matching geometry selects the profile in the receiver, dashboard and phone
+settings. Forgetting it restores the shared layout. It is independent of
+touch calibration. A screen match cannot identify a particular car.
+
+The phone, dashboard and receiver read the same validated options, including
+the active screen profile. The dashboard writes each change immediately and
+checks for external edits once per second. The phone merges modified fields
+with fresh options at save time. The dashboard rechecks names before saving
+an open keyboard. Both reset paths use the same list of preferences.
+`app-icon.txt` selects the stock, Day, Night or uploaded icon. The last
+upload remains in `logo.png` across preset changes. A new upload clears
+the preset and becomes active. CarPlay receives three scaled PNGs on reconnect.
+
+The settings worker can update `obd.json` from GPS without an OBD adapter.
+**This trip** uses a recent active summary. Both gauge shortcuts open the
+live dials. The speedometer uses the top-level OBD speed in the same sample
+as the tachometer. Gear is estimated from speed and RPM. The receiver's
+low-speed neutral fallback displays as a dash. The G-force plot uses reported
+acceleration when present and otherwise derives longitudinal acceleration
+from successive speed readings. The instruments stay available during motion,
+which also exits the parked tabs and cancels trouble-code confirmation.
+Disconnecting the adapter or losing fresh readings returns to the preceding
+screen. A break reminder
+is tied to the current trip ID and stays in Tarmac. The existing recorder can
+end a GPS-only trip after 20 seconds of inactivity, including at a long stop.
+Vehicle speed, connected OBD speed or GPS movement closes dashboard setup
+and drops a pending trust session. Zero or missing speed cannot establish that the car is in Park.
+The Python dashboard in the Pi OS tooling remains a separate legacy fallback.
+
+**Private drive** sets a volatile marker for this boot. The recorder drops
+the in-memory trip and skips new checkpoints while the marker exists.
+It leaves earlier checkpoints, live location, GPS forwarding and diagnostic
+logs available. **Where I parked** calls private `GET /api/parking` on
+request. The service returns coordinates and age or JSON null, rejecting
+invalid positions and fixes older than 12 seconds including file age.
+The browser creates the optional text download locally.
 
 ### 5. Settings and diagnostics
 
@@ -119,9 +174,16 @@ validation and projection settings consistent. The [HTTPS supervisor](../supervi
 allows hotspot clients to open settings, read or write the app name, logo
 and options, reset those preferences, use display controls and read
 `/api/display`, `/api/media` and `/api/calibration`. The display summary omits
-GPS and Bluetooth identifiers. Full `/diag`, logs, trips, OBD and maintenance
+GPS and Bluetooth identifiers. Full `/diag`, radio names, parking coordinates, logs, trips, OBD and maintenance
 require a [trusted browser or recovery session](MAINTENANCE.md#radio-and-access-controls).
-Local dashboard calls stay on loopback.
+Local dashboard OBD requests stay on loopback. A compatible supervisor
+accepts maintenance Wi-Fi operations on the private dashboard socket.
+`N` reads only the configured flag, `W` carries a one-byte length and
+bounded JSON body, and `D` forgets the network. All writes use the same
+controller lock, validation and key derivation as the trusted phone form.
+The screen masks the password before passing it to Slint and discards the
+draft on exit, motion or loss of the display. Update checks and installs
+still require the trusted browser and disconnected USB data.
 
 A [settings worker](../bridge-aa/carplay-rx/settings/src/web/connection.rs)
 reads USB counters, service starts and selected fields from recent traces.
@@ -136,7 +198,7 @@ upload occurs.
 During phone video the AA sender publishes a two-second sample atomically
 at `/run/carfluxoid/video.sock.rate`. Leaving projection clears the sample.
 The `GET /api/media` endpoint also expires samples older
-than five seconds. The Diagnostics tab polls only while visible. Measuring
+than five seconds. Troubleshooting polls media only on a visible symptom page. Measuring
 the encoded stream avoids adding an overlay or re-encoding the phone video.
 
 The receiver sends the primary input format to `video.sock.control` at
@@ -197,9 +259,19 @@ socket for `restart-video` (11), `touch-auto` (12), `touch-grid` (13) or
 by a horizontal adjustment from −100 to +100 encoded with a bias of 100.
 This adjustment applies on top of the radio's left margin.
 
+The dashboard requests a temporary mapping with three bytes. The first
+is 20, followed by the mode (0 automatic, 1 radio grid, 2 video pixels,
+3 visible area) and the biased horizontal adjustment. The bridge retains
+the previous mode and trim until Keep (21), Undo (22) or a 15-second
+deadline. Motion or loss of the active menu restores the previous values.
+A phone override supersedes a trial. A kept override lasts until Android
+Auto reconnects. A drag keeps the transform captured on its initial press.
+
 The same endpoint accepts `calibrate-start` (16), `calibrate-cancel` (17)
 and `calibrate-clear` (18). The separate `refresh-picture` (19) command
-requests a new phone keyframe without resetting playback. A 202 confirms
+requests a new phone keyframe without resetting playback. From the menu,
+**Refresh & resume** uses the normal resume event (5), which already
+requests a keyframe when a live phone is present. A 202 confirms
 local delivery. The phone polls
 `GET /api/calibration` for progress, display dimensions and whether a
 mapping is saved. The dashboard renders one requested target at a time.
@@ -242,9 +314,14 @@ See [remote updates](REMOTE_UPDATES.md) for the transaction and trust model.
 | `video.sock.guidance` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 16 kHz mono PCM16 guidance blocks |
 | `video.sock.mic` | `SOCK_DGRAM` | `aa-phone` → `catplay-aa-rx` | `[u32 rate][mono PCM16]` |
 | `video.sock.touch` | `SOCK_DGRAM` | `aa-phone` → `catplay-aa-rx` | Touch (`0/1`), keyframe (`0x10`), HID (`0x20..0x25`), Night (`0x26`), GPS (`0x27`), Speed (`0x28`) |
-| `video.sock.control` | `SOCK_DGRAM` | `catplay-aa-rx` / `tarmac-dashboard` / `tarmac-settings` → `aa-phone` | Shell, mic and alert events (`1..10`), display recovery (`11..15`), calibration (`16..18`), NowPlaying metadata (`0x30`), primary audio format (`0x31`, `0x33`), call teardown (`0x34`) |
+| `video.sock.control` | `SOCK_DGRAM` | `catplay-aa-rx` / `tarmac-dashboard` / `tarmac-settings` → `aa-phone` | Shell, mic and alert events (`1..10`), display recovery (`11..15`), calibration (`16..18`), refresh picture (`19`), mapping test (`20..22`), NowPlaying metadata (`0x30`), primary audio format (`0x31`, `0x33`), phone state (`0x32`), call teardown (`0x34`) |
 | `video.sock.display` | File | `aa-phone` → receiver, dashboard, settings | `width height margin_w margin_h touch_w touch_h`, with `0 0` for an unknown grid |
-| `video.sock.calibration` | File | `aa-phone` → `tarmac-settings` | `state saved` with a 0 or 1 flag |
+| `video.sock.resumable` | Marker | `aa-phone` → dashboard | The current peer has delivered video |
+| `video.sock.moving` | Marker | `aa-phone` → dashboard | Radio speed reports movement |
+| `video.sock.clock` | File | receiver → dashboard | Local wall time in seconds at file modification |
+| `private-drive` | Marker | dashboard → settings worker | Pause trip recording for this boot |
+| `video.sock.touch-map` | File | `aa-phone` → dashboard | Mode, signed trim and trial flag for the active radio session |
+| `video.sock.calibration` | File | `aa-phone` → dashboard and settings | `state saved` with a 0 or 1 flag |
 | `/run/carfluxoid-ui/input.sock` | `SOCK_DGRAM` | `aa-phone` → `tarmac-dashboard` | Five-byte touch or `0xc0`, step (1–3), then canvas width, height and target X, Y as little-endian u16 values |
 | `video.sock.{night,btmac,gps,guidance.fmt}` | Files | `aa-phone` → `catplay-aa-rx` / `tarmac-dashboard` | Negotiated head-unit state |
 | `session.log`, `session.log.old` | Files | `aa-phone` | Rolling AA protocol trace in RAM |

@@ -27,7 +27,9 @@ include the Android Auto certificate and key for the car display. Running
 Keep the recovery owner code, hotspot password and HTTPS certificate
 with the device record. While parked with the display connected, you can
 [trust your browser](../README.md#trust-a-phone-for-private-features) once
-before disconnecting USB data. The OS certificate and app public key
+before disconnecting USB data. If your dashboard shows **Settings → Device →
+Maintenance Wi-Fi**, you can save the network there before you
+disconnect. The OS certificate and app public key
 authenticate software from the publisher.
 
 ## From your phone

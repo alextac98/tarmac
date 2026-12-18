@@ -656,7 +656,19 @@ impl CsmSession for GpsIap2Session {
         handle: CsmClientHandleRef,
     ) -> CsmSessionResult<()> {
         if let Some(time) = packet.cast::<DeviceTimeUpdate>() {
-            self.hub.on_device_time(time.seconds_since_reference_date);
+            let seconds = time.seconds_since_reference_date;
+            self.hub.on_device_time(seconds);
+            let offset = i32::from(time.time_zone_offset_minutes)
+                + i32::from(time.daylight_savings_offset_minutes);
+            if (MIN_VALID_EPOCH..MAX_VALID_EPOCH).contains(&seconds) && (-720..=840).contains(&offset) {
+                // Keep the driver's local clock independent of the Pi's UTC
+                // system clock. The file is volatile and contains no location.
+                let tmp = format!("{}.clock.new", self.socket);
+                let local = seconds as i64 + i64::from(offset) * 60;
+                if std::fs::write(&tmp, local.to_string()).is_ok() {
+                    let _ = std::fs::rename(tmp, format!("{}.clock", self.socket));
+                }
+            }
             return Ok(());
         }
         if packet.cast::<DeviceInformationUpdate>().is_some()

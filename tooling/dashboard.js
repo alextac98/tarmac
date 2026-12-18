@@ -1,4 +1,4 @@
-import {matches, modesOf, normalized, openDisplayLibrary, savedRadio, validMode, vehicleLabel, visibleSize} from './displays.mjs';
+import {matches, modesOf, normalized, openDisplayLibrary, savedRadio, touchGridFor, validMode, vehicleLabel, visibleSize} from './displays.mjs';
 
 const byId = id => document.getElementById(id);
 const screen = byId('screen');
@@ -82,13 +82,18 @@ function selectDisplay(radio, mode = activeMode(radio), start = false) {
 }
 
 // Serialize input with telemetry. The worker needs geometry, never vehicle names.
-function update(tap, start = false) {
+let queuedScroll, gesture, scrollable = false;
+function update(input = {}, start = false) {
   clearTimeout(timer);
+  queuedScroll = input.scroll === undefined ? undefined : input;
   const selection = display;
   const obd = byId('obd').checked;
-  const body = JSON.stringify({session, display, night: byId('lighting').value === 'night', obd, tap});
+  const controls = {session, display, touchGrid: touchGridFor(current, display),
+    night: byId('lighting').value === 'night', obd};
   const request = pending.then(async () => {
     if (ended) return;
+    if (queuedScroll === input) queuedScroll = undefined;
+    const body = JSON.stringify({...controls, ...input});
     const response = await fetch(start ? 'start' : 'frame', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body
     });
@@ -105,6 +110,7 @@ function update(tap, start = false) {
     ctx.drawImage(frame, 0, 0);
     frame.close();
     renderedDisplay = selection;
+    scrollable = ['settings', 'display', 'touch', 'network', 'system', 'help'].includes(page);
     screen.setAttribute('aria-label', 'Tarmac touchscreen · ' + page);
     message.hidden = true;
     screen.hidden = false;
@@ -119,12 +125,48 @@ function update(tap, start = false) {
   pending = request;
 }
 
-screen.addEventListener('click', event => {
-  if (display !== renderedDisplay) return;
+// Coalesce movement behind the frame in flight. A tap or display change
+// starts a new request so movement cannot spill into the next section.
+function scrollByPixels(delta) {
+  if (!scrollable || display !== renderedDisplay) return;
+  const dy = Math.round(delta * screen.height / screen.getBoundingClientRect().height);
+  if (!dy) return;
+  const scroll = Math.max(-8192, Math.min(8192, (queuedScroll?.scroll ?? 0) + dy));
+  if (queuedScroll) queuedScroll.scroll = scroll;
+  else update({scroll});
+}
+
+screen.addEventListener('wheel', event => {
+  if (!scrollable || event.ctrlKey) return;
+  event.preventDefault();
+  const unit = event.deltaMode === 1 ? 20 : event.deltaMode === 2 ? screen.clientHeight : 1;
+  scrollByPixels(event.deltaY * unit);
+}, {passive: false});
+
+screen.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0 || display !== renderedDisplay) return;
+  screen.setPointerCapture(event.pointerId);
+  gesture = {id: event.pointerId, x: event.clientX, y: event.clientY, display, dragged: false};
+});
+function drag(event) {
+  if (gesture?.id !== event.pointerId || gesture.display !== display) return;
+  const dy = gesture.y - event.clientY;
+  if (!gesture.dragged && Math.hypot(gesture.x - event.clientX, dy) < 7) return;
+  gesture.dragged = true;
+  gesture.y = event.clientY;
+  scrollByPixels(dy);
+}
+screen.addEventListener('pointermove', drag);
+screen.addEventListener('lostpointercapture', event => {
+  if (gesture?.id === event.pointerId) gesture = undefined;
+});
+screen.addEventListener('pointerup', event => {
+  drag(event);
+  if (gesture?.id !== event.pointerId || gesture.dragged || gesture.display !== display) return;
   const box = screen.getBoundingClientRect();
   const x = Math.floor((event.clientX - box.left) * screen.width / box.width);
   const y = Math.floor((event.clientY - box.top) * screen.height / box.height);
-  if (x >= 0 && x < screen.width && y >= 0 && y < screen.height) update([x, y]);
+  if (x >= 0 && x < screen.width && y >= 0 && y < screen.height) update({tap: [x, y]});
 });
 
 function renderResults() {

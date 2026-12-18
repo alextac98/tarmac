@@ -15,6 +15,8 @@ browser-preview = []
 preview = ["slint/std", "slint/backend-default", "slint/renderer-femtovg"]
 
 [dependencies]
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 tarmac-config = { path = "../bridge-aa/carplay-rx/config" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 slint = { version = "1.19.1", default-features = false, features = [
@@ -26,4 +28,4 @@ slint = { version = "1.19.1", default-features = false, features = [
 ] }
 
 [build-dependencies]
-slint-build = "1.19.1"
+slint-build = { version = "1.19.1", features = ["sdf-fonts"] }

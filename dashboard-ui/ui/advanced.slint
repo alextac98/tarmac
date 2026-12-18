@@ -1,0 +1,87 @@
+import { Action, Hint, Item, Label, Palette, Symbols } from "controls.slint";
+
+export struct CarSettings {
+    auto-start: bool, pcm-music: bool, pcm-calls: bool, phone-play-pause: bool,
+    sidebar: string, scale-percent: string,
+    fps: string, resolution: string, compatibility: bool,
+    inset-top: int, inset-bottom: int, radio-top: int, radio-bottom: int, canvas-height: int,
+    canvas-width: int, view-width: int, left-margin: int, right-margin: int, touch-grid: string,
+    assisted: bool, show-app: bool, app-name: string, icon: string,
+}
+
+export global Icons {
+    out property <image> day: @image-url("../../bridge-aa/carplay-rx/assets/day-icon.png");
+    out property <image> night: @image-url("../../bridge-aa/carplay-rx/assets/night-icon.png");
+    out property <image> stock: @image-url("../../bridge-aa/carplay-rx/assets/car.png");
+}
+
+export component Steps inherits HorizontalLayout {
+    in property <int> value;
+    in property <int> minimum;
+    in property <int> maximum;
+    callback adjust(int);
+    spacing: 8px;
+    for step in [-10, -1, 1, 10]: Action {
+        label: step > 0 ? "+" + step : "−" + abs(step);
+        enabled: step > 0 ? root.value < root.maximum : root.value > root.minimum;
+        clicked => { root.adjust(clamp(root.value + step, root.minimum, root.maximum)); }
+    }
+}
+
+export component Edge inherits VerticalLayout {
+    in property <string> edge;
+    in property <int> inset;
+    in property <int> margin;
+    callback save(string);
+    spacing: 8px;
+    Label { text: root.edge + " edge  ·  " + (root.inset < 0 ? "Auto (" + root.margin + " px)" : root.inset + " px"); }
+    HorizontalLayout {
+        spacing: 8px;
+        Action { width: 96px; label: "Auto"; primary: root.inset < 0; clicked => { root.save("auto"); } }
+        Steps { value: root.inset < 0 ? root.margin : root.inset; maximum: 200; adjust(n) => { root.save("" + n); } }
+    }
+}
+
+component IconOption inherits Rectangle {
+    in property <image> picture;
+    in property <string> label;
+    in property <bool> selected;
+    callback choose();
+    horizontal-stretch: 1;
+    border-radius: 16px;
+    border-width: 3px;
+    border-color: root.selected ? Palette.accent : transparent;
+    background: touch.pressed ? Palette.surface-hover : Palette.surface;
+    Image {
+        width: min(172px, parent.width - 32px, parent.height - 76px);
+        height: self.width;
+        x: (parent.width - self.width)/2;
+        y: (parent.height - self.height - 42px)/2;
+        source: root.picture;
+        image-fit: contain;
+    }
+    Label {
+        y: parent.height - 58px; height: 48px;
+        text: root.label; horizontal-alignment: center; color: root.selected ? Palette.accent : Palette.ink;
+    }
+    touch := TouchArea { clicked => { root.choose(); } }
+}
+
+export component IconPicker inherits VerticalLayout {
+    in property <string> current;
+    in property <image> upload;
+    in property <bool> has-upload;
+    in property <string> notice;
+    callback choose(string);
+    callback open-phone();
+    spacing: 14px;
+    HorizontalLayout {
+        spacing: 10px;
+        IconOption { label: "Tarmac"; picture: Icons.stock; selected: root.current == "default"; choose => { root.choose("default"); } }
+        IconOption { label: "Day"; picture: Icons.day; selected: root.current == "day"; choose => { root.choose("day"); } }
+        IconOption { label: "Night"; picture: Icons.night; selected: root.current == "night"; choose => { root.choose("night"); } }
+        if root.has-upload: IconOption { label: "Custom"; picture: root.upload; selected: root.current == "upload"; choose => { root.choose("upload"); } }
+    }
+    Item { height: 72px; title: "Use your own image"; icon: Symbols.phone; detail: "Upload from your phone"; clicked => { root.open-phone(); } }
+    Hint { text: root.notice != "" ? root.notice : "Choose an icon for the Tarmac app in CarPlay. Reconnect to apply."; }
+}

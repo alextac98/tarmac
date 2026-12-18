@@ -24,14 +24,46 @@
       .maintenance > span:last-child {
         font-size: 1.5rem;
       }
-      .tabs button {
-        flex: 1;
-        padding-inline: 8px;
+      :root {
+        --bg: #0c1320;
+        --panel: #172231;
+        --ink: #f6fafc;
+        --muted: #b1bfd0;
+        --accent: #79efce;
+        --edge: #2d3949;
       }
-      .tabs button.active {
-        border-color: var(--accent);
-        color: var(--accent);
+      header { margin-bottom: 18px; min-height: 48px; }
+      header a { display: flex; align-items: center; min-height: 48px; }
+      .wordmark::before { display: none; }
+      .wordmark svg { width: 26px; margin-right: 9px; fill: var(--accent); }
+      #title:focus { outline: none; }
+      .row {
+        border: 1px solid var(--edge); border-radius: 16px; margin: 10px 0;
+        display: flex; align-items: center; gap: 16px; padding: 16px;
+        background: var(--panel); color: var(--ink); font-weight: 620; font-size: 1.08rem;
       }
+      .row svg {
+        fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round;
+        stroke-linejoin: round; width: 26px; flex: none;
+      }
+      .row small { margin-top: 2px; font-weight: 400; }
+      .row::after { content: "›"; font-weight: 400; font-size: 1.6rem; color: var(--muted); margin-left: auto; }
+      .row:hover, .row:active { border-color: var(--accent); }
+      #access_state { color: var(--muted); font-size: .85rem; }
+      #save_bar {
+        position: sticky; bottom: 0; background: var(--bg); padding: 10px 0 max(12px, env(safe-area-inset-bottom));
+      }
+      #save_bar:has(> [hidden]):has(> p:empty) { display: none; }
+      #save { width: 100%; }
+      #status:empty { margin: 0; }
+      summary { font-weight: 620; cursor: pointer; padding: 12px 0; }
+      section:has(> details) { padding-block: 10px; }
+      details[open] { padding-bottom: 12px; }
+      .actions a, #trips a { display: flex; min-height: 48px; align-items: center; }
+      #trips a { border-bottom: 1px solid var(--edge); padding-block: 10px; }
+      #position { font-variant-numeric: tabular-nums; }
+      #access_state, #ver_badge, #position { overflow-wrap: anywhere; }
+      input, button, select, .check { min-height: 48px; }
       .tab {
         display: none;
       }
@@ -131,68 +163,42 @@
   </head>
   <body>
     <header>
-      <span class="wordmark">TARMAC</span>
-      <nav>
-        <a href="/pair" id="pair">Trust this phone</a>
-        <a href="/sim" id="sim" hidden>OBD simulator</a>
-        <button class="link" id="logout" hidden>Sign out</button>
-      </nav>
+      <span class="wordmark">
+        <svg aria-hidden="true" viewBox="0 0 30 27">
+          <path fill-rule="evenodd" d="M1 1h28v6H18.3L23 26H7l4.7-19H1ZM14.7 8h.6l.2 3h-1Zm-.4 5h1.4l.3 4h-2Zm-.5 7h2.4l.4 6h-3.2Z"/>
+        </svg>TARMAC
+      </span>
+      <span id="access_state"></span>
+      <a id="back" href="#settings" hidden>← Settings</a>
     </header>
     <main>
-      <h1>Settings and diagnostics</h1>
-      <small id="ver_badge">Reading version…</small>
-      <p id="trusted" role="status" hidden>This browser is now trusted. You can open logs and updates.</p>
+      <h1 id="title" tabindex="-1">Settings</h1>
+      <p id="trusted" role="status" hidden>This browser is now trusted. You can open trips, logs and updates.</p>
       <output id="owner_error" role="alert"></output>
-      <a class="maintenance" href="/maintenance">
-        <span>
-          <strong>Parked maintenance</strong>
-          <small id="update_status" role="status">Trust this phone to manage software updates</small>
-        </span>
-        <span aria-hidden="true">→</span>
-      </a>
-      <nav class="tabs" aria-label="Device settings">
-        <button id="tab_settings_btn" class="active" aria-pressed="true" type="button">Settings</button>
-        <button id="tab_diag_btn" aria-pressed="false" type="button">Diagnostics</button>
-      </nav>
-      <div id="tab_settings" class="tab active">
-        <section>
-          <h2>CarPlay app</h2>
-          <img id="preview" src="/logo.png" alt="Current logo" />
-          <label for="name">App name</label>
-          <input id="name" type="text" maxlength="32" placeholder="Tarmac" />
-          <label for="logo">Upload a logo</label>
-          <input id="logo" type="file" accept="image/png,image/jpeg,image/webp" />
-          <small>
-            Choose a PNG, JPEG or WebP up to 8 MB. The image will fit inside a square PNG up to 256 × 256
-            pixels without stretching.
-          </small>
-          <p id="fileinfo"></p>
-          <label class="check">
-            <input id="return_button" type="checkbox" />
-            Show the app in CarPlay to open the Tarmac dashboard
-          </label>
-        </section>
-        <section>
-          <h2>Music</h2>
-          <label class="check">
-            <input id="phone_play_pause" type="checkbox" />
-            Use the phone button for play/pause between calls
-          </label>
-          <small>Tap the shared wheel button to pause or resume when the iPhone reports no calls. Reconnect CarPlay after saving.</small>
-          <label class="check">
-            <input id="pcm_music" type="checkbox" />
-            Offer only uncompressed music (PCM)
-          </label>
-          <small>Experimental. Reconnect CarPlay to compare with automatic audio. PCM uses more Wi-Fi bandwidth. Turn this off and reconnect if music stops or video stutters.</small>
-        </section>
-        <section>
-          <h2>Phone calls</h2>
-          <label class="check">
-            <input id="pcm_calls" type="checkbox" />
-            Offer only uncompressed call audio (PCM)
-          </label>
-          <small>Leave this off to let your iPhone choose the format. Turn it on to compare uncompressed audio in both directions. Save and reconnect CarPlay after each change. Turn it off if either side loses audio.</small>
-        </section>
+      <div class="tab active" id="tab_settings">
+        <p>Make changes while parked.</p>
+        <a class="row" href="#carplay">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21.75 12a9.75 9.75 0 1 1-19.5 0 9.75 9.75 0 1 1 19.5 0ZM10 7.8l6.4 4.2-6.4 4.2Z"/></svg>
+          <span>CarPlay<small>Startup, layout & audio</small></span>
+        </a>
+        <a class="row" href="#display">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3.5h14q3 0 3 3v9q0 3-3 3H5q-3 0-3-3v-9q0-3 3-3ZM9 21h6"/></svg>
+          <span>Display<small>Day, night & sunset schedule</small></span>
+        </a>
+        <a class="row" href="#access">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 2h6q3 0 3 3v14q0 3-3 3H9q-3 0-3-3V5q0-3 3-3ZM11 18.6h2"/></svg>
+          <span>Phone access<small>Browser trust, trips & parking</small></span>
+        </a>
+        <a class="row" href="#help">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM9 9a3 3 0 1 1 5.1 2.1C12.8 12.3 12 12.3 12 14m0 3h.01"/></svg>
+          <span>Troubleshooting<small>Picture, touch, audio & logs</small></span>
+        </a>
+        <a class="row" href="#updates">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v6m0-10v.3"/></svg>
+          <span>About &amp; updates<small>Device status & maintenance</small></span>
+        </a>
+      </div>
+      <div class="tab" id="tab_carplay">
         <section>
           <h2>Display and controls</h2>
           <label class="check">
@@ -206,18 +212,6 @@
             <option value="right">Right</option>
             <option value="bottom">Bottom</option>
           </select>
-          <label for="theme">Theme</label>
-          <select id="theme">
-            <option value="auto">Automatic (follow radio)</option>
-            <option value="day">Day</option>
-            <option value="night">Night</option>
-          </select>
-          <small>Choose the appearance Tarmac requests from CarPlay. Automatic follows the radio’s day or night signal.</small>
-          <label class="check">
-            <input type="checkbox" id="dashboard_solar" />
-            Sunset to sunrise on the Tarmac dashboard
-          </label>
-          <small>Use dark colors after sunset on the dashboard and pairing screen only. Tarmac uses the theme above while waiting for vehicle GPS and time.</small>
           <label for="scale_percent">CarPlay scale</label>
           <select id="scale_percent">
             <option value="75">75 % — smallest</option>
@@ -231,6 +225,32 @@
             Changes the screen size reported to your iPhone. Resolution and touch coordinates stay the same.
             iOS chooses the final layout. Reconnect CarPlay after saving.
           </small>
+          <small id="layout_scope"></small>
+        </section>
+        <section>
+          <h2>Music quality</h2>
+          <label class="check">
+            <input id="pcm_music" type="checkbox" />
+            Offer only uncompressed music (PCM)
+          </label>
+          <small>Experimental. Reconnect CarPlay to compare with automatic audio. PCM uses more Wi-Fi bandwidth. Turn this off and reconnect if music stops or video stutters.</small>
+        </section>
+        <section>
+          <h2>Phone calls</h2>
+          <label class="check">
+            <input id="phone_play_pause" type="checkbox" />
+            Use the phone button for play/pause between calls
+          </label>
+          <small>Tap the shared wheel button to pause or resume when the iPhone reports no calls. Reconnect CarPlay after saving.</small>
+          <label class="check">
+            <input id="pcm_calls" type="checkbox" />
+            Offer only uncompressed call audio (PCM)
+          </label>
+          <small>Leave this off to let your iPhone choose the format. Turn it on to compare uncompressed audio in both directions. Save and reconnect CarPlay after each change. Turn it off if either side loses audio.</small>
+        </section>
+        <section>
+          <details id="advanced_panel">
+            <summary>Advanced video &amp; touch</summary>
           <label for="max_resolution">Preferred maximum resolution</label>
           <select id="max_resolution">
             <option value="0">Automatic</option>
@@ -300,24 +320,136 @@
             Assisted touch
           </label>
           <small>Turn off for direct, high-precision touch.</small>
+          </details>
         </section>
-        <div class="actions">
-          <button class="primary" id="save" disabled>Save</button>
-          <button id="reset" class="secondary">Reset</button>
-        </div>
-        <p id="status" role="status"></p>
-        <small>
-          Theme changes apply as soon as you save. Reconnect CarPlay for other changes.
-          Stay connected to the adapter hotspot during logo uploads.
-        </small>
-      </div>
-      <div id="tab_diag" class="tab">
         <section>
-          <h2>Live video &amp; audio</h2>
-          <small id="media_status">Waiting for phone video…</small>
-          <div class="grid" id="media_grid"></div>
-          <small>While parked, scroll a list for a few seconds. Still screens can send zero frames. Radio acknowledgments confirm delivery, not what appeared on screen.</small>
+          <details id="icon_panel"><summary>CarPlay app name &amp; icon</summary>
+          <img id="preview" src="/logo.png" alt="Current logo" />
+          <label for="name">App name</label>
+          <input id="name" type="text" maxlength="32" placeholder="Tarmac" />
+          <label for="logo">Upload a logo</label>
+          <input id="logo" type="file" accept="image/png,image/jpeg,image/webp" />
+          <small>
+            Choose a PNG, JPEG or WebP up to 8 MB. The image will fit inside a square PNG up to 256 × 256
+            pixels without stretching.
+          </small>
+          <p id="fileinfo"></p>
+          <label class="check">
+            <input id="return_button" type="checkbox" />
+            Show the app in CarPlay to open the Tarmac dashboard
+          </label>
+        </details></section>
+      </div>
+      <div class="tab" id="tab_display">
+        <section>
+          <h2>Appearance</h2>
+          <label for="theme">Theme</label>
+          <select id="theme">
+            <option value="auto">Automatic (follow radio)</option>
+            <option value="day">Day</option>
+            <option value="night">Night</option>
+          </select>
+          <small>Choose the appearance Tarmac requests from CarPlay. Automatic follows the radio’s day or night signal.</small>
+          <label class="check">
+            <input type="checkbox" id="dashboard_solar" />
+            Sunset to sunrise on the Tarmac dashboard
+          </label>
+          <small>Use dark colors after sunset on the dashboard and pairing screen only. Tarmac uses the theme above while waiting for vehicle GPS and time.</small>
         </section>
+        <section>
+          <h2>Current display</h2>
+          <div class="grid" id="display_grid"></div>
+          <div class="actions"><button id="display_refresh">Refresh</button><a href="#touch">Fix missed taps →</a></div>
+        </section>
+      </div>
+      <div class="tab" id="tab_access">
+        <section>
+          <h2 id="access_title">This browser</h2>
+          <small>Trust gives access to location, trips, logs and software updates. Pair your iPhone for CarPlay separately in Bluetooth settings.</small>
+          <small id="rename_hint">To rename Bluetooth or Wi-Fi, trust this phone or use Phone access on the car display.</small>
+          <div class="actions">
+            <a href="/pair" id="pair">Trust this phone →</a>
+            <button id="logout" hidden>Sign out</button>
+          </div>
+        </section>
+        <div id="private_access" hidden>
+          <section>
+            <h2>Where I parked</h2>
+            <small>While parked, save a note before turning off the adapter. You can add the car’s current GPS position if available.</small>
+            <label for="note">Parking spot</label>
+            <input type="text" id="note" placeholder="Level 2, by the south lift" maxlength="180" autocomplete="off" />
+            <div class="actions"><button id="locate">Add position</button></div>
+            <small role="status" id="position"></small>
+            <div class="actions"><button id="parking" class="primary">Download parking note</button></div>
+            <small>Keep the text file on your phone to read it offline. Tarmac doesn’t send it to a map service.</small>
+          </section>
+          <section>
+            <details id="names">
+              <summary>Wi-Fi &amp; Bluetooth names</summary>
+              <small>New names take effect after restarting the adapter. Rejoin the hotspot under its new name using your existing password.</small>
+              <label for="radio_kind">Connection</label>
+              <select id="radio_kind">
+                <option value="wifi">Wi-Fi hotspot</option>
+                <option value="bluetooth">Bluetooth</option>
+              </select>
+              <label for="radio_name">Device name</label>
+              <input id="radio_name" type="text" maxlength="32" autocomplete="off" spellcheck="false" disabled />
+              <div class="actions"><button id="rename" disabled>Save name</button></div>
+              <small role="status" id="radio_status"></small>
+            </details>
+          </section>
+          <section>
+            <h2>Recorded trips</h2>
+            <small>Download a route as GPX. Files can include precise locations. Private drive on the car display pauses new trip recording.</small>
+            <div class="actions"><button id="show_trips">View trips</button></div>
+            <div id="trips" aria-live="polite"></div>
+          </section>
+        </div>
+      </div>
+      <div class="tab" id="tab_help">
+        <p>Park and keep Android Auto open.</p>
+        <a class="row" href="#picture">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3.5h14q3 0 3 3v9q0 3-3 3H5q-3 0-3-3v-9q0-3 3-3ZM9 21h6"/></svg>
+          <span>Picture is soft or black<small>Refresh a frame or restart video</small></span>
+        </a>
+        <a class="row" href="#touch">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h3m5 0h10M3 18h10m5 0h3M6 6a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0ZM13 18a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0Z"/></svg>
+          <span>Taps miss their target<small>Calibrate or adjust touch</small></span>
+        </a>
+        <a class="row" href="#audio">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9ZM16.5 8.5a5 5 0 0 1 0 7m2.75-10a9 9 0 0 1 0 13"/></svg>
+          <span>Music cuts out<small>Check the stream & audio settings</small></span>
+        </a>
+        <a class="row" href="#connection">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21.75 12a9.75 9.75 0 1 1-19.5 0 9.75 9.75 0 1 1 19.5 0ZM10 7.8l6.4 4.2-6.4 4.2Z"/></svg>
+          <span>CarPlay won’t connect<small>Check pairing & download a report</small></span>
+        </a>
+      </div>
+      <div class="tab" id="tab_diag">
+        <a class="row" href="#help">All troubleshooting</a>
+        <div id="connection_panel">
+          <section>
+            <h2>Check your connection</h2>
+            <small>Keep Wi-Fi and Bluetooth on. Select the adapter in iPhone Bluetooth settings, then allow CarPlay. If it’s already paired, open CarPlay on the radio and unlock your phone.</small>
+          </section>
+        </div>
+        <div id="picture_panel">
+        <section>
+          <h2>Display recovery</h2>
+          <small>While parked, try Refresh picture if CarPlay looks blurry. It requests a new full frame from the phone. Use Restart video if the screen stays black after Home.</small>
+          <div class="actions">
+            <button id="refresh_picture" type="button">Refresh picture</button>
+            <button id="restart_video" type="button">Restart video</button>
+          </div>
+          <small role="status" id="projection_status"></small>
+          <div class="actions" id="check_picture" hidden>
+            <button id="fixed">Picture is back</button>
+            <button id="still_black">Still black</button>
+          </div>
+          <small id="next_step" hidden>Keep Android Auto open. Reconnect USB once. If the picture stays black, save a connection report below before turning off the adapter.</small>
+        </section>
+        </div>
+        <div id="touch_panel">
         <section>
           <h2>Touch calibration</h2>
           <small>Try Automatic first. If taps miss, park and keep Android Auto open. Start calibration here, then tap the center of each ring on the car display. Tarmac saves the result for this display setup.</small>
@@ -328,6 +460,42 @@
             <button type="button" id="cal_clear" hidden>Clear calibration</button>
           </div>
           <small role="status" id="cal_status"></small>
+        </section>
+        <section>
+          <details>
+            <summary>Adjust touch manually</summary>
+          <label for="touch_map">Touch coordinates</label>
+          <select id="touch_map">
+            <option value="touch-auto">Automatic</option>
+            <option value="touch-visible">Visible area · adjust horizontally</option>
+            <option value="touch-video">Video pixels</option>
+            <option value="touch-grid">Radio touch grid</option>
+          </select>
+          <small>Automatic uses the visible video area unless you’ve saved a calibration for this display. Other modes last until Android Auto reconnects.</small>
+          <div id="touch_adjust" hidden>
+            <label for="touch_trim">Horizontal adjustment · <span id="touch_amount">0 px</span></label>
+            <input id="touch_trim" type="range" min="-100" max="100" step="1" value="0" />
+            <small>Zero accounts for the hidden edges. If taps land left of your finger, move the slider right, then apply and test again.</small>
+          </div>
+          <div class="actions">
+            <button id="apply_touch" type="button">Apply touch setting</button>
+          </div>
+            <small role="status" id="touch_status"></small>
+          </details>
+        </section>
+        </div>
+        <div id="audio_panel">
+          <section>
+            <h2>Music cuts out</h2>
+            <small>Turn off uncompressed music, save and reconnect. If audio still skips, try 15 fps under Advanced video &amp; touch.</small>
+            <div class="actions"><a href="#carplay">CarPlay settings →</a></div>
+          </section>
+        </div>
+        <section>
+          <h2>Live video &amp; audio</h2>
+          <small id="media_status">Waiting for phone video…</small>
+          <div class="grid" id="media_grid"></div>
+          <small>While parked, scroll a list for a few seconds. Still screens can send zero frames. Radio acknowledgments confirm delivery, not what appeared on screen.</small>
         </section>
         <section id="private_hint">
           <h2>Vehicle logs and GPS</h2>
@@ -353,36 +521,32 @@
           <pre id="log_out">Select Load to preview. Download always fetches a fresh copy.</pre>
           <small role="status" id="log_status"></small>
         </section>
-        <section>
-          <h2>Display recovery</h2>
-          <small>While parked, try Refresh picture if CarPlay looks blurry. It requests a new full frame from the phone. Use Restart video if the screen stays black after Home.</small>
-          <div class="actions">
-            <button id="refresh_picture" type="button">Refresh picture</button>
-            <button id="restart_video" type="button">Restart video</button>
-          </div>
-          <label for="touch_map">Touch coordinates</label>
-          <select id="touch_map">
-            <option value="touch-auto">Automatic</option>
-            <option value="touch-visible">Visible area · adjust horizontally</option>
-            <option value="touch-video">Video pixels</option>
-            <option value="touch-grid">Radio touch grid</option>
-          </select>
-          <small>Automatic uses the visible video area unless you’ve saved a calibration for this display. Other modes last until Android Auto reconnects.</small>
-          <div id="touch_adjust" hidden>
-            <label for="touch_trim">Horizontal adjustment · <span id="touch_amount">0 px</span></label>
-            <input id="touch_trim" type="range" min="-100" max="100" step="1" value="0" />
-            <small>Zero accounts for the hidden edges. If taps land left of your finger, move the slider right, then apply and test again.</small>
-          </div>
-          <div class="actions">
-            <button id="apply_touch" type="button">Apply touch setting</button>
-          </div>
-          <small role="status" id="projection_status"></small>
-        </section>
+        <a id="sim" href="/sim" hidden>OBD simulator</a>
+      </div>
+      <div class="tab" id="tab_updates">
+        <small id="ver_badge">Reading version…</small>
+      <a class="maintenance" href="/maintenance">
+        <span>
+          <strong>Parked maintenance</strong>
+          <small id="update_status" role="status">Trust this phone to manage software updates</small>
+        </span>
+        <span aria-hidden="true">→</span>
+      </a>
+        <small id="update_help">Park, connect stable power and disconnect USB data before installing. The hotspot may disappear briefly. Rejoin it and return to maintenance to check the result.</small>
         <section>
           <h2>Live status</h2>
           <div class="grid" id="diag_grid"></div>
           <div class="actions"><button id="diag_refresh" type="button">Refresh</button></div>
         </section>
+        <section>
+          <h2>Restore defaults</h2>
+          <small>Reset the app name, logo, theme, CarPlay settings and this screen’s saved layout. Other saved screens and trip history stay on the adapter.</small>
+          <div class="actions"><button id="reset">Reset settings</button></div>
+        </section>
+      </div>
+      <div id="save_bar">
+        <p id="status" role="status"></p>
+        <button class="primary" id="save" disabled hidden>Save changes</button>
       </div>
     </main>
     <script>
@@ -391,6 +555,12 @@
       let preparedLogo = null;
       const local = location.protocol === "http:";
       let authorized = local, remembered = false, legacy = false;
+      let page = "settings", accessEpoch = 0;
+      const routes = {
+        settings: "Settings", carplay: "CarPlay", display: "Display", access: "Phone access",
+        updates: "About & updates", help: "Troubleshooting", advanced: "Advanced video & touch", icon: "CarPlay app name & icon",
+        picture: "Picture recovery", touch: "Touch calibration", audio: "Music & audio", connection: "Connection help",
+      };
       function showAccess(access) {
         const previous = authorized;
         remembered = access === "trusted";
@@ -401,40 +571,54 @@
         } else if (!remembered) {
           el("trusted").hidden = true;
         }
+        const level = local ? "Local access" : remembered ? "Trusted browser" : authorized ? "Temporary access" : "Guest access";
+        el("access_title").textContent = el("access_state").textContent = level;
         el("logout").hidden = local || !authorized;
         el("logout").textContent = remembered ? "Forget this browser" : "Sign out";
         el("pair").hidden = authorized;
-        el("logs").hidden = el("sim").hidden = !authorized;
-        el("private_hint").hidden = authorized;
-        document.querySelector(".maintenance").hidden = local;
+        el("logs").hidden = el("sim").hidden = el("private_access").hidden = !authorized;
+        el("private_hint").hidden = el("rename_hint").hidden = authorized;
+        document.querySelector(".maintenance").hidden = el("update_help").hidden = local;
         if (!authorized) {
-          el("log_out").textContent = "";
+          accessEpoch++;
+          logRequest++;
+          el("names").open = false;
+          el("radio_status").textContent = el("radio_name").value = "";
+          el("log_out").textContent = el("trips").textContent = el("note").value = "";
+          clearPosition();
           el("update_status").textContent = "Trust this phone to manage software updates";
         }
         if (previous !== authorized) {
           el("diag_grid").textContent = "";
-          if (el("tab_diag").classList.contains("active")) loadDiag();
+          if (page === "updates") loadDiag();
         }
       }
-      function showTab(name) {
-        const isDiag = name === "diag";
-        el("tab_settings").classList.toggle("active", !isDiag);
-        el("tab_diag").classList.toggle("active", isDiag);
-        el("tab_settings_btn").classList.toggle("active", !isDiag);
-        el("tab_diag_btn").classList.toggle("active", isDiag);
-        el("tab_settings_btn").setAttribute("aria-pressed", String(!isDiag));
-        el("tab_diag_btn").setAttribute("aria-pressed", String(isDiag));
+      function navigate() {
+        const route = location.hash.slice(1);
+        page = Object.prototype.hasOwnProperty.call(routes, route) ? route : "settings";
+        const symptoms = ["picture", "touch", "audio", "connection"];
+        const tab = symptoms.includes(page) ? "diag" : ["advanced", "icon"].includes(page) ? "carplay" : page;
+        for (const panel of document.querySelectorAll(".tab"))
+          panel.classList.toggle("active", panel.id === "tab_" + tab);
+        for (const id of symptoms) el(id + "_panel").hidden = page !== id;
+        el("back").hidden = page === "settings";
+        el("access_state").hidden = !el("back").hidden;
+        el("title").textContent = routes[page];
+        el("title").focus({preventScroll: true});
+        if (route !== "trusted") el("trusted").hidden = true;
+        if (page === "advanced" || page === "icon") {
+          el(page + "_panel").open = true;
+          el(page + "_panel").scrollIntoView();
+        } else window.scrollTo(0, 0);
+        if (page === "display" || page === "updates") loadDiag();
         updateMedia();
-        if (isDiag) {
-          loadDiag();
-          refreshCalibration();
-        } else {
+        if (tab === "diag") refreshCalibration();
+        else {
           clearTimeout(calTimer);
           calRequest++;
         }
       }
-      el("tab_settings_btn").onclick = () => showTab("settings");
-      el("tab_diag_btn").onclick = () => showTab("diag");
+      window.addEventListener("hashchange", navigate);
       async function request(path, options = {}, timeoutMs = 20000) {
         const controller = new AbortController(),
           timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -472,24 +656,46 @@
         pcm_calls: "/options?field=pcm_calls",
         phone_play_pause: "/options?field=phone_play_pause",
       };
+      const optionKeys = ["sidebar", "theme", "fps", "max_resolution", "scale_percent", "inset_top",
+        "inset_bottom", "return_button", "assist_buttons", "h264_poc2", "auto_start", "pcm_music"];
+      const fieldsToTrack = [...optionKeys, ...Object.keys(switches)];
+      let baseline, originalName, saving = false;
+      function readField(key) {
+        return el(key).type === "checkbox" ? el(key).checked : el(key).value;
+      }
+      function changed() {
+        return fieldsToTrack.filter(key => String(readField(key)) !== String(baseline[key]));
+      }
+      function showSave() {
+        if (!baseline) return;
+        const dirty = changed().length || preparedLogo || el("name").value.trim() !== originalName;
+        el("save").hidden = !dirty;
+        el("save").disabled = saving || !dirty;
+      }
+      function fillOptions(options) {
+        baseline = options;
+        el("layout_scope").textContent = options.layout_id
+          ? "Sidebar, scale and insets are saved for this screen. Change Remember this screen on the dashboard to use shared settings."
+          : "Choose Remember this screen on the dashboard to save a separate sidebar, scale and insets.";
+        for (const key of fieldsToTrack) {
+          const field = el(key);
+          if (field.type === "checkbox") field.checked = options[key];
+          else {
+            const value = String(options[key]);
+            // A radio may have a hand-tuned inset outside the preset list.
+            if (![...field.options].some(o => o.value === value))
+              field.add(new Option(value + " (custom)", value));
+            field.value = value;
+          }
+        }
+        showSave();
+      }
       async function load() {
-        el("name").value = await (await request("/name")).text();
-        const o = await (await request("/options")).json();
-        for (const key of [
-          "sidebar",
-          "theme",
-          "fps",
-          "max_resolution",
-          "scale_percent",
-          "inset_top",
-          "inset_bottom",
-        ])
-          el(key).value = String(o[key]);
-        for (const key of ["return_button", "assist_buttons", "h264_poc2", "auto_start", "pcm_music"])
-          el(key).checked = o[key];
-        for (const key of Object.keys(switches))
-          el(key).defaultChecked = el(key).checked = o[key];
-        el("save").disabled = false;
+        originalName = el("name").value = await (await request("/name")).text();
+        fillOptions(await (await request("/options")).json());
+      }
+      for (const key of [...fieldsToTrack, "name"]) {
+        el(key).addEventListener("input", () => { status.textContent = ""; showSave(); });
       }
       async function png(file) {
         if (file.size > 8 * 1024 * 1024) throw Error("Choose an image up to 8 MB.");
@@ -526,7 +732,8 @@
       el("logo").onchange = async () => {
         preparedLogo = null;
         const file = el("logo").files[0];
-        if (!file) return;
+        if (!file) { showSave(); return; }
+        saving = true;
         el("save").disabled = true;
         status.textContent = "Preparing PNG…";
         try {
@@ -538,59 +745,71 @@
           status.textContent = e.message;
           el("logo").value = "";
         } finally {
-          el("save").disabled = false;
+          saving = false;
+          showSave();
         }
       };
       el("save").onclick = async () => {
-        el("save").disabled = true;
+        if (!baseline || saving) return;
+        saving = true;
+        const edits = changed();
+        const name = el("name").value.trim();
+        const appChanged = name !== originalName || !!preparedLogo;
+        const fields = [...fieldsToTrack, "name", "logo", "reset", "save"];
+        for (const id of fields) el(id).disabled = true;
         try {
-          const name = el("name").value.trim();
           if (!name) throw Error("Enter an app name.");
           status.textContent = "Saving…";
+          const fresh = await (await request("/options")).json();
+          if (fresh.layout_id !== baseline.layout_id)
+            throw Error("The active screen changed. Reload to check its layout before saving.");
+          for (const key of edits) {
+            if (String(baseline[key]) !== String(fresh[key]) && String(fresh[key]) !== String(readField(key)))
+              throw Error("This setting changed on another screen. Reload the page and choose again.");
+            fresh[key] = readField(key);
+          }
+          if (name !== originalName) {
+            if (originalName !== await (await request("/name")).text())
+              throw Error("The app name changed. Reload the page and choose again.");
+            await request("/name", { method: "PUT", body: name });
+            originalName = name;
+          }
           if (preparedLogo) {
-            const bytes = await preparedLogo.arrayBuffer();
             await request("/logo.png", {
-              method: "PUT",
-              headers: { "Content-Type": "image/png" },
-              body: bytes,
+              method: "PUT", headers: { "Content-Type": "image/png" }, body: preparedLogo,
             });
+            preparedLogo = null;
+            el("logo").value = el("fileinfo").textContent = "";
+            el("preview").src = "/logo.png?t=" + Date.now();
           }
-          await request("/name", { method: "PUT", body: name });
-          const options = [
-            "scale_percent=" + el("scale_percent").value,
-            "max_resolution=" + el("max_resolution").value,
-            "sidebar=" + el("sidebar").value,
-            "return_button=" + el("return_button").checked,
-            "touch=true",
-            "assist_buttons=" + el("assist_buttons").checked,
-            "fps=" + el("fps").value,
-            "theme=" + el("theme").value,
-            "inset_top=" + el("inset_top").value,
-            "inset_bottom=" + el("inset_bottom").value,
-            "h264_poc2=" + (el("h264_poc2").checked ? 1 : 0),
-            "auto_start=" + el("auto_start").checked,
-            "pcm_music=" + el("pcm_music").checked,
-          ].join("\n");
-          await request("/options", { method: "PUT", body: options });
+          if (edits.some(key => optionKeys.includes(key))) {
+            const body = [...optionKeys, "touch"].map(key =>
+              key + "=" + (key === "h264_poc2" ? Number(fresh[key]) : fresh[key])).join("\n");
+            await request("/options", { method: "PUT", body });
+          }
           for (const [key, path] of Object.entries(switches)) {
-            const input = el(key);
-            if (input.checked === input.defaultChecked) continue;
-            const enabled = input.checked;
-            await request(path, { method: "PUT", body: String(enabled) });
-            input.defaultChecked = enabled;
+            if (edits.includes(key))
+              await request(path, { method: "PUT", body: String(fresh[key]) });
           }
-          preparedLogo = null;
-          el("logo").value = "";
-          el("preview").src = "/logo.png?t=" + Date.now();
-          status.textContent = "Saved. Theme changes apply now. Reconnect CarPlay for other changes.";
+          fillOptions(fresh);
+          const feedback = ["Saved."];
+          if (edits.some(key => ["theme", "dashboard_solar"].includes(key))) feedback.push("Theme applies now.");
+          if (edits.includes("auto_start")) feedback.push("Startup changes on the next radio connection.");
+          if (edits.some(key => ["max_resolution", "h264_poc2"].includes(key))) feedback.push("Restart the adapter.");
+          else if (appChanged || edits.some(key => !["theme", "dashboard_solar", "auto_start"].includes(key)))
+            feedback.push("Reconnect CarPlay to apply.");
+          status.textContent = feedback.join(" ");
+          if (page === "display") loadDiag();
         } catch (e) {
           status.textContent = e.message;
         } finally {
-          el("save").disabled = false;
+          saving = false;
+          for (const id of fields) el(id).disabled = false;
+          showSave();
         }
       };
       el("reset").onclick = async () => {
-        if (!confirm("Reset the app name, logo, dashboard theme and CarPlay settings?")) return;
+        if (!confirm("Reset the app name, logo, theme, CarPlay settings and this screen’s saved layout?")) return;
         try {
           await request("/reset", { method: "POST" });
           await load();
@@ -598,6 +817,7 @@
           el("logo").value = "";
           el("fileinfo").textContent = "";
           el("preview").src = "/logo.png?t=" + Date.now();
+          showSave();
           status.textContent = "Defaults restored. Reconnect CarPlay.";
         } catch (e) {
           status.textContent = e.message;
@@ -664,7 +884,16 @@
       async function loadDiag() {
         const grid = el("diag_grid");
         try {
-          const d = await (await request(authorized ? "/diag" : "/api/display")).json();
+          const epoch = accessEpoch;
+          const d = await (await request(authorized && page === "updates" ? "/diag" : "/api/display")).json();
+          if (epoch !== accessEpoch) return;
+          const mode = v => v === "day" ? "Day" : v === "night" ? "Night" : "Waiting for radio";
+          showCards(el("display_grid"), [
+            ["Radio", mode(d.night_mode)], ["CarPlay request", mode(d.requested_mode)],
+            ["Tarmac dashboard", d.dashboard_mode === "unknown" ? "Night · waiting for radio" : mode(d.dashboard_mode)],
+            ["Source", d.solar === "active" ? "Sunset to sunrise" : d.solar === "waiting" ?
+              "Theme until GPS and time arrive" : d.theme === "auto" ? "Radio" : "Manual"],
+          ]);
           setVersionBadge(d);
           const fmtUp = (s) => Math.floor(s / 60) + " min " + (s % 60) + " s";
           const items = [
@@ -705,7 +934,7 @@
           showCards(grid, items);
           return d;
         } catch (e) {
-          grid.textContent = e.message;
+          grid.textContent = el("display_grid").textContent = e.message;
           return null;
         }
       }
@@ -782,11 +1011,13 @@
         if (confirm("Clear the saved calibration for this display?")) refreshCalibration("calibrate-clear");
       };
       async function projectionControl(command) {
-        const message = el("projection_status");
+        const message = el(page === "touch" ? "touch_status" : "projection_status");
+        el("check_picture").hidden = el("next_step").hidden = true;
         el("refresh_picture").disabled = el("restart_video").disabled = el("apply_touch").disabled = true;
         message.textContent = "Sending request…";
         try {
           await request("/api/projection", { method: "POST", body: command });
+          el("check_picture").hidden = command !== "restart-video";
           message.textContent = command === "restart-video"
             ? "Restart requested. Leave Android Auto open for a few seconds."
             : command === "refresh-picture"
@@ -798,6 +1029,14 @@
           el("refresh_picture").disabled = el("restart_video").disabled = el("apply_touch").disabled = false;
         }
       }
+      el("fixed").onclick = () => {
+        el("check_picture").hidden = true;
+        el("projection_status").textContent = "Picture restored.";
+      };
+      el("still_black").onclick = () => {
+        el("check_picture").hidden = true;
+        el("next_step").hidden = false;
+      };
       el("refresh_picture").onclick = () => projectionControl("refresh-picture");
       el("restart_video").onclick = () => projectionControl("restart-video");
       el("touch_map").onchange = () => {
@@ -841,7 +1080,7 @@
           if (id === logRequest) out.textContent = e.message;
         }
       }
-      el("diag_refresh").onclick = loadDiag;
+      el("display_refresh").onclick = el("diag_refresh").onclick = loadDiag;
       el("log_load").onclick = () => loadLogs();
       el("log_which").onchange = () => {
         const report = el("log_which").value === "connection";
@@ -893,7 +1132,103 @@
           line.textContent = "Update status unavailable. Open maintenance to retry.";
         }
       }
+      let namesRequest = 0, savedName;
+      async function readName() {
+        const id = ++namesRequest;
+        if (!authorized || !el("names").open) return;
+        el("radio_name").disabled = el("rename").disabled = true;
+        el("radio_status").textContent = "Reading device name…";
+        try {
+          const names = await (await request("/api/names")).json();
+          if (!authorized || id !== namesRequest) return;
+          savedName = el("radio_name").value = names[el("radio_kind").value];
+          el("radio_status").textContent = "";
+          el("radio_name").disabled = el("rename").disabled = false;
+        } catch (e) {
+          if (id === namesRequest) el("radio_status").textContent = e.message;
+        }
+      }
+      el("names").ontoggle = el("radio_kind").onchange = readName;
+      el("rename").onclick = async () => {
+        if (!authorized) return;
+        const kind = el("radio_kind").value;
+        const value = el("radio_name").value.trim();
+        el("radio_kind").disabled = el("radio_name").disabled = el("rename").disabled = true;
+        try {
+          const current = await (await request("/api/names")).json();
+          if (savedName !== current[kind]) throw Error("Name changed. Reopen this section to read the new name.");
+          await request("/api/names", {method: "PUT", body: kind + "=" + value});
+          savedName = value;
+          el("radio_status").textContent = "Name saved. Restart the adapter when parked.";
+        } catch (e) {
+          el("radio_status").textContent = e.message;
+        } finally {
+          el("radio_kind").disabled = el("radio_name").disabled = el("rename").disabled = false;
+        }
+      };
+      let position = null;
+      function clearPosition() {
+        position = null;
+        el("position").textContent = "";
+        el("locate").textContent = "Add position";
+      }
+      el("locate").onclick = async () => {
+        if (position) { clearPosition(); return; }
+        const epoch = accessEpoch;
+        if (!authorized) return;
+        el("locate").disabled = true;
+        try {
+          const gps = await (await request("/api/parking")).json();
+          if (!authorized || epoch !== accessEpoch) return;
+          if (!gps) {
+            el("position").textContent = "No recent GPS fix. Use a parking spot description instead.";
+            return;
+          }
+          const coordinates = gps.lat.toFixed(6) + ", " + gps.lon.toFixed(6);
+          const when = new Date(Date.now() - gps.age * 1000).toLocaleString();
+          position = coordinates + "\n" + when;
+          el("position").textContent = coordinates + " · " + when + " · " + gps.age + " s old when added";
+          el("locate").textContent = "Remove position";
+        } catch (e) {
+          el("position").textContent = e.message;
+        } finally {
+          el("locate").disabled = false;
+        }
+      };
+      el("parking").onclick = () => {
+        const note = el("note").value.trim();
+        if (!authorized) return;
+        if (!position && !note) {
+          el("position").textContent = "Enter a parking spot or add a position first.";
+          return;
+        }
+        const content = ["Where I parked", note, position || new Date().toLocaleString()].filter(Boolean).join("\n");
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([content], {type:"text/plain;charset=utf-8"}));
+        link.download = "tarmac-parking.txt";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      };
+      el("show_trips").onclick = async () => {
+        const epoch = accessEpoch, list = el("trips");
+        if (!authorized) return;
+        list.textContent = "Loading trips…";
+        try {
+          const trips = await (await request("/api/trips")).json();
+          if (!authorized || epoch !== accessEpoch) return;
+          list.textContent = trips.length ? "" : "No saved trips yet.";
+          for (const trip of trips) {
+            const link = document.createElement("a");
+            link.href = "/api/trips/" + encodeURIComponent(trip.id) + ".gpx";
+            link.download = trip.id + ".gpx";
+            link.textContent = new Date(trip.started_at * 1000).toLocaleString() + " · " +
+              (trip.distance_km / 1.609344).toFixed(1) + " mi · " + Math.round(trip.duration_s / 60) + " min ↓";
+            list.append(link);
+          }
+        } catch (e) { list.textContent = e.message; }
+      };
       showAccess(local ? "temporary" : "guest");
+      navigate();
       loadUpdateStatus();
       window.addEventListener("pageshow", (event) => {
         if (event.persisted) loadUpdateStatus();
