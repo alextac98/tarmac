@@ -128,7 +128,8 @@ only the outgoing queue, so a blocked radio cannot carry music into a
 call or cause the first queued speech to be discarded. When the call
 player closes, a single 0x34 byte stops capture and restores media mode
 even if no new stream opens. A screen-only disconnect leaves an active
-call running while the receiver's session input socket is still live.
+call running. Without a video connection, the bridge checks the session
+input socket once a second so a receiver crash still stops the microphone.
 The bridge ignores acknowledgments that identify an older audio session.
 
 Radios with a separate guidance channel can still play navigation prompts

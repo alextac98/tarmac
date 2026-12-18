@@ -666,14 +666,16 @@ static void audio_pump(uint64_t now,uint64_t start){
   if(recv(pcm_fd,&first_byte,1,MSG_PEEK|MSG_DONTWAIT)>0){
    request_audio_focus(1,now);
    audio_focus=1;
-   /* Hangup may discard this packet before we ever consume it. */
-   audio_last=audio_stats_at=now;
   }
  }
  if(!audio_streaming&&(audio_focus==2||(audio_call&&audio_focus==1))&&playback_preroll()){
   unsigned char first_byte;
-  if(!audio_prime_until&&recv(pcm_fd,&first_byte,1,MSG_PEEK|MSG_DONTWAIT)>0)
+  if(!audio_prime_until&&recv(pcm_fd,&first_byte,1,MSG_PEEK|MSG_DONTWAIT)>0){
    audio_prime_until=now+playback_preroll();
+   /* Even with focus already granted, hangup may discard this packet
+    * before we consume it. Arm the idle release at the start of pre-roll. */
+   if(audio_call)audio_last=audio_stats_at=now;
+  }
   if(audio_prime_until>now)return;
  }else audio_prime_until=0;
  /* A head unit that stops acknowledging must not mute the stream for good. */
@@ -1415,15 +1417,23 @@ static void stop_live_audio(void){
  guidance_stop("carplay_disconnected");
  mic_wanted=0;microphone_request();
 }
-static void screen_closed(void){
- /* RTSP can tear down just the screen. The input socket lives for the
-  * entire CarPlay session. Connect also detects a crashed receiver that
-  * left a stale pathname and cannot send the call-end notification. */
- if(audio_call){
-  int input=receiver_input_socket();
-  if(input>=0){close(input);session_trace("CALL_SCREEN_CLOSED");return;}
+static void check_live_audio(uint64_t now){
+ /* RTSP can tear down just the screen. With no video peer left to give
+  * us EOF, check the session input socket once a second until hangup.
+  * A crashed receiver can leave a pathname but cannot accept connect. */
+ static uint64_t check_at;
+ if(!audio_call||live_peer>=0){
+  check_at=0;
+  if(live_disconnected)stop_live_audio();
+  return;
  }
- stop_live_audio();
+ if(!check_at)check_at=now+1000000;
+ if(!live_disconnected&&now<check_at)return;
+ int input=receiver_input_socket();
+ if(input<0){check_at=0;stop_live_audio();return;}
+ close(input);
+ check_at=now+1000000;
+ if(live_disconnected)session_trace("CALL_SCREEN_CLOSED");
 }
 static void poll_live_disconnect(void){
   if(live_peer>=0){unsigned char peek;ssize_t n=recv(live_peer,&peek,1,MSG_PEEK|MSG_DONTWAIT);
@@ -2055,9 +2065,10 @@ int main(int argc,char **argv){
  int alert_flash_return=0;
  while(!stop&&(getenv("AA_AUTONOMOUS")||now_us()-start<(live_listener>=0?600000000ULL:120000000ULL))){
   poll_live_disconnect();
+  check_live_audio(now_us());
   if(live_disconnected){
    live_disconnected=0;alert_flash_return=0;
-   screen_closed();set_streaming(0);
+   set_streaming(0);
    /* EOF belongs to this video peer. Leave an unrelated dashboard's ACK
     * window and decoder alone if the peer never took over projection. */
    if(screen==PROJECTION_CARPLAY){

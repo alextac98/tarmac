@@ -20,20 +20,22 @@ use tokio::{io::AsyncWriteExt,net::UnixStream};
 const PCM_PACKET_BYTES:usize=7680; // 40 ms of 48 kHz stereo PCM16, below aa-phone’s 8192-byte limit
 // Only radios without a separate guidance sink need coordination between
 // the call and AltAudio. Both players belong to the same RTSP receiver.
-type CallActive=Arc<std::sync::Mutex<bool>>;
+#[derive(Default)]
+struct CallState { active:bool, generation:u64 }
+type SharedCall=Arc<std::sync::Mutex<CallState>>;
 enum AudioRoute {
  Standard,
- Call{control:std::os::unix::net::UnixDatagram,active:CallActive},
- SharedGuidance(CallActive),
+ Call{control:std::os::unix::net::UnixDatagram,state:SharedCall},
+ SharedGuidance{state:SharedCall,generation:u64},
 }
 struct Audio { socket:std::os::unix::net::UnixDatagram, ring:Option<catplay_carplay::audio::RingConsumer<i16>>, rate:u32, channels:usize, out_rate:u32, out_channels:usize, phase:u32, previous:[i16;2], voice:Option<voice::Resampler>, route:AudioRoute, pending:std::collections::VecDeque<Vec<u8>>, pcm_buf:Vec<u8>, dropped:u64, gaps:u64, last_pcm:Option<Instant> }
 impl Drop for AudioRoute {
  fn drop(&mut self){
   // A TEARDOWN can be followed by silence. Restore media handling even
   // if the phone never opens another primary stream.
-  if let Self::Call{control,active}=self {
+  if let Self::Call{control,state}=self {
    if let Err(e)=control.send(&[0x34]){log::warn!("CP_CALL_END {e}");}
-   *active.lock().unwrap()=false;
+   state.lock().unwrap().active=false;
   }
  }
 }
@@ -122,13 +124,18 @@ impl catplay_carplay::audio::AudioPlayer for Audio {
   // Drain the ring above even when the media sink is reserved for a call.
   // Serialize fallback sends with call setup so no prompt can be queued
   // after aa-phone has switched away from the media socket.
-  let shared=if let AudioRoute::SharedGuidance(active)=&self.route {Some(active.clone())}else{None};
-  let in_call=shared.as_ref().map(|active|active.lock().unwrap());
-  if in_call.as_deref()==Some(&true){
-   self.pending.clear();
-   self.pcm_buf=pcm;
-   return;
-  }
+  let shared;
+  let _guard=if let AudioRoute::SharedGuidance{state,generation}=&mut self.route {
+   shared=state.clone();
+   let call=shared.lock().unwrap();
+   // There may have been no callback during the entire call.
+   if *generation!=call.generation {
+    self.pending.clear();
+    *generation=call.generation;
+   }
+   if call.active {self.pcm_buf=pcm;return;}
+   Some(call)
+  }else{None};
   self.flush_pending();
   for chunk in pcm.chunks(PCM_PACKET_BYTES){
    if self.pending.is_empty(){
@@ -329,7 +336,7 @@ fn guidance_format(socket:&str)->(u32,usize){
   _=>(16000,1),
  }
 }
-struct Receiver { call_active:CallActive, projection:display::Projection, socket:String, session:Option<maintenance::Session>, input_task:Option<tokio::task::JoinHandle<()>>, touch_generation:Option<u32>, handle:Option<catplay_carplay::carplay_rx::AirPlayReceiverHandleRef>, session_active:bool, mfi:Option<catplay_mfi::MfiDeficeRef>, gps:gps_iap2::GpsHub, is_airplay:bool }
+struct Receiver { call_state:SharedCall, projection:display::Projection, socket:String, session:Option<maintenance::Session>, input_task:Option<tokio::task::JoinHandle<()>>, touch_generation:Option<u32>, handle:Option<catplay_carplay::carplay_rx::AirPlayReceiverHandleRef>, session_active:bool, mfi:Option<catplay_mfi::MfiDeficeRef>, gps:gps_iap2::GpsHub, is_airplay:bool }
 impl Receiver {
  // An early /info can arrive before SETUP. Once admitted, use exactly the
  // same snapshot for HID, feature negotiation and every /info response.
@@ -654,7 +661,7 @@ impl AirPlayReceiverSink for Receiver {
    (r,c)
   }else{
    if stream_type==StreamType::AltAudio&&!self.is_airplay {
-    route=AudioRoute::SharedGuidance(self.call_active.clone());
+    route=AudioRoute::SharedGuidance{state:self.call_state.clone(),generation:0};
    }
    let queue=if call {"call"}else{"audio"};
    socket.connect(format!("{}.{queue}",self.socket)).map_err(|_|RtspError::Closed)?;
@@ -677,11 +684,12 @@ impl AirPlayReceiverSink for Receiver {
     control.send(&msg)?;
     Ok(control)
    };
-   let active=call.then(||self.call_active.lock().unwrap());
+   let state=call.then(||self.call_state.lock().unwrap());
    match announce(){
-    Ok(control)=>if let Some(mut active)=active {
-     *active=true;
-     route=AudioRoute::Call{control,active:self.call_active.clone()};
+    Ok(control)=>if let Some(mut state)=state {
+     state.generation+=1;
+     state.active=true;
+     route=AudioRoute::Call{control,state:self.call_state.clone()};
     },
     Err(e)=>{
      log::warn!("CP_AUDIO_FORMAT {e}");
@@ -771,7 +779,7 @@ async fn start_airplay_server(
   shared,
   AirPlayReceiverProfile::AppleTV,
   move||Receiver{
-   call_active:Default::default(),
+   call_state:Default::default(),
    projection:display::Projection::default(),
    session:None,
    socket:socket.clone(),
@@ -847,7 +855,7 @@ async fn run()->Result<(),Box<dyn std::error::Error>>{
  let carplay_socket=socket.clone();
  let health=maintenance::Health::new(&socket)?;
  let layouts=display::LayoutHistory::default();
- let mut receiver=CarPlayWirelessGadget::new(homekit,Some(mfi),shared.clone(),&receiver_name,"hci0","wlan0",ssid,password.as_deref(),password.is_some(),None,Some(last_peer.to_str().ok_or("peer cache path")?),move||Receiver{call_active:Default::default(),projection:layouts.attempt(),session:None,socket:carplay_socket.clone(),input_task:None,touch_generation:None,handle:None,session_active:false,mfi:Some(session_mfi.clone()),gps:gps_iap2::GpsHub::new(),is_airplay:false});
+ let mut receiver=CarPlayWirelessGadget::new(homekit,Some(mfi),shared.clone(),&receiver_name,"hci0","wlan0",ssid,password.as_deref(),password.is_some(),None,Some(last_peer.to_str().ok_or("peer cache path")?),move||Receiver{call_state:Default::default(),projection:layouts.attempt(),session:None,socket:carplay_socket.clone(),input_task:None,touch_generation:None,handle:None,session_active:false,mfi:Some(session_mfi.clone()),gps:gps_iap2::GpsHub::new(),is_airplay:false});
  let mut airplay_server:Option<AirPlayServer>=None;
  let mut airplay_retry_at=Instant::now();
  log::info!("Standalone CarPlay + AirPlay receiver starting; no car-side CarPlay dependency");
@@ -898,8 +906,8 @@ async fn run()->Result<(),Box<dyn std::error::Error>>{
   let control=std::os::unix::net::UnixDatagram::bind(&control_path).unwrap();control.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
   let _socket=std::os::unix::net::UnixDatagram::bind(&path).unwrap();
   TOUCH_GENERATION.store(42,std::sync::atomic::Ordering::SeqCst);
-  let old=Receiver{call_active:Default::default(),projection:display::Projection::default(),session:None,socket:base.clone(),input_task:None,touch_generation:Some(41),handle:None,session_active:false,mfi:None,gps:gps_iap2::GpsHub::new(),is_airplay:false};
-  let new=Receiver{call_active:Default::default(),projection:display::Projection::default(),session:None,socket:base.clone(),input_task:None,touch_generation:Some(42),handle:None,session_active:false,mfi:None,gps:gps_iap2::GpsHub::new(),is_airplay:false};
+  let old=Receiver{call_state:Default::default(),projection:display::Projection::default(),session:None,socket:base.clone(),input_task:None,touch_generation:Some(41),handle:None,session_active:false,mfi:None,gps:gps_iap2::GpsHub::new(),is_airplay:false};
+  let new=Receiver{call_state:Default::default(),projection:display::Projection::default(),session:None,socket:base.clone(),input_task:None,touch_generation:Some(42),handle:None,session_active:false,mfi:None,gps:gps_iap2::GpsHub::new(),is_airplay:false};
   drop(old);assert!(std::os::unix::net::UnixDatagram::bind(&path).is_err());
   drop(new);let mut event=[0u8;1];control.recv(&mut event).unwrap();assert_eq!(event,[4]);
   let _replacement=std::os::unix::net::UnixDatagram::bind(&path).unwrap();let _=std::fs::remove_file(path);let _=std::fs::remove_file(control_path);
@@ -940,7 +948,7 @@ mod audio_gap_tests {
   let peer=std::os::unix::net::UnixDatagram::bind(format!("{base}.audio")).unwrap();
   let calls=std::os::unix::net::UnixDatagram::bind(format!("{base}.call")).unwrap();
   for s in [&control,&peer,&calls]{s.set_nonblocking(true).unwrap();}
-  let mut receiver=Receiver{call_active:Default::default(),projection:display::Projection::default(),session:None,socket:base.clone(),
+  let mut receiver=Receiver{call_state:Default::default(),projection:display::Projection::default(),session:None,socket:base.clone(),
    input_task:None,touch_generation:None,handle:None,session_active:false,mfi:None,gps:gps_iap2::GpsHub::new(),is_airplay:false};
   // Without a dedicated guidance sink, AltAudio shares the media queue.
   // A prompt during a call must not be waiting there after hangup.
@@ -954,6 +962,16 @@ mod audio_gap_tests {
    (AudioType::SpeechRecognition,AudioFormat::OPUS_24000_MONO,0x31,3),
   ] {
    let format=AudioStreamBasicDescription::fill_pcm(24000,16,16,1,false);
+   if tag==0x33 && id==1 {
+    // Block a prompt just before a call. No more guidance arrives until hangup.
+    let fill=std::os::unix::net::UnixDatagram::unbound().unwrap();
+    fill.connect(format!("{base}.audio")).unwrap();
+    fill.set_nonblocking(true).unwrap();
+    while fill.send(&[0;1920]).is_ok(){}
+    nav.write(&[789;960]);
+    prompt.on_event(AudioPlayerEvent::AddedDataToRing);
+    while peer.recv(&mut [0;8192]).is_ok(){}
+   }
    let mut audio=receiver.open_audio(Duration::from_millis(60),StreamType::MainAudio,kind,codec,format,true).await.unwrap();
    let mut report=[0;8];
    assert_eq!(control.recv(&mut report).unwrap(),7);
@@ -966,7 +984,7 @@ mod audio_gap_tests {
    let (active,idle)=if tag==0x33 {(&calls,&peer)} else {(&peer,&calls)};
    assert_eq!(active.recv(&mut bytes).unwrap(),3840);
    assert!(bytes[384..3840].chunks_exact(2).all(|s|s==1234i16.to_le_bytes()));
-   if tag==0x33 {
+   if tag==0x33 && id==3 {
     nav.write(&[321;960]);
     prompt.on_event(AudioPlayerEvent::AddedDataToRing);
    }

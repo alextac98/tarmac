@@ -74,7 +74,6 @@ int main(void){
  /* Silence for 15 s: focus released. */
  audio_on_focus(1);
  assert(recv(touch_rx,hid,sizeof hid,MSG_DONTWAIT)==-1&&errno==EAGAIN); /* requested gain must not send Play */
- close(touch_rx); /* Leave the stale pathname to simulate a receiver crash. */
  audio_pump(t+30000000,start);
  assert(out_id[out_n-1]==0x12&&out_body[out_n-1][1]==4&&!audio_focus&&!audio_last);
  assert(audio_window(0)==1&&audio_window(100000)==AUDIO_WINDOW_MAX);
@@ -130,16 +129,25 @@ int main(void){
  assert(audio_prime_until==now+105000);
  audio_pump(now+105000,start);assert(audio_streaming);
  assert(recv(call_fd,hid,sizeof hid,MSG_DONTWAIT)==-1&&errno==EAGAIN);
- screen_closed();assert(!audio_call&&!audio_streaming&&!audio_prime_until);
+ /* The receiver can die after a screen-only disconnect. */
+ live_disconnected=1;check_live_audio(now+106000);live_disconnected=0;
+ assert(audio_call&&audio_streaming);
+ close(touch_rx); /* A crashed receiver leaves a stale pathname. */
+ check_live_audio(now+107000);assert(audio_call);
+ check_live_audio(now+1106000);assert(!audio_call&&!audio_streaming&&!audio_prime_until);
  unlink(touch_addr.sun_path);
  /* If we hang up during the first pre-roll there is no consumed PCM to
   * start the idle timer. A grant must still be released. */
- now+=20000000;audio_pump(now,start);assert(!audio_last&&!audio_focus);
- source_format(call);
- assert(send(calls[1],pcm,sizeof pcm,0)==sizeof pcm);
- audio_pump(now,start);assert(audio_focus==1&&audio_prime_until>now);
- audio_on_focus_at(1,now+10000);playback_role(0);
- audio_pump(now+AUDIO_RELEASE_IDLE_US+1,start);
- assert(!audio_focus&&out_id[out_n-1]==0x12&&out_body[out_n-1][1]==4);
+ for(int granted=0;granted<=1;granted++){
+  now+=20000000;audio_pump(now,start);assert(!audio_last&&!audio_focus);
+  source_format(call);
+  if(granted)audio_on_focus_at(1,now);
+  assert(send(calls[1],pcm,sizeof pcm,0)==sizeof pcm);
+  audio_pump(now,start);assert(audio_focus==1+granted&&audio_prime_until>now);
+  if(!granted)audio_on_focus_at(1,now+10000);
+  playback_role(0);
+  audio_pump(now+AUDIO_RELEASE_IDLE_US+1,start);
+  assert(!audio_focus&&out_id[out_n-1]==0x12&&out_body[out_n-1][1]==4);
+ }
  puts("Audio flow: CONFIG window 4096, focus before START, new session per stream, STOP on silence and focus loss, release after 15 s: PASS");
 }
