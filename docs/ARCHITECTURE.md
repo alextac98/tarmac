@@ -104,10 +104,11 @@ more than 40 ms ahead of the estimated lead can move the timeline earlier.
 Playback skips blocks that would overlap time already sent to the radio.
 
 Blocks at least 80 ms overdue expire. The clock stays in place while
-late packets catch up. A rewind, a two-second break or 100 ms of persistent
-lateness of at least 40 ms without progress starts a fresh buffer. Long
-gaps advance the timeline in one read so playback can restart on actual
-audio. Neither process can measure when the Subaru emits sound.
+late packets catch up. The receiver compares misses 100 to 500 ms apart,
+even if some packets in each batch arrive on time. Repeated misses without
+progress, a rewind or a two-second break start a fresh buffer. Long gaps
+advance the timeline in one read so playback can restart on actual audio.
+Neither process can measure when the Subaru emits sound.
 
 Each `video.sock.media` datagram has a one-byte kind, a big-endian u32
 stream ID and a big-endian u64 CLOCK_MONOTONIC timestamp in microseconds.

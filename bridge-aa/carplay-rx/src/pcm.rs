@@ -95,7 +95,7 @@ impl Clock {
     fn at(&self, frame: u64) -> u64 {
         self.due + duration_us(frame - self.frame)
     }
-    fn observe(&mut self, frame: u64, now: u64, latency: u64) -> bool {
+    fn observe(&mut self, frame: u64, now: u64, latency: u64, over_budget: bool) -> bool {
         let dt = now - self.last_arrival;
         let expected = duration_us(frame - self.last_frame);
         // A late burst raises the reserve quickly. Let it decay by 10 ms/s.
@@ -105,28 +105,32 @@ impl Clock {
             .max(dt.saturating_sub(expected).min(160_000));
         self.last_arrival = now;
         self.last_frame = frame;
-        // Look for sustained lateness before the expiry threshold. A
-        // stopped source can resume with jitter straddling that threshold.
+        // Compare missed deadlines across batches. On-time packets later
+        // in the same batch say nothing about the next batch's first one.
         let due = self.at(frame);
-        if now >= due + MAX_LATE_US / 2 {
+        if now >= due + MAX_LATE_US {
             self.early = 0;
             let late = now - due;
             let (since, initial) = *self.late_since.get_or_insert((now, late));
-            if late + 10_000 < initial {
-                // A backlog can take multiple callbacks to drain. Keep
-                // the original timeline while the sender is catching up.
+            if now - since >= 100_000 {
+                // Forget isolated misses and allow a backlog to catch up.
+                if now - since <= 500_000 && late + 10_000 >= initial {
+                    return true;
+                }
                 self.late_since = Some((now, late));
-            } else if now - since >= 100_000 {
-                return true;
             }
             return false;
         }
-        self.late_since = None;
+        // Once the source has refilled its normal reserve, a subsequent
+        // outage is independent even when it follows immediately.
+        if due + 10_000 >= now + latency + self.prefill {
+            self.late_since = None;
+        }
         // RTP supplies relative sample positions, not the sender's wall
         // clock. A burst before Start may be intentional prefill. Keep
         // the first cue and measure subsequent drift from that lead.
         let lead = due.saturating_sub(now + latency);
-        if lead + duration_us(BLOCK_FRAMES as u64) > QUEUE_SLACK_US {
+        if over_budget {
             // Beyond the storage budget the head would be evicted forever.
             self.prefill = 0;
         } else if now <= self.due && lead > 40_000 && self.early == 0 {
@@ -231,6 +235,10 @@ impl Queue {
         if pcm.is_empty() {
             return;
         }
+        // Count the actual playable frames. A timestamp span can include
+        // holes, and PCM and AAC callbacks have different block sizes.
+        let budget = self.latency + QUEUE_SLACK_US;
+        let over_budget = duration_us(self.frames + (pcm.len() / 4) as u64) > budget;
         let discontinuity = match &mut self.clock {
             None => true,
             Some(c) if frame < c.last_frame => true,
@@ -238,7 +246,7 @@ impl Queue {
             Some(c) => {
                 now - c.last_arrival >= IDLE_US
                     || duration_us(frame - c.last_frame) >= IDLE_US
-                    || c.observe(frame, now, self.latency)
+                    || c.observe(frame, now, self.latency, over_budget)
             }
         };
         if discontinuity {
@@ -261,9 +269,7 @@ impl Queue {
             frame += count;
             self.frames += count;
             // Limit both sample storage and metadata for tiny packets.
-            while duration_us(self.frames) > self.latency + QUEUE_SLACK_US
-                || self.blocks.len() > MAX_BLOCKS
-            {
+            while duration_us(self.frames) > budget || self.blocks.len() > MAX_BLOCKS {
                 self.pop(true);
             }
         }
@@ -559,12 +565,15 @@ mod tests {
 
     #[test]
     fn initial_prefill_keeps_the_opening_and_the_negotiated_start() {
-        for (latency, burst, spacing) in [
-            (250, 4, 0), // First 60 ms arrive together.
-            (250, 11, 0),
-            (250, 13, 1),
-            (450, 13, 1),
-            (250, 25, 1),
+        for (latency, burst, spacing_us, frames) in [
+            (250, 4, 0, FRAME), // First 60 ms arrive together.
+            (250, 11, 0, FRAME),
+            (250, 13, 1000, FRAME),
+            (450, 13, 1000, FRAME),
+            (250, 25, 1000, FRAME),
+            (250, 67, 50, 352), // Small PCM packets just below the queue limit.
+            (250, 69, 50, 352),
+            (250, 51, 50, 480),
         ] {
             let mut q = Queue::new(Duration::from_millis(latency));
             let mut input = 0;
@@ -573,10 +582,11 @@ mod tests {
                 let now = ms * 1000;
                 while input < 300 {
                     let fast = input.min(burst - 1);
-                    if fast * spacing + (input - fast) * 20 > ms {
+                    let at = fast * spacing_us + duration_us((input - fast) * frames);
+                    if at > now {
                         break;
                     }
-                    q.push(input * FRAME, &PCM, now);
+                    q.push(input * frames, &PCM[..frames as usize * 4], at);
                     input += 1;
                 }
                 if ms == latency {
@@ -586,8 +596,10 @@ mod tests {
                     match q.action(now) {
                         Action::Prepare => q.prepare = false,
                         Action::Play(due) => {
-                            assert_eq!(q.blocks[0].frame, played * FRAME);
-                            assert!(due.abs_diff(latency * 1000 + played * 20_000) < 1_000);
+                            assert_eq!(q.blocks[0].frame, played * frames);
+                            assert!(
+                                due.abs_diff(latency * 1000 + duration_us(played * frames)) < 1_000
+                            );
                             if played == 0 {
                                 assert_eq!(ms, latency);
                             }
@@ -606,12 +618,20 @@ mod tests {
 
     #[test]
     fn source_pause_with_jitter_across_expiry_recovers_once() {
-        for pause in [325_000, 330_000] {
+        for (pause, group) in [(325_000, 1), (330_000, 1), (285_000, 4), (200_000, 8)] {
             let mut q = Queue::new(Duration::from_millis(250));
             let mut setups = 0;
             let mut played = 0;
             for i in 0..2500 {
-                let now = i * 20_000 + if i < 35 { 0 } else { pause + (i % 2) * 10_000 };
+                let now = if i < 36 {
+                    i * 20_000
+                } else if group == 1 {
+                    i * 20_000 + pause + (i % 2) * 10_000
+                } else {
+                    // Only the first packet in each batch expires.
+                    let last = i + group - 1 - (i - 36) % group;
+                    last * 20_000 + pause
+                };
                 q.push(i * FRAME, &PCM, now);
                 if i == 13 {
                     q.event(AudioPlayerEvent::Start, now);
@@ -634,6 +654,35 @@ mod tests {
             assert_eq!(setups, 2);
             assert!(played >= 2490);
         }
+    }
+
+    #[test]
+    fn fully_recovered_stalls_are_independent() {
+        let mut q = Queue::new(Duration::from_millis(250));
+        for i in 0..100 {
+            let mut ms = i * 20;
+            for stall in [700, 1100] {
+                if ms >= stall {
+                    ms = ms.max(stall + 340);
+                }
+            }
+            q.push(i * FRAME, &PCM, ms * 1000);
+            if i == 13 {
+                q.event(AudioPlayerEvent::Start, ms * 1000);
+            }
+            loop {
+                match q.action(ms * 1000) {
+                    Action::Prepare => q.prepare = false,
+                    Action::Play(due) => {
+                        assert_eq!(due, 250_000 + duration_us(q.blocks[0].frame));
+                        q.playing = true;
+                        q.pop(false);
+                    }
+                    _ => break,
+                }
+            }
+        }
+        assert_eq!(q.dropped, 2);
     }
 
     #[test]
@@ -741,7 +790,7 @@ mod tests {
         for i in 1..=1000 {
             let before = clock.due;
             let arrival = i * 20_002 + if i == 25 { 10_000 } else { 0 };
-            assert!(!clock.observe(i * FRAME, arrival, 250_000));
+            assert!(!clock.observe(i * FRAME, arrival, 250_000, false));
             assert!(clock.due.abs_diff(before) <= 5);
             if i == 25 {
                 assert!(clock.jitter >= 10_000);
