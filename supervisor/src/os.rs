@@ -230,9 +230,13 @@ impl Store {
     }
 
     pub fn prepare_os(&self) -> Result<()> {
+        let state = self.state()?;
+        if state.development.is_some() {
+            return Err("Return to stable apps before updating the OS.".into());
+        }
         if !self.os_enabled()
             || (self.bench_bundle().is_none() && !self.data.join("station.conf").is_file())
-            || self.state()?.pending.is_some()
+            || state.pending.is_some()
         {
             return Err("Check OS trust, maintenance Wi-Fi and recovery status.".into());
         }
@@ -500,12 +504,15 @@ impl Store {
     pub fn confirm_os(&self, ops: &impl SystemOps) -> Result<String> {
         let boot = self.booted.as_ref().ok_or("Missing trial slot.")?;
         let pending = self.receipt()?;
+        let state = self.state()?;
         if !boot.trial
             || boot.slot != pending.slot
             || pending.version != self.os_version()?
             || self.run.join("repair").exists()
             || !self.etc.join("os-ca.pem").is_file()
-            || self.state()?.committed.is_some()
+            || state.committed.is_some()
+            || state.development.is_some()
+            || state.pending.is_some()
         {
             return Err("OS trial does not match the staged release.".into());
         }
@@ -543,7 +550,7 @@ impl SystemOps for crate::Controller {
         Ok(device)
     }
     fn fetch_os(&self, until: Instant) -> Result<()> {
-        serde_json::from_slice::<Result<()>>(&self.worker("fetch-os", until)?)
+        serde_json::from_slice::<Result<()>>(&self.worker("fetch-os", None, until)?)
             .map_err(|_| "Invalid OS download response.")?
     }
     fn info(&self) -> Result<Vec<u8>> {

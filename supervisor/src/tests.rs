@@ -2,7 +2,7 @@
 use crate::{
     controller::Controller,
     store::{Result, State, Store},
-    update::{Ops, Rejoin},
+    update::{AppAction, Ops, Rejoin},
 };
 use openssl::{
     pkey::{PKey, Private},
@@ -21,9 +21,11 @@ pub struct Fixture {
     pub store: Store,
     _temp: tempfile::TempDir,
     key: PKey<Private>,
+    development_key: PKey<Private>,
     seq: Cell<u64>,
     calls: RefCell<Vec<String>>,
     fault: Cell<&'static str>,
+    rollback_stop_failures: Cell<u8>,
     cancel_at: Cell<&'static str>,
     cancel: Cell<bool>,
 }
@@ -52,9 +54,11 @@ impl Fixture {
             store,
             _temp: temp,
             key,
+            development_key: PKey::generate_ed25519().unwrap(),
             seq: Cell::new(1),
             calls: RefCell::new(Vec::new()),
             fault: Cell::new(""),
+            rollback_stop_failures: Cell::new(0),
             cancel_at: Cell::new(""),
             cancel: Cell::new(false),
         }
@@ -63,6 +67,14 @@ impl Fixture {
         self.calls.borrow_mut().push(action.into());
         if self.cancel_at.get() == action {
             self.cancel.set(true);
+        }
+        if action == "stop"
+            && self.rollback_stop_failures.get() > 0
+            && self.calls.borrow().iter().any(|s| s == "health")
+        {
+            self.rollback_stop_failures
+                .set(self.rollback_stop_failures.get() - 1);
+            return Err("Stop failed before apps-stopped".into());
         }
         if self.fault.get() == action {
             self.fault.set("");
@@ -82,8 +94,20 @@ impl Fixture {
         assert!(!self.store.marker().exists());
     }
     fn attempt(&self) -> Result<String> {
-        self.store.update(self, true)
+        self.store.update(self, &AppAction::Install)
     }
+    fn enable_development(&self) {
+        fs::write(
+            self.store.development_key(),
+            self.development_key.public_key_to_pem().unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+fn build() -> AppAction {
+    let code = format!("pr-42-{}@sha256:{}", "ab".repeat(20), "cd".repeat(32));
+    AppAction::Development(code.parse().unwrap())
 }
 
 impl Ops for Fixture {
@@ -101,7 +125,12 @@ impl Ops for Fixture {
     }
     fn status(&self, _: &str) {}
     fn self_test(&self, dir: &Path) -> Result<()> {
-        tarmac_registry::verify(&self.store.key(), dir)?;
+        if tarmac_registry::verify(&self.store.key(), dir).is_err() {
+            let AppAction::Development(code) = build() else {
+                unreachable!()
+            };
+            tarmac_registry::verify_for(&self.store.development_key(), dir, Some(&code.source))?;
+        }
         self.event("self-test")
     }
     fn connected(&self, trial: bool) -> Result<Rejoin> {
@@ -112,11 +141,11 @@ impl Ops for Fixture {
         self.event(if trial { "health" } else { "rejoin" })?;
         Ok(Rejoin::Confirmed)
     }
-    fn download(&self, install: bool, _: Instant) -> Result<Release> {
+    fn download(&self, action: &AppAction, _: Instant) -> Result<Release> {
         self.event("download")?;
         let seq = self.seq.get();
         let tmp = tempfile::tempdir().unwrap();
-        let dir = if install {
+        let dir = if action.stages() {
             self.store.staging()
         } else {
             tmp.path().to_owned()
@@ -125,19 +154,261 @@ impl Ops for Fixture {
             fs::write(dir.join(bin), format!("{bin} {seq}")).unwrap();
             fs::set_permissions(dir.join(bin), fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let bytes = tarmac_registry::manifest(&dir, &format!("1.0.{seq}"), seq)?;
-        let signature = Signer::new_without_digest(&self.key)
+        let (bytes, key, public, expected) = match action {
+            AppAction::Development(code) => (
+                tarmac_registry::development_manifest(&dir, "99.0.0-dev", &code.source)?,
+                &self.development_key,
+                self.store.development_key(),
+                Some(&code.source),
+            ),
+            _ => (
+                tarmac_registry::manifest(&dir, &format!("1.0.{seq}"), seq)?,
+                &self.key,
+                self.store.key(),
+                None,
+            ),
+        };
+        let signature = Signer::new_without_digest(key)
             .unwrap()
             .sign_oneshot_to_vec(&bytes)
             .unwrap();
         fs::write(dir.join(MANIFEST), bytes).unwrap();
         fs::write(dir.join(SIGNATURE), signature).unwrap();
-        let release = tarmac_registry::verify(&self.store.key(), &dir)?;
+        let release = tarmac_registry::verify_for(&public, &dir, expected)?;
         if self.fault.get() == "tamper" {
             fs::write(dir.join(BINARIES[2]), b"bad").unwrap()
         }
         Ok(release)
     }
+}
+
+#[test]
+fn development_is_opt_in_and_restores_the_exact_stable_generation_offline() {
+    for seq in [0, 2] {
+        let f = system_fixture();
+        let store = &f.store;
+        assert!(
+            store
+                .update(&f, &build())
+                .unwrap_err()
+                .contains("development key")
+        );
+        assert!(f.calls.borrow().is_empty());
+        for n in 1..=seq {
+            f.seq.set(n);
+            f.attempt().unwrap();
+        }
+        f.enable_development();
+        let stable = store.state().unwrap();
+        let stable_path = fs::read_link(store.current()).unwrap();
+        store.update(&f, &build()).unwrap();
+        let state = store.state().unwrap();
+        let dev = state.development.as_ref().unwrap();
+        assert_eq!(store.floor(&state).unwrap(), seq);
+        assert_eq!(
+            store.version(&state).unwrap(),
+            store.version(&stable).unwrap()
+        );
+        assert_eq!(state.committed, stable.committed);
+        assert_eq!(state.previous, stable.previous);
+        assert_eq!(
+            fs::read_link(store.current()).unwrap(),
+            store.apps().join(&dev.id)
+        );
+        assert!(store.target(Some(dev)).is_err());
+        assert!(store.prepare_os().is_err());
+        assert!(f.attempt().is_err());
+        assert!(store.update(&f, &build()).is_err());
+        assert!(store.update(&f, &AppAction::Check).is_err());
+        let ctl = Controller::new(store.clone());
+        let status = ctl.status.lock().unwrap();
+        assert_eq!(status.running.as_deref(), Some("99.0.0-dev"));
+        assert_eq!(status.development, dev.development);
+        assert!(!status.trusted && !status.development_trusted && !status.os_trusted);
+        fs::remove_file(store.data.join("station.conf")).unwrap();
+        fs::write(store.current().join(BINARIES[0]), "corrupt development app").unwrap();
+        f.calls.borrow_mut().clear();
+        store.update(&f, &AppAction::Restore).unwrap();
+        assert_eq!(
+            *f.calls.borrow(),
+            [
+                "enter",
+                "rejoin",
+                "preflight",
+                "stop",
+                "start",
+                "health",
+                "leave"
+            ]
+        );
+        assert_eq!(store.state().unwrap(), stable);
+        assert_eq!(fs::read_link(store.current()).unwrap(), stable_path);
+        assert!(store.update(&f, &AppAction::Restore).is_err());
+        f.selected(seq);
+        fs::write(store.data.join("station.conf"), b"dummy").unwrap();
+        f.seq.set(seq + 1);
+        f.attempt().unwrap();
+        f.selected(seq + 1);
+    }
+}
+
+#[test]
+fn boot_prefers_stable_even_when_the_development_record_cannot_be_cleared() {
+    let f = system_fixture();
+    f.enable_development();
+    f.attempt().unwrap();
+    f.store.update(&f, &build()).unwrap();
+    let ctl = Controller::new(f.store.clone());
+    let mut last = ctl.status.into_inner().unwrap();
+    last.message = "Testing PR #42".into();
+    fs::write(
+        f.store.data.join("last-check.json"),
+        serde_json::to_vec(&last).unwrap(),
+    )
+    .unwrap();
+    let blocked = f.store.slot_dir(Slot::A).join(".state.json.new");
+    fs::create_dir(&blocked).unwrap();
+    assert!(f.store.boot().unwrap().contains("Free space"));
+    f.selected(1);
+    let status = Controller::new(f.store.clone())
+        .status
+        .into_inner()
+        .unwrap();
+    assert_eq!(status.running.as_deref(), Some("1.0.1"));
+    assert!(status.development.is_none() && !status.trusted);
+    assert!(status.restore_pending);
+    assert!(!status.message.contains("Testing"));
+    fs::remove_dir(blocked).unwrap();
+    f.store.boot().unwrap();
+    f.selected(1);
+    assert!(f.store.state().unwrap().development.is_none());
+}
+
+#[test]
+fn development_failures_preserve_stable_quarantine_and_cancel_is_retryable() {
+    for fault in [
+        "enter",
+        "rejoin",
+        "tamper",
+        "self-test",
+        "preflight",
+        "start",
+        "health",
+        "cancel",
+    ] {
+        let f = system_fixture();
+        f.enable_development();
+        f.attempt().unwrap();
+        f.seq.set(2);
+        f.fault.set("health");
+        f.attempt().unwrap_err();
+        let stable = f.store.state().unwrap();
+        f.fault.set(fault);
+        assert!(f.store.update(&f, &build()).is_err(), "{fault}");
+        f.selected(1);
+        let state = f.store.state().unwrap();
+        assert_eq!(state.failed, stable.failed);
+        assert!(state.development.is_none());
+        f.fault.set("");
+        f.cancel.set(false);
+        if matches!(fault, "self-test" | "start" | "health") {
+            assert!(state.failed_development.is_some());
+            assert!(
+                f.store
+                    .update(&f, &build())
+                    .unwrap_err()
+                    .contains("previous trial")
+            );
+        } else {
+            assert_eq!(state, stable);
+            f.store.update(&f, &build()).unwrap();
+            assert!(f.store.boot().unwrap().contains("Restored stable"));
+            assert_eq!(f.store.state().unwrap(), stable);
+        }
+        f.selected(1);
+        assert!(f.attempt().unwrap_err().contains("previous trial"));
+    }
+}
+
+#[test]
+fn failed_rollback_stop_retries_or_keeps_watchdog_armed_until_recovery() {
+    for action in [AppAction::Install, build()] {
+        for failures in [1, 2] {
+            let f = system_fixture();
+            f.enable_development();
+            f.attempt().unwrap();
+            f.seq.set(2);
+            f.calls.borrow_mut().clear();
+            f.fault.set("health");
+            f.rollback_stop_failures.set(failures);
+            assert!(f.store.update(&f, &action).is_err());
+            if failures == 2 {
+                assert!(f.store.marker().exists());
+                assert!(f.store.state().unwrap().pending.is_some());
+                assert!(!f.calls.borrow().iter().any(|s| s == "leave"));
+                f.store.resume(&f).unwrap();
+            }
+            f.selected(1);
+            let state = f.store.state().unwrap();
+            assert_eq!(state.failed.is_some(), matches!(action, AppAction::Install));
+            assert_eq!(
+                state.failed_development.is_some(),
+                matches!(action, AppAction::Development(_))
+            );
+        }
+    }
+}
+
+#[test]
+fn offline_return_is_retryable_if_the_record_write_failed_after_selecting_stable() {
+    let f = system_fixture();
+    f.enable_development();
+    f.attempt().unwrap();
+    let stable = f.store.state().unwrap();
+    f.store.update(&f, &build()).unwrap();
+    fs::remove_file(f.store.data.join("station.conf")).unwrap();
+    let blocked = f.store.slot_dir(Slot::A).join(".state.json.new");
+    fs::create_dir(&blocked).unwrap();
+    assert!(
+        f.store
+            .update(&f, &AppAction::Restore)
+            .unwrap_err()
+            .contains("Check storage")
+    );
+    f.selected(1);
+    assert!(f.store.state().unwrap().development.is_some());
+    let status = Controller::new(f.store.clone())
+        .status
+        .into_inner()
+        .unwrap();
+    assert!(status.restore_pending && status.development.is_none());
+    assert_eq!(status.running.as_deref(), Some("1.0.1"));
+    assert!(f.attempt().is_err());
+    fs::remove_dir(blocked).unwrap();
+    f.store.update(&f, &AppAction::Restore).unwrap();
+    f.selected(1);
+    assert_eq!(f.store.state().unwrap(), stable);
+}
+
+#[test]
+fn restore_checks_the_owner_usb_and_stable_integrity_before_switching() {
+    let f = system_fixture();
+    f.enable_development();
+    f.attempt().unwrap();
+    let stable = fs::read_link(f.store.current()).unwrap();
+    f.store.update(&f, &build()).unwrap();
+    let development = fs::read_link(f.store.current()).unwrap();
+    for fault in ["enter", "rejoin", "preflight", "stable"] {
+        if fault == "stable" {
+            fs::write(stable.join(BINARIES[0]), "changed").unwrap();
+        }
+        f.fault.set(fault);
+        f.calls.borrow_mut().clear();
+        assert!(f.store.update(&f, &AppAction::Restore).is_err());
+        assert!(!f.calls.borrow().iter().any(|op| op == "stop"));
+        assert_eq!(fs::read_link(f.store.current()).unwrap(), development);
+    }
+    assert!(f.store.boot().unwrap().starts_with("Factory recovery"));
 }
 
 #[test]
@@ -170,7 +441,12 @@ fn successful_trials_pin_one_generation_and_keep_only_recent_generations() {
 #[test]
 fn check_only_never_stops_apps_or_writes_payloads() {
     let f = Fixture::new();
-    assert!(f.store.update(&f, false).unwrap().contains("available"));
+    assert!(
+        f.store
+            .update(&f, &AppAction::Check)
+            .unwrap()
+            .contains("available")
+    );
     assert_eq!(
         &*f.calls.borrow(),
         &["enter", "time", "online", "download", "offline", "leave"]
@@ -261,7 +537,10 @@ fn accepted_cancel_on_success_never_commits_or_quarantines() {
     }
     let f = Fixture::new();
     f.cancel_at.set("offline");
-    assert_eq!(f.store.update(&f, false).unwrap_err(), "Cancelled.");
+    assert_eq!(
+        f.store.update(&f, &AppAction::Check).unwrap_err(),
+        "Cancelled."
+    );
     f.selected(0);
 }
 
@@ -272,7 +551,7 @@ fn reboot_during_trial_never_retries_the_uncommitted_release() {
     let mut s = f.store.state().unwrap();
     f.seq.set(2);
     f.store.begin_staging(&s).unwrap();
-    let trial = f.download(true, Instant::now()).unwrap();
+    let trial = f.download(&AppAction::Install, Instant::now()).unwrap();
     let dir = f.store.finish_staging(&trial).unwrap();
     s.pending = Some(trial.clone());
     f.store.save(&s).unwrap();
@@ -355,7 +634,7 @@ fn resume_does_not_interrupt_projection_before_admission() {
 #[test]
 fn no_replay_by_sequence_or_semver() {
     let f = Fixture::new();
-    let r = f.download(false, Instant::now()).unwrap();
+    let r = f.download(&AppAction::Check, Instant::now()).unwrap();
     let s = State {
         committed: Some(r.clone()),
         ..State::default()
@@ -536,7 +815,11 @@ fn trial_preserves_the_fallback_app_and_requires_health_before_commit() {
     fs::write(f.store.slot_dir(Slot::B).join("state.json"), b"stale").unwrap();
     f.store.update_os(&f).unwrap();
     assert!(f.store.prepare_os().is_err());
-    assert!(f.store.prepare(&f.store.state().unwrap()).is_err());
+    assert!(
+        f.store
+            .prepare(&f.store.state().unwrap(), &AppAction::Install)
+            .is_err()
+    );
     assert!(f.store.confirm_os(&f).is_err());
     fs::remove_dir_all(&f.store.run).unwrap();
     fs::create_dir(&f.store.run).unwrap();
@@ -584,7 +867,11 @@ fn failed_installer_needs_a_reboot_before_another_update() {
     assert!(f.store.os_reboot_required());
     assert!(f.store.marker().exists());
     assert!(f.store.prepare_os().is_err());
-    assert!(f.store.prepare(&f.store.state().unwrap()).is_err());
+    assert!(
+        f.store
+            .prepare(&f.store.state().unwrap(), &AppAction::Install)
+            .is_err()
+    );
     assert!(!f.store.os_pending().exists());
     assert_eq!(f.calls.borrow().last().unwrap(), "write");
     fs::remove_dir_all(&f.store.run).unwrap();
@@ -695,7 +982,11 @@ fn receipt_errors_preserve_the_verified_app_and_pause_updates() {
         assert!(!f.store.run.join("repair").exists());
         assert!(f.store.os_pending().exists());
         assert!(f.store.prepare_os().is_err());
-        assert!(f.store.prepare(&f.store.state().unwrap()).is_err());
+        assert!(
+            f.store
+                .prepare(&f.store.state().unwrap(), &AppAction::Install)
+                .is_err()
+        );
         f.selected(1);
     }
 }

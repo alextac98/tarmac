@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use crate::{
     store::{Result, Store, atomic, limited},
-    update::{self, Ops, Rejoin},
+    update::{self, AppAction, Ops, Rejoin},
 };
 use openssl::{hash::MessageDigest, pkcs5::pbkdf2_hmac, rand::rand_bytes};
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tarmac_registry::Release;
+use tarmac_registry::{BuildCode, Development, Release};
 
 pub fn nonce() -> Result<String> {
     let mut bytes = [0u8; 32];
@@ -66,8 +66,7 @@ impl Network {
 }
 
 pub enum Action {
-    Check,
-    Install,
+    App(AppAction),
     System,
 }
 
@@ -93,6 +92,10 @@ pub struct Status {
     pub os_result: Option<String>,
     pub message: String,
     pub running: Option<String>,
+    pub stable: Option<String>,
+    pub development: Option<Development>,
+    pub restore_pending: bool,
+    pub development_trusted: bool,
     pub available: Option<String>,
     pub last_check: Option<u64>,
     pub configured: bool,
@@ -118,6 +121,11 @@ impl Controller {
             .ok()
             .and_then(|d| serde_json::from_slice(&d).ok())
             .unwrap_or_default();
+        // A development session doesn't survive boot. Its last-check message
+        // may still be present long after the first "restored" boot.
+        if s.development.is_some() {
+            s.message.clear();
+        }
         if let Ok(line) = fs::read_to_string(store.run.join("status.txt"))
             && (line.trim() != "Ready" || s.message.is_empty())
         {
@@ -136,18 +144,32 @@ impl Controller {
 
     pub fn refresh(&self) {
         let mut s = self.status.lock().unwrap();
-        s.running = self
-            .store
-            .state()
-            .ok()
-            .and_then(|state| self.store.version(&state).ok())
+        let state = self.store.state().ok();
+        s.stable = state
+            .as_ref()
+            .and_then(|state| self.store.version(state).ok())
             .map(|v| v.to_string());
+        let current = fs::read_link(self.store.current()).ok();
+        let selected = state
+            .as_ref()
+            .and_then(|state| state.development.as_ref().or(state.pending.as_ref()))
+            .filter(|r| current.as_ref() == Some(&self.store.apps().join(&r.id)));
+        s.development = selected.and_then(|r| r.development.clone());
+        s.running = selected
+            .map(|r| r.version.clone())
+            .or_else(|| s.stable.clone());
         if self.store.run.join("repair").exists() {
             s.running = Some("Factory recovery".into())
         }
         s.os_version = self.store.os_version().ok();
         s.os_slot = self.store.booted.as_ref().map(|b| b.slot.name().into());
-        s.os_trusted = self.store.os_enabled();
+        let unblocked = !self.store.updates_blocked();
+        s.restore_pending = unblocked
+            && s.development.is_none()
+            && state.as_ref().is_some_and(|s| s.development.is_some());
+        let ready =
+            unblocked && state.is_some_and(|s| s.pending.is_none() && s.development.is_none());
+        s.os_trusted = ready && self.store.os_enabled();
         s.os_preloaded = self.store.bench_bundle().is_some();
         s.os_result = if self.store.os_unresolved() {
             None
@@ -155,7 +177,8 @@ impl Controller {
             fs::read_to_string(self.store.data.join("os-result")).ok()
         };
         s.configured = self.store.data.join("station.conf").is_file();
-        s.trusted = !self.store.updates_blocked() && self.store.key().is_file();
+        s.trusted = ready && self.store.key().is_file();
+        s.development_trusted = ready && self.store.development_key().is_file();
     }
 
     pub fn network(&self, network: Option<Network>) -> Result<()> {
@@ -212,16 +235,14 @@ impl Controller {
     }
 
     pub fn start(self: &Arc<Self>, action: Action, time: u64) -> Result<()> {
-        let install = matches!(action, Action::Install);
         let os = matches!(action, Action::System);
         let lock = self.store.lock()?;
         if self.store.marker().exists() {
             return Err("Restart on external power to recover an interrupted session.".into());
         }
-        if os {
-            self.store.prepare_os()?;
-        } else {
-            self.store.prepare(&self.store.state()?)?;
+        match &action {
+            Action::System => self.store.prepare_os()?,
+            Action::App(app) => self.store.prepare(&self.store.state()?, app)?,
         }
         if !(1_735_689_600..4_102_444_800).contains(&time) {
             return Err("Check the date and time on this phone.".into());
@@ -243,10 +264,9 @@ impl Controller {
                 let _hold = lock;
                 // Give the caller a chance to receive the HTTP acceptance response.
                 thread::sleep(Duration::from_millis(750));
-                let result = if os {
-                    this.store.update_os(&*this)
-                } else {
-                    this.store.update(&*this, install)
+                let result = match action {
+                    Action::System => this.store.update_os(&*this),
+                    Action::App(app) => this.store.update(&*this, &app),
                 };
                 this.status(&result.unwrap_or_else(|e| e));
                 this.refresh();
@@ -261,9 +281,6 @@ impl Controller {
                 s.busy = false;
                 s.finalizing = false;
                 s.challenge = None;
-                if install {
-                    s.available = None;
-                }
                 if let Ok(bytes) = serde_json::to_vec(&*s) {
                     let _ = atomic(&this.store.data.join("last-check.json"), &bytes);
                 }
@@ -275,11 +292,19 @@ impl Controller {
         Ok(())
     }
 
-    pub fn worker(&self, action: &str, until: Instant) -> Result<Vec<u8>> {
+    pub fn worker(
+        &self,
+        action: &str,
+        build: Option<&BuildCode>,
+        until: Instant,
+    ) -> Result<Vec<u8>> {
         let result = self.store.run.join("fetch.json");
         let _ = fs::remove_file(&result);
         let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
         cmd.arg(action);
+        if let Some(code) = build {
+            cmd.arg(code.to_string());
+        }
         update::kill_with_parent(&mut cmd);
         update::bounded(&mut cmd, until, || self.status.lock().unwrap().cancelled)?;
         let bytes = limited(&result, 4096).map_err(|_| "No registry response.")?;
@@ -341,17 +366,25 @@ impl Ops for Controller {
     fn self_test(&self, dir: &Path) -> Result<()> {
         update::self_test(dir)
     }
-    fn download(&self, install: bool, until: Instant) -> Result<Release> {
-        let bytes = self.worker(if install { "fetch" } else { "check" }, until)?;
+    fn download(&self, action: &AppAction, until: Instant) -> Result<Release> {
+        let bytes = match action {
+            AppAction::Check => self.worker("check", None, until)?,
+            AppAction::Install => self.worker("fetch", None, until)?,
+            AppAction::Development(code) => self.worker("fetch-dev", Some(code), until)?,
+            AppAction::Restore => return Err("Return to stable is offline.".into()),
+        };
         let release = serde_json::from_slice::<Result<Release>>(&bytes)
             .map_err(|_| "Invalid registry response.")??;
-        if self.store.newer(&self.store.state()?, &release)? {
+        if matches!(action, AppAction::Check) && self.store.newer(&self.store.state()?, &release)? {
             self.status.lock().unwrap().available = Some(release.version.clone());
         }
         Ok(release)
     }
 
     fn connected(&self, trial: bool) -> Result<Rejoin> {
+        if trial {
+            self.refresh();
+        }
         let challenge = nonce()?;
         {
             let mut s = self.status.lock().unwrap();

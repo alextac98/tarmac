@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Maintainer CLI. Never link an offline private key into the device image.
 use std::{env, fs, io::Read, path::Path, process::ExitCode};
-use tarmac_registry::{BINARIES, MANIFEST, check_digest, inspect_unsigned, manifest, verify};
+use tarmac_registry::{
+    BINARIES, MANIFEST, check_development, check_digest, development_manifest, inspect_unsigned,
+    manifest, verify, verify_for,
+};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -9,6 +12,10 @@ const USAGE: &str = "Usage:
   tarmac-release prepare FROM NEW_DIR VERSION SEQUENCE
   tarmac-release inspect DIR VERSION SEQUENCE
   tarmac-release verify PUBLIC_KEY DIR VERSION SEQUENCE
+  tarmac-release prepare-dev FROM NEW_DIR VERSION pr-N-FULL_COMMIT
+  tarmac-release inspect-dev DIR VERSION pr-N-FULL_COMMIT
+  tarmac-release verify-dev PUBLIC_KEY DIR VERSION pr-N-FULL_COMMIT
+  tarmac-release pull-dev PUBLIC_KEY BUILD_CODE NEW_DIR
   tarmac-release pull-os BOARD OCI_DIGEST NEW_DIR
   tarmac-release pull PUBLIC_KEY OCI_DIGEST NEW_DIR
   tarmac-release compare PUBLIC_KEY STABLE_DIGEST DIR";
@@ -40,11 +47,18 @@ fn check_arch(dir: &Path) -> Result<()> {
 }
 
 fn release(args: &[String]) -> Result<()> {
+    let expected = |cmd: &str, dir: &Path, version: &str, identity: &str| {
+        if cmd.ends_with("-dev") {
+            development_manifest(dir, version, &identity.parse()?)
+        } else {
+            manifest(dir, version, sequence(identity)?)
+        }
+    };
     match args {
-        [cmd, input, out, version, seq] if cmd == "prepare" => {
+        [cmd, input, out, version, identity] if cmd == "prepare" || cmd == "prepare-dev" => {
             let out = Path::new(out);
             let source = Path::new(input);
-            let data = manifest(source, version, sequence(seq)?)?;
+            let data = expected(cmd, source, version, identity)?;
             check_arch(source)?;
             fs::create_dir(out).map_err(|e| format!("Cannot create new release directory: {e}"))?;
             for name in BINARIES {
@@ -52,16 +66,21 @@ fn release(args: &[String]) -> Result<()> {
             }
             fs::write(out.join(MANIFEST), data).map_err(|e| e.to_string())?;
         }
-        [cmd, dir, version, seq] if cmd == "inspect" => {
+        [cmd, dir, version, identity] if cmd == "inspect" || cmd == "inspect-dev" => {
             let dir = Path::new(dir);
-            let expected = manifest(dir, version, sequence(seq)?)?;
+            let expected = expected(cmd, dir, version, identity)?;
             inspect_unsigned(dir, &expected)?;
             check_arch(dir)?;
         }
-        [cmd, key, dir, version, seq] if cmd == "verify" => {
+        [cmd, key, dir, version, identity] if cmd == "verify" || cmd == "verify-dev" => {
             let dir = Path::new(dir);
-            let release = verify(Path::new(key), dir)?;
-            if release.version != *version || release.sequence != sequence(seq)? {
+            let dev = (cmd == "verify-dev")
+                .then(|| identity.parse())
+                .transpose()?;
+            let release = verify_for(Path::new(key), dir, dev.as_ref())?;
+            if release.version != *version
+                || (dev.is_none() && release.sequence != sequence(identity)?)
+            {
                 return Err("Signed release does not match version or sequence".into());
             }
             check_arch(dir)?;
@@ -71,11 +90,24 @@ fn release(args: &[String]) -> Result<()> {
             fs::create_dir(out).map_err(|e| e.to_string())?;
             tarmac_registry::download_os_digest(board, digest, Path::new(out))?;
         }
-        [cmd, key, digest, out] if cmd == "pull" => {
-            let candidate = check_digest(Path::new(key), digest)?;
+        [cmd, key, reference, out] if cmd == "pull" || cmd == "pull-dev" => {
+            let candidate = if cmd == "pull-dev" {
+                check_development(Path::new(key), &reference.parse()?)?
+            } else {
+                check_digest(Path::new(key), reference)?
+            };
+            let expected = candidate.release().clone();
             fs::create_dir(out).map_err(|e| e.to_string())?;
             candidate.stage(Path::new(out))?;
-            println!("{}", verify(Path::new(key), Path::new(out))?.id);
+            if verify_for(
+                Path::new(key),
+                Path::new(out),
+                expected.development.as_ref(),
+            )? != expected
+            {
+                return Err("Downloaded application changed".into());
+            }
+            println!("{}", expected.id);
         }
         [cmd, key, digest, dir] if cmd == "compare" => {
             let key = Path::new(key);

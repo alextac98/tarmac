@@ -8,17 +8,35 @@
 <p>Park first. Connect stable external power and unplug USB data. Keep power connected until the update finishes.</p>
 <output role="alert" id="error"></output>
 <section>
-<div class="line"><h2 id="version">Application</h2><span class="badge">Stable</span></div>
+<div class="line"><h2 id="version">Application</h2><span id="channel" class="badge"></span></div>
+<div id="testing" hidden>
+<p id="revision"></p>
+<small id="fallback"></small>
+</div>
 <div aria-live="polite"><p id="message">Reading device status…</p><small id="last"></small></div>
 <div id="progress" hidden><p>Keep this page open. Rejoin the Tarmac hotspot when it returns, then stay connected while Tarmac checks the new version.</p>
 <button id="cancel">Cancel update</button></div>
-<small id="apps-help" hidden>App updates need a trusted app release key. Full OS updates use a separate certificate.</small>
+<small id="apps-help" hidden>Stable app updates need a trusted release key. Full OS updates use a separate certificate.</small>
 <div id="controls" hidden>
 <p>The hotspot pauses for up to two minutes for app updates. The bridge restarts after installation.</p>
 <label class="confirm"><input id="ready" type="checkbox">I’m parked and the Pi has stable power.</label>
 <div class="actions">
 <button id="check" disabled>Check only</button>
 <button id="install" class="primary" disabled>Update apps</button></div>
+</div>
+<details id="test-build" hidden>
+<summary>Test a development build</summary>
+<p>Use a build code from a trusted maintainer. Experimental apps share your settings and pairings. Rebooting restores the stable apps.</p>
+<label for="build">Build code</label>
+<input id="build" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="126" placeholder="pr-…@sha256:…">
+<p id="selection" aria-live="polite"></p>
+<label class="confirm"><input id="dev-ready" type="checkbox">I’m parked on stable power with USB data unplugged. I want to test this build.</label>
+<div class="actions"><button id="development" disabled>Test this build</button></div>
+</details>
+<div id="return" hidden>
+<p id="retry-help" hidden>Stable apps are selected, but Tarmac couldn’t save the change. Check free space and retry.</p>
+<label class="confirm"><input id="return-ready" type="checkbox">I’m parked on stable power with USB data unplugged.</label>
+<div class="actions"><button id="restore" class="primary" disabled>Return to stable</button></div>
 </div>
 </section>
 <section id="system">
@@ -42,7 +60,7 @@
 </main>
 <script>
 const el=id=>document.getElementById(id);
-let active=false, polling=false, allowed=false, osAllowed=false;
+let active=false, polling=false, allowed=false, osAllowed=false, devAllowed=false, canReturn=false;
 async function request(path,method='GET',body) {
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),6000);
@@ -55,15 +73,35 @@ async function request(path,method='GET',body) {
   return res;
 }
 const api=(path,method,body)=>request('/api/update/'+path,method,body);
-function buttons(){el('os').disabled=!osAllowed||!el('os-ready').checked||active; el('check').disabled=el('install').disabled=!allowed||!el('ready').checked||active;}
+function buttons(){
+  const code=el('build').value.trim();
+  const match=/^pr-([1-9][0-9]{0,9})-([0-9a-f]{40})@sha256:[0-9a-f]{64}$/.exec(code);
+  const valid=match&&Number(match[1])<=4294967295&&!/^0+$/.test(match[2]);
+  el('selection').textContent=valid?'PR #'+match[1]+' · '+match[2]:code?'Paste the complete build code.':'';
+  el('development').disabled=active||!devAllowed||!valid||!el('dev-ready').checked;
+  el('restore').disabled=active||!canReturn||!el('return-ready').checked;
+  el('os').disabled=active||!osAllowed||!el('os-ready').checked;
+  el('check').disabled=el('install').disabled=active||!allowed||!el('ready').checked;
+}
 async function render(){
   if(polling)return;
   polling=true;
   try{
     const s=await (await api('status')).json();
     active=s.busy;
-    allowed=s.trusted&&s.configured;
-    osAllowed=s.os_trusted&&(s.configured||s.os_preloaded);
+    canReturn=!!s.development||!!s.restore_pending;
+    allowed=!canReturn&&s.trusted&&s.configured;
+    devAllowed=!canReturn&&s.development_trusted&&s.configured;
+    osAllowed=!canReturn&&s.os_trusted&&(s.configured||s.os_preloaded);
+    el('channel').textContent=s.development?'Development':s.running?'Stable':'';
+    el('testing').hidden=!s.development;
+    el('revision').textContent=s.development?'PR #'+s.development.pr+' · '+s.development.commit:'';
+    el('fallback').textContent=s.development?'Return to stable '+s.stable+' here or reboot. No internet needed.':'';
+    el('retry-help').hidden=!s.restore_pending;
+    el('restore').textContent=s.restore_pending?'Retry return to stable':'Return to stable';
+    el('return').hidden=active||!canReturn;
+    el('test-build').hidden=active||!devAllowed;
+    el('system').hidden=canReturn;
     if(s.os_preloaded){
       el('os').textContent='Install bench update and reboot';
       el('os-help').textContent='A signed test update is included on this card. Stay on the Tarmac hotspot. No internet is needed. Rejoin the hotspot after reboot to check the result.';
@@ -82,13 +120,13 @@ async function render(){
     el('saved').textContent=s.configured?'Network saved':'No network';
     el('forget').hidden=!s.configured;
     el('controls').hidden=active||!allowed;
-    el('apps-help').hidden=active||s.trusted;
+    el('apps-help').hidden=active||s.trusted||canReturn;
     el('logout').disabled=active;
     buttons();
     if(s.challenge)await api('rejoin','POST',s.challenge);
   }catch{
     el('message').textContent='Waiting for the Tarmac hotspot. Reconnect to continue.';
-    allowed=osAllowed=false; buttons();
+    allowed=osAllowed=devAllowed=canReturn=false; buttons();
   }finally{polling=false;}
 }
 async function act(action){
@@ -97,11 +135,19 @@ async function act(action){
   catch(e){el('error').textContent=e.message;}
   await render();
 }
-el('os-ready').onchange=el('ready').onchange=buttons;
-for(const op of ['check','install','os']) el(op).onclick=()=>act(async()=>{
-  if(active||(op==='os' ? !osAllowed||!el('os-ready').checked : !allowed||!el('ready').checked))return;
-  active=true; el('os-ready').checked=el('ready').checked=false; buttons();
-  await api(op,'POST',JSON.stringify({parked:true,stable_power:true,unix:Math.floor(Date.now()/1000)}));
+el('build').oninput=()=>{el('dev-ready').checked=false; buttons();};
+const confirmations=document.querySelectorAll('.confirm input');
+for(const box of confirmations)box.onchange=buttons;
+for(const op of ['check','install','os','development','restore']) el(op).onclick=()=>act(async()=>{
+  if(active||el(op).disabled)return;
+  const intent={parked:true,stable_power:true,unix:Math.floor(Date.now()/1000)};
+  if(op==='development')intent.build=el('build').value.trim();
+  active=true;
+  for(const box of confirmations)box.checked=false;
+  buttons();
+  await api(op,'POST',JSON.stringify(intent));
+  el('test-build').open=false;
+  el('build').value='';
 });
 el('cancel').onclick=()=>act(()=>api('cancel','POST'));
 el('logout').onclick=()=>act(async()=>{

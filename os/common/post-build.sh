@@ -31,7 +31,7 @@ printf '%s\n' "$OS_VERSION" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+(-dev)?$' || ex
 printf '%s\n' "$OS_VERSION" > "$CONF/os-version"
 printf '%s\n' "$BOARD" > "$CONF/board"
 printf 'CARFLUXOID_OS_VERSION=%s\nCARFLUXOID_OS_TARGET=%s\n' "$OS_VERSION" "$BOARD" > etc/carfluxoid-os
-rm -f "$CONF/release.pub" "$CONF/os-ca.pem" "$CONF/bench.raucb"
+rm -f "$CONF/release.pub" "$CONF/development.pub" "$CONF/os-ca.pem" "$CONF/bench.raucb"
 ca="$REPO_ROOT/local/os/$BOARD/ca.pem"
 if [ -e "$ca" ]; then
  if grep -q 'PRIVATE KEY' "$ca" || [ "$(grep -c 'BEGIN CERTIFICATE' "$ca")" != 1 ]; then
@@ -51,15 +51,21 @@ fi
 for option in CONFIG_DM_VERITY CONFIG_BLK_DEV_LOOP CONFIG_SQUASHFS_ZLIB; do
  grep -qx "$option=y" "$BUILD_DIR"/linux-*/.config || { echo "Missing $option" >&2; exit 1; }
 done
-if [ -e "$BINS/release.pub" ]; then
+for key in release.pub development.pub; do
+ [ -e "$BINS/$key" ] || continue
  # Some OpenSSL versions silently derive a public key from a private input.
  # Refuse that mistake and re-encode only the verified public component.
- if grep -q 'PRIVATE KEY' "$BINS/release.pub" ||
-    ! openssl pkey -pubin -in "$BINS/release.pub" -noout -text | grep -q '^ED25519 Public-Key:'; then
-  echo 'Expected an Ed25519 public key in release.pub' >&2
+ if grep -q 'PRIVATE KEY' "$BINS/$key" ||
+    ! openssl pkey -pubin -in "$BINS/$key" -noout -text | grep -q '^ED25519 Public-Key:'; then
+  echo "Expected an Ed25519 public key in $key" >&2
   exit 1
  fi
- openssl pkey -pubin -pubout -in "$BINS/release.pub" -out "$CONF/release.pub"
+ openssl pkey -pubin -pubout -in "$BINS/$key" -out "$CONF/$key"
+done
+if [ -e "$CONF/release.pub" ] && [ -e "$CONF/development.pub" ] &&
+   cmp -s "$CONF/release.pub" "$CONF/development.pub"; then
+ echo 'Use distinct stable and development signing keys' >&2
+ exit 1
 fi
 if [ -e "$BINS/release.sequence" ]; then
  sequence=$(cat "$BINS/release.sequence")

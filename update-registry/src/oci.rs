@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::{
-    BINARIES, MANIFEST, MANIFEST_LIMIT, Manifest, Release, Result, SIGNATURE, authenticated,
-    directory, hex, public_key,
+    BINARIES, BuildCode, Development, MANIFEST, MANIFEST_LIMIT, Manifest, Release, Result,
+    SIGNATURE, authenticated, directory, hex, public_key,
     transport::{self, Curl, REGISTRY, Transport},
-    valid_hash, verify,
+    valid_hash, verify_for,
 };
 use openssl::sha::sha256;
 use serde::Deserialize;
@@ -16,6 +16,7 @@ use std::{
 };
 
 const PACKAGE: &str = "alextac98/tarmac-app";
+const DEVELOPMENT_PACKAGE: &str = "alextac98/tarmac-app-dev";
 const ARTIFACT: &str = "application/vnd.tarmac.app.v1";
 const RESERVE: u64 = 16 * 1024 * 1024;
 
@@ -74,6 +75,7 @@ pub struct Candidate {
     http: Box<dyn Transport>,
     token: String,
     key: PathBuf,
+    package: &'static str,
     release: Release,
     manifest: Manifest,
     data: Vec<u8>,
@@ -133,7 +135,10 @@ impl Candidate {
         }
         for entry in self.manifest.files {
             let mut file = create(dir, &entry.name)?;
-            let url = format!("{REGISTRY}v2/{PACKAGE}/blobs/sha256:{}", entry.sha256);
+            let url = format!(
+                "{REGISTRY}v2/{}/blobs/sha256:{}",
+                self.package, entry.sha256
+            );
             transport::get(
                 self.http.as_ref(),
                 &url,
@@ -145,7 +150,7 @@ impl Candidate {
         }
         // Authenticate the actual bytes on disk, before granting execute
         // permission on any binary. No downloaded scripts or archive parser.
-        if verify(&self.key, dir)? != self.release {
+        if verify_for(&self.key, dir, self.release.development.as_ref())? != self.release {
             return Err("Staged release changed".into());
         }
         for name in BINARIES {
@@ -160,12 +165,18 @@ impl Candidate {
     }
 }
 
-fn read_layer(http: &dyn Transport, token: &str, layer: &Layer, max: u64) -> Result<Vec<u8>> {
+fn read_layer(
+    http: &dyn Transport,
+    package: &str,
+    token: &str,
+    layer: &Layer,
+    max: u64,
+) -> Result<Vec<u8>> {
     if !(1..=max).contains(&layer.size) {
         return Err("Invalid release metadata size".into());
     }
     let mut bytes = Vec::new();
-    let url = format!("{REGISTRY}v2/{PACKAGE}/blobs/{}", layer.digest);
+    let url = format!("{REGISTRY}v2/{package}/blobs/{}", layer.digest);
     transport::get(http, &url, Some(token), layer.size, &mut bytes)?;
     if bytes.len() as u64 != layer.size || digest(&bytes) != layer.digest {
         return Err("Corrupt release metadata".into());
@@ -269,12 +280,29 @@ fn pull_os(http: &dyn Transport, board: &str, reference: &str, dir: &Path) -> Re
     Ok(())
 }
 
-fn resolve(http: Box<dyn Transport>, key: &Path, reference: &str, floor: u64) -> Result<Candidate> {
+fn resolve(
+    http: Box<dyn Transport>,
+    key: &Path,
+    reference: &str,
+    floor: u64,
+    expected: Option<&Development>,
+) -> Result<Candidate> {
+    let package = if expected.is_some() {
+        DEVELOPMENT_PACKAGE
+    } else {
+        PACKAGE
+    };
     let trusted = public_key(key)?;
-    let (oci, token) = snapshot::<6>(http.as_ref(), PACKAGE, reference, ARTIFACT)?;
-    let data = read_layer(http.as_ref(), &token, oci.layer(MANIFEST)?, MANIFEST_LIMIT)?;
-    let signature = read_layer(http.as_ref(), &token, oci.layer(SIGNATURE)?, 64)?;
-    let manifest = authenticated(&trusted, &data, &signature)?;
+    let (oci, token) = snapshot::<6>(http.as_ref(), package, reference, ARTIFACT)?;
+    let data = read_layer(
+        http.as_ref(),
+        package,
+        &token,
+        oci.layer(MANIFEST)?,
+        MANIFEST_LIMIT,
+    )?;
+    let signature = read_layer(http.as_ref(), package, &token, oci.layer(SIGNATURE)?, 64)?;
+    let manifest = authenticated(&trusted, &data, &signature, expected)?;
     if manifest.sequence < floor {
         return Err("Release is older than the committed sequence".into());
     }
@@ -290,6 +318,7 @@ fn resolve(http: Box<dyn Transport>, key: &Path, reference: &str, floor: u64) ->
         http,
         token,
         key: key.into(),
+        package,
         release: manifest.release(&data),
         manifest,
         data,
@@ -300,7 +329,7 @@ fn resolve(http: Box<dyn Transport>, key: &Path, reference: &str, floor: u64) ->
 /// Equality allows the supervisor to distinguish an unchanged release from
 /// a sequence collision. Only a strictly newer release may enter a trial.
 pub fn check(key: &Path, floor: u64) -> Result<Candidate> {
-    resolve(Box::new(Curl::new()), key, "stable", floor)
+    resolve(Box::new(Curl::new()), key, "stable", floor, None)
 }
 
 /// Verify a version-pinned, anonymous GHCR pull before promoting it to stable.
@@ -308,7 +337,18 @@ pub fn check_digest(key: &Path, reference: &str) -> Result<Candidate> {
     if !reference.strip_prefix("sha256:").is_some_and(valid_hash) {
         return Err("Expected an OCI SHA-256 digest".into());
     }
-    resolve(Box::new(Curl::new()), key, reference, 0)
+    resolve(Box::new(Curl::new()), key, reference, 0, None)
+}
+
+/// Only a strictly parsed build code can select the separate development package.
+pub fn check_development(key: &Path, code: &BuildCode) -> Result<Candidate> {
+    resolve(
+        Box::new(Curl::new()),
+        key,
+        &code.digest,
+        0,
+        Some(&code.source),
+    )
 }
 
 #[cfg(test)]
