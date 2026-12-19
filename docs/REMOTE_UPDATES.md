@@ -9,6 +9,10 @@ initial enrollment the phone needs only a browser.
 | Check only, Update apps | `ghcr.io/alextac98/tarmac-app:stable` | Only the apps on installation |
 | Update OS and reboot | `ghcr.io/alextac98/tarmac-os-rpi02w:stable` | The entire Pi |
 
+**Testing a PR?** A [development-enabled OS](DEVELOPMENT_UPDATES.md)
+adds a separate control for one signed app build. Normal checks and app
+updates stay on stable. Return to stable offline or by rebooting.
+
 **Release status** — Tarmac 0.1.0 is a source release. The phone updater
 cannot install GitHub source archives. Neither registry channel has a
 public update yet. Validate a [locally built image](../os/README.md)
@@ -86,7 +90,7 @@ The [supervisor](../supervisor/src/main.rs), recovery page, network helpers,
 app key, kernel, USB driver, assets and libraries move together in a
 [signed OS update](OS_UPDATES.md). The shared Pi boot files stay fixed.
 
-### How the device verifies an app release
+### How the device verifies a stable app release
 
 1. The [registry client](../update-registry/src/oci.rs) gets a short-lived
    anonymous token for the fixed public package. It reads the stable tag once,
@@ -117,7 +121,9 @@ directory. Signed apps live under `/data/tarmac/app-<slot>/apps/<manifest-sha256
 
 1. Restore the hotspot, verify and flush the staged generation, then require
    a fresh authenticated browser response. Run the three Rust application
-   self-tests with reduced privileges. Reverify the rollback target.
+   self-tests with reduced privileges. Reverify the rollback target and
+   recheck idle USB, the hotspot and the maintenance watchdog before
+   starting either a stable or a development trial.
 2. Record the pending release before stopping any app for the switch.
    Atomically replace the temporary `/run/tarmac/current` link and launch
    the four services from the same directory. The receiver runs only when

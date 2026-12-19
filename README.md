@@ -194,6 +194,9 @@ WPA2 network with internet access if you haven't already. Rejoin Tarmac when the
   The kernel, device tree, USB driver, supervisor and apps move together.
   Leave power connected through the boot checks. Rejoin the hotspot to see
   which OS and slot are running. U-Boot allows two attempts before fallback.
+- Images with a separate development key also offer
+  [**Test a development build**](docs/DEVELOPMENT_UPDATES.md). Paste the
+  code for a signed PR build and return to stable offline or by rebooting.
 
 **Release status** — [Tarmac 0.1.0](https://github.com/alextac98/tarmac/releases/tag/tarmac-v0.1.0)
 ships as source code. To try it, [preview the dashboard on Linux](#try-it-on-linux)

@@ -6,6 +6,10 @@ No Docker daemon or personal GitHub token is needed on the Pi. The supervisor,
 kernel, USB module, startup scripts, base assets and release public key stay in
 the OS slot. Ship changes to these in a [signed OS release](OS_UPDATES.md).
 
+For an unmerged PR, use the [development build procedure](DEVELOPMENT_UPDATES.md#build-a-candidate).
+It has a separate signing key, package and build code. It consumes no
+stable release number and never promotes a tag.
+
 ## One-time setup
 
 1. Review [dependency provenance](DEVELOPMENT.md#provenance), including

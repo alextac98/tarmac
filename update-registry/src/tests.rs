@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Fake only HTTPS. Generate fresh keys and real bytes for every layer.
 use super::*;
-use crate::{manifest, transport::Response};
+use crate::{manifest, transport::Response, verify};
 use openssl::{
     pkey::{PKey, Private},
     sign::Signer,
@@ -31,6 +31,8 @@ impl Transport for Mock {
         self.requests.lock().unwrap().push(url.to_owned());
         let package = if self.envelope["artifactType"] == "application/vnd.tarmac.os.v1" {
             "alextac98/tarmac-os-rpi02w"
+        } else if self.envelope["testPackage"] == "development" {
+            DEVELOPMENT_PACKAGE
         } else {
             PACKAGE
         };
@@ -82,7 +84,9 @@ impl Signed {
             .unwrap()
     }
     fn mock(&self) -> Mock {
-        let data = self.data();
+        self.mock_data(self.data())
+    }
+    fn mock_data(&self, data: Vec<u8>) -> Mock {
         let signature = self.signature(&data);
         let mut blobs = HashMap::new();
         let mut layers = Vec::new();
@@ -108,7 +112,96 @@ impl Signed {
         }
     }
     fn resolve(&self, mock: Mock, floor: u64) -> Result<Candidate> {
-        resolve(Box::new(mock), &self.path, "stable", floor)
+        resolve(Box::new(mock), &self.path, "stable", floor, None)
+    }
+}
+
+#[test]
+fn build_code_is_a_pinned_digest_and_canonical_pr_head() {
+    let sha = "a1".repeat(20);
+    let digest = digest(b"artifact");
+    let code = format!("pr-42-{sha}@{digest}");
+    assert_eq!(code.parse::<BuildCode>().unwrap().to_string(), code);
+    for bad in [
+        "stable".to_owned(),
+        format!("pr-42-{sha}@stable"),
+        format!("pr-42-abcdef@{digest}"),
+        format!("pr-42-{}@{digest}", "0".repeat(40)),
+        format!("pr-42-{}@{digest}", sha.to_uppercase()),
+        format!("{code}/../other"),
+        format!("{code}\n"),
+        code.replace("pr-42", "pr-0"),
+        code.replace("pr-42", "pr-042"),
+        code.replace("pr-42", "pr-+42"),
+        code.replace("pr-42", "pr-4294967296"),
+        code.replace("sha256:", "sha1:"),
+        code.replace("sha256:", "sha256:z"),
+    ] {
+        assert!(bad.parse::<BuildCode>().is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn development_requires_the_exact_digest_signature_channel_pr_and_commit() {
+    let signed = Signed::new();
+    let dev = Development {
+        pr: 42,
+        commit: "ab".repeat(20),
+    };
+    let data = crate::development_manifest(signed.dir.path(), "0.1.0-dev", &dev).unwrap();
+    assert!(signed.resolve(signed.mock_data(data.clone()), 0).is_err());
+    let mock = |bytes| {
+        let mut m = signed.mock_data(bytes);
+        m.envelope["testPackage"] = json!("development");
+        let reference = digest(&serde_json::to_vec(&m.envelope).unwrap());
+        (m, reference)
+    };
+    let (m, reference) = mock(data.clone());
+    let requests = m.requests.clone();
+    let candidate = resolve(Box::new(m), &signed.path, &reference, 0, Some(&dev)).unwrap();
+    let dir = TempDir::new().unwrap();
+    candidate.stage(dir.path()).unwrap();
+    assert!(
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|url| url.contains(DEVELOPMENT_PACKAGE))
+    );
+    assert!(verify(&signed.path, dir.path()).is_err());
+    let release = verify_for(&signed.path, dir.path(), Some(&dev)).unwrap();
+    assert_eq!(release.development.as_ref(), Some(&dev));
+    assert_eq!(release.sequence, 0);
+    let other = Signed::new();
+    for fault in [
+        "digest", "key", "pr", "commit", "channel", "sequence", "stable", "board", "base_abi",
+    ] {
+        let mut value: Value = serde_json::from_slice(&data).unwrap();
+        match fault {
+            "pr" => value["development"]["pr"] = json!(41),
+            "commit" => value["development"]["commit"] = json!("cc".repeat(20)),
+            "channel" => value["channel"] = json!("stable"),
+            "sequence" => value["sequence"] = json!(1),
+            "stable" => value = serde_json::from_slice(&signed.data()).unwrap(),
+            "board" => value["board"] = json!("rpi4"),
+            "base_abi" => value["base_abi"] = json!(2),
+            _ => {}
+        }
+        let (m, mut reference) = mock(serde_json::to_vec(&value).unwrap());
+        let requests = m.requests.clone();
+        if fault == "digest" {
+            reference = digest(b"wrong");
+        }
+        let key = if fault == "key" {
+            &other.path
+        } else {
+            &signed.path
+        };
+        assert!(
+            resolve(Box::new(m), key, &reference, 0, Some(&dev)).is_err(),
+            "{fault}"
+        );
+        assert!(requests.lock().unwrap().len() <= 4);
     }
 }
 
@@ -187,7 +280,7 @@ fn reject_signed_incompatible_or_ambiguous_metadata() {
         let mut changed = v.clone();
         changed[field] = bad;
         let data = serde_json::to_vec(&changed).unwrap();
-        assert!(authenticated(&key, &data, &signed.signature(&data)).is_err());
+        assert!(authenticated(&key, &data, &signed.signature(&data), None).is_err());
     }
     v["files"][0]["name"] = json!("../aa-phone");
     let path = serde_json::to_vec(&v).unwrap();
@@ -199,12 +292,12 @@ fn reject_signed_incompatible_or_ambiguous_metadata() {
         duplicate.into_bytes(),
         vec![1; MANIFEST_LIMIT as usize + 1],
     ] {
-        assert!(authenticated(&key, &bytes, &signed.signature(&bytes)).is_err());
+        assert!(authenticated(&key, &bytes, &signed.signature(&bytes), None).is_err());
     }
     let valid = signed.data();
     let mut altered = valid.clone();
     altered.push(b' ');
-    assert!(authenticated(&key, &altered, &signed.signature(&valid)).is_err());
+    assert!(authenticated(&key, &altered, &signed.signature(&valid), None).is_err());
     assert!(manifest(signed.dir.path(), "0.1.0-dev", 1).is_err());
 }
 

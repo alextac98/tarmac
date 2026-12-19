@@ -16,6 +16,7 @@ The Pi cannot independently establish either condition.
 | Certificate mismatch | Disconnect. Confirm the device and compare the SHA-256 fingerprint with your saved certificate. Re-provision locally if the device identity was lost. |
 | OS controls missing | Save a maintenance network. Check for an A/B image, a trusted OS certificate and an intact update record. Initial enrollment requires a [trusted image](OS_UPDATES.md#enroll-an-existing-pi). |
 | No trusted app key | Use a signed OS release or trusted image containing the correct Ed25519 public key. |
+| Development test active | End projection and disconnect USB data. Choose **Return to stable** on the hotspot or reboot safely. [Development builds](DEVELOPMENT_UPDATES.md) require a separate OS-installed key. |
 | OS verification failed | Check the phone clock and signing certificate. A wrong board, altered signature or older OS or bundled app is refused. |
 | OS did not complete | Keep power connected through two attempts and fallback. Sign in to check the slot and version. Ship a higher corrected release. If neither slot boots, preserve the card and restore onto a spare. |
 | Maintenance unavailable | End wireless projection, disconnect USB data and check that the radio, USB driver and hotspot are healthy. An unknown state blocks entry. |

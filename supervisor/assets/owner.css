@@ -29,3 +29,8 @@ small{color:var(--muted);font-size:.86rem}
 output{display:block;color:#ffb7a8;overflow-wrap:anywhere}
 output:not(:empty){margin:14px 0;padding:12px;background:#431f1c;border-radius:8px}
 [hidden]{display:none!important}
+#test-build{border-top:1px solid var(--edge);margin-top:20px;padding-top:8px}
+#test-build summary{padding:12px 0;cursor:pointer;color:var(--accent);font-weight:600}
+#revision,#selection{overflow-wrap:anywhere;color:#ffd69a;font-family:monospace}
+#testing{margin:12px 0}
+#testing p{margin-bottom:6px}

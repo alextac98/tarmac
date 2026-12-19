@@ -40,21 +40,22 @@ fn prepare_sign_and_recheck_an_arm_release() {
     .unwrap();
     fs::write(root.join("test.pub"), key.public_key_to_pem().unwrap()).unwrap();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/sign-release.sh");
-    let sign = |seq: &str| {
-        let path = env::var_os("PATH").unwrap();
-        let paths =
-            std::iter::once(cli.parent().unwrap().to_owned()).chain(env::split_paths(&path));
+    let path = env::var_os("PATH").unwrap();
+    let paths = std::iter::once(cli.parent().unwrap().to_owned()).chain(env::split_paths(&path));
+    let path = env::join_paths(paths).unwrap();
+    let sign = |args: &[&str]| {
         Command::new(&script)
             .current_dir(root)
-            .env("PATH", env::join_paths(paths).unwrap())
-            .args(["candidate", "1.2.3", seq, "test.pem"])
+            .env("PATH", &path)
+            .args(args)
+            .arg("test.pem")
             .output()
             .unwrap()
     };
     let signature = root.join("candidate").join(SIGNATURE);
-    assert!(!sign("7").status.success());
+    assert!(!sign(&["candidate", "1.2.3", "7"]).status.success());
     assert!(!signature.exists());
-    let signed = sign("8");
+    let signed = sign(&["candidate", "1.2.3", "8"]);
     assert!(
         signed.status.success(),
         "{}",
@@ -66,7 +67,7 @@ fn prepare_sign_and_recheck_an_arm_release() {
         signed.stdout,
         format!("{}\n", openssl::base64::encode_block(&raw)).as_bytes()
     );
-    assert!(!sign("8").status.success());
+    assert!(!sign(&["candidate", "1.2.3", "8"]).status.success());
 
     let verify = ["verify", "test.pub", "candidate", "1.2.3", "8"];
     assert_eq!(run(&verify).stdout, signed.stderr);
@@ -77,4 +78,57 @@ fn prepare_sign_and_recheck_an_arm_release() {
     );
     fs::write(root.join("candidate").join(BINARIES[3]), b"altered").unwrap();
     assert!(!run(&verify).status.success());
+
+    let head = format!("pr-42-{}", "ab".repeat(20));
+    let other = format!("pr-42-{}", "cd".repeat(20));
+    assert!(
+        run(&["prepare-dev", ".", "dev", "1.2.3", &head])
+            .status
+            .success()
+    );
+    assert!(!sign(&["dev", "1.2.3", "8"]).status.success());
+    assert!(
+        !sign(&["--development", "dev", "1.2.3", &other])
+            .status
+            .success()
+    );
+    let signed = sign(&["--development", "dev", "1.2.3", &head]);
+    assert!(signed.status.success());
+    let check = run(&["verify-dev", "test.pub", "dev", "1.2.3", &head]);
+    assert!(check.status.success());
+    assert_eq!(check.stdout, signed.stderr);
+    assert!(
+        !run(&["verify", "test.pub", "dev", "1.2.3", "8"])
+            .status
+            .success()
+    );
+    assert!(
+        !run(&["verify-dev", "test.pub", "dev", "1.2.3", &other])
+            .status
+            .success()
+    );
+
+    // ORAS is optional for host tests. Exercise layout creation and readback
+    // with no registry access when the release tool is installed.
+    if Command::new("oras").arg("version").output().is_ok() {
+        let packaged = Command::new(script.with_file_name("package-development.sh"))
+            .current_dir(root)
+            .env("PATH", &path)
+            .args(["test.pub", "dev", "1.2.3", &head, "output"])
+            .output()
+            .unwrap();
+        assert!(
+            packaged.status.success(),
+            "{}",
+            String::from_utf8_lossy(&packaged.stderr)
+        );
+        let code = String::from_utf8(packaged.stdout).unwrap();
+        let _: tarmac_registry::BuildCode = code.trim().parse().unwrap();
+        let bytes = fs::read(root.join("output/oci.json")).unwrap();
+        let hash: String = openssl::sha::sha256(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(code, format!("{head}@sha256:{hash}\n"));
+    }
 }

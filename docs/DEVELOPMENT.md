@@ -206,7 +206,8 @@ With Playwright and its Chromium browser available, run
 `node --test tests/phone_settings.cjs`. This optional check loads the
 production page and stylesheet against simulated responses. It covers
 narrow screens, conflicting edits, trust expiry, recovery commands, radio
-names, trip links and a local parking download. The receiver tests and
+names, trip links, a local parking download, the development build code
+and offline return controls. The receiver tests and
 update rehearsal exercise the actual services separately.
 
 To keep browser test packages outside tracked files, install them locally.
@@ -337,6 +338,9 @@ See the [Impreza observations and profile](IMPREZA.md) and
 [maintenance checks](MAINTENANCE.md) for validation boundaries.
 
 ## Update validation on Linux
+
+See [testing a signed development build](DEVELOPMENT_UPDATES.md) for the
+current app trial procedure, local checks and separate Pi validation.
 
 The development build was checked on 2026-12-16. These results describe
 that checkout and local test fixtures. No Tarmac release was published.

@@ -43,6 +43,11 @@ def setup():
     (ETC / "sequence").write_text("0")
     subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", "/tmp/lab.key"], check=True)
     subprocess.run(["openssl", "pkey", "-in", "/tmp/lab.key", "-pubout", "-out", ETC / "release.pub"], check=True)
+    subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", "/tmp/dev.key"], check=True)
+    subprocess.run(["openssl", "pkey", "-in", "/tmp/dev.key", "-pubout", "-out", ETC / "development.pub"], check=True)
+    for path in (Path("/data/pairing"), Path("/data/settings")):
+        path.mkdir()
+        (path / "marker").write_text("keep")
     # This guest never gets permission to change the host clock.
     subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-o", "/tmp/clock.so", "-"],
                    input=b"int clock_settime(int c, const void *t) {return 0;}", check=True)
@@ -69,6 +74,7 @@ case "$1" in
  enter) touch entered ;;
  online) touch station ;;
  offline) rm -f station ;;
+ preflight) test -f entered && test ! -f station ;;
  stop)
   touch apps-stopped
   if test -f pause-rollback; then
@@ -101,7 +107,8 @@ if test -f stall; then
 fi
 case "$url" in
  *'/token?'*) file=token ;;
- *'/manifests/stable'*) file=stable ;;
+ *'/tarmac-app/manifests/stable'*) file=stable ;;
+ *'/tarmac-app-dev/manifests/sha256:'*) file=${url##*:}; file=${file%?} ;;
  *'/blobs/sha256:'*) file=${url##*:}; file=${file%?} ;;
  *) exit 1 ;;
 esac
@@ -112,7 +119,7 @@ cat "$file"
     (BLOBS / "token").write_text('{"token":"lab"}')
 
 
-def publish(seq):
+def publish(seq, development=None):
     layers = []
 
     def layer(name, payload):
@@ -125,16 +132,25 @@ def publish(seq):
 
     files = [layer(name, Path(name if name == "tarmac-settings" else "/tmp/fixture").read_bytes())
              for name in NAMES]
-    manifest = json.dumps(dict(schema=1, product="tarmac", board="rpi02w", arch="aarch64",
-                               base_abi=1, channel="stable", sequence=seq, version=f"1.0.{seq}",
-                               files=files)).encode()
+    metadata = dict(schema=1, product="tarmac", board="rpi02w", arch="aarch64",
+                    base_abi=1, channel="stable", sequence=seq, version=f"1.0.{seq}", files=files)
+    key = "/tmp/lab.key"
+    if development:
+        metadata.update(channel="development", sequence=0, development=development)
+        key = "/tmp/dev.key"
+    manifest = json.dumps(metadata).encode()
     layer("tarmac-app.json", manifest)
     Path("/tmp/manifest").write_bytes(manifest)
     layer("tarmac-app.json.sig", subprocess.check_output(
-        ["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", "/tmp/lab.key", "-in", "/tmp/manifest"]))
-    (BLOBS / "stable").write_text(json.dumps({
+        ["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", "/tmp/manifest"]))
+    artifact = json.dumps({
         "schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
-        "artifactType": "application/vnd.tarmac.app.v1", "layers": layers}))
+        "artifactType": "application/vnd.tarmac.app.v1", "layers": layers}).encode()
+    if development:
+        digest = hashlib.sha256(artifact).hexdigest()
+        (BLOBS / digest).write_bytes(artifact)
+        return f"pr-{development['pr']}-{development['commit']}@sha256:{digest}"
+    (BLOBS / "stable").write_bytes(artifact)
 
 
 def request(path, method="GET", body=None, expected=200, host="tarmac.local", origin=None):
@@ -187,6 +203,8 @@ def launch():
     request("/api/obd/dtc/clear", "POST", expected=401)
     request("/api/names", "PUT", "wifi=Guest", expected=401)
     request("/api/update/network", "DELETE", expected=401)
+    for action in ("development", "restore"):
+        request("/api/update/" + action, "POST", expected=401)
     request("/options", "PUT", expected=400, origin="https://" + IP)
     request("/options?layout=shared", "PUT", "theme=night")
     assert request("/dashboard-solar", "PUT", expected=400, origin="https://" + IP) == b"Invalid request."
@@ -244,15 +262,18 @@ def launch():
     return proc
 
 
-def begin(action):
-    intent = json.dumps(dict(parked=True, stable_power=True, unix=int(time.time())))
-    request("/api/update/" + action, "POST", intent, 202)
+def begin(action, build=None, expected=202, **options):
+    intent = dict(parked=True, stable_power=True, unix=int(time.time()))
+    if build:
+        intent["build"] = build
+    intent.update(options)
+    request("/api/update/" + action, "POST", json.dumps(intent), expected)
 
 
-def run(action, interrupt=False, cancel_at_health=False):
+def run(action, interrupt=False, cancel_at_health=False, build=None):
     if cancel_at_health:
         (RUN / "pause-health").touch()
-    begin(action)
+    begin(action, build)
     for _ in range(140):
         time.sleep(0.2)
         status = json.loads(request("/api/update/status"))
@@ -365,6 +386,69 @@ def main():
     assert not (RUN / "maintenance").exists()
     assert (RUN / "current").resolve() == previous
     assert (DATA.parent / "connection-history.json").stat().st_mode & 0o777 == 0o600
+    # The stable quarantine from the interrupted trial must survive every
+    # development operation, even with identical version numbers.
+    stable = json.loads((DATA / "state.json").read_text())
+    dev = {"pr": 42, "commit": "a1" * 20}
+    code = publish(1, dev)
+    begin("install", code, 409)
+    begin("development", "stable", 409)
+    begin("development", code, 409, parked=False)
+    begin("development", code, 409, stable_power=False)
+    begin("restore", expected=409)
+    mismatch = run("development", build=code.replace("pr-42-", "pr-43-"))
+    assert not mismatch["development"] and "PR or commit" in mismatch["message"]
+    (RUN / "fail-start").touch()
+    assert "restored" in run("development", build=code)["message"]
+    (RUN / "rolling-back").unlink()
+    assert "failed a previous trial" in run("development", build=code)["message"]
+    assert (RUN / "current").resolve() == previous
+
+    dev["commit"] = "b2" * 20
+    code = publish(1, dev)
+    run("development", build=code, interrupt=True)
+    proc.kill()
+    proc.wait()
+    proc = launch()
+    status = json.loads(request("/api/update/status"))
+    assert not status["development"] and "interrupted" in status["message"]
+    assert (RUN / "current").resolve() == previous
+    assert "failed a previous trial" in run("development", build=code)["message"]
+
+    dev["commit"] = "c3" * 20
+    code = publish(1, dev)
+    status = run("development", build=code)
+    assert status["development"] == dev and status["running"] == status["stable"] == "1.0.1", status
+    assert (RUN / "current").resolve() != previous and previous.is_dir()
+    begin("install", expected=409)
+    begin("development", code, 409)
+    proc.kill()
+    proc.wait()
+    proc = launch()
+    status = json.loads(request("/api/update/status"))
+    assert status["development"] == dev and "Testing PR #42" in status["message"], status
+    request("/api/update/network", "DELETE")
+    begin("restore", expected=409, stable_power=False)
+    (RUN / "actions").write_text("")
+    (DATA / ".state.json.new").mkdir()
+    status = run("restore")
+    assert status["restore_pending"] and not status["development"], status
+    assert (RUN / "current").resolve() == previous
+    (DATA / ".state.json.new").rmdir()
+    status = run("restore")
+    assert not status["restore_pending"] and not status["development"] and status["running"] == "1.0.1", status
+    assert "online" not in (RUN / "actions").read_text().splitlines()
+    assert (RUN / "current").resolve() == previous
+    state = json.loads((DATA / "state.json").read_text())
+    assert all(state[k] == v for k, v in stable.items())
+    assert set_station("test-only") == "ok"
+    assert "failed a previous trial" in run("install")["message"]
+    publish(4)
+    assert run("install")["running"] == "1.0.4"
+    previous = (RUN / "current").resolve()
+    assert run("development", build=code)["development"] == dev
+    for path in (Path("/data/pairing"), Path("/data/settings")):
+        assert (path / "marker").read_text() == "keep"
     settings.terminate()
     settings.wait()
     assert b"Software updates" in request("/")
@@ -376,7 +460,7 @@ def main():
     (RUN / "current").unlink()
     subprocess.run([APP, "boot"], check=True)
     assert (RUN / "current").resolve() == previous
-    print("PASS hotspot settings, QR trust, recovery, HTTPS proxy, check, install, rollback, process death, offline boot")
+    print("PASS hotspot settings, QR trust, HTTPS proxy, stable and development trials, rollback, process death, offline return and boot")
 
 
 if __name__ == "__main__":

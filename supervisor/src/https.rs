@@ -5,6 +5,7 @@ mod trust;
 use crate::{
     controller::{Action, Controller, Network, nonce},
     store::{Result, atomic, limited},
+    update::AppAction,
 };
 use openssl::{
     asn1::{Asn1Integer, Asn1Time},
@@ -310,6 +311,7 @@ struct Intent {
     parked: bool,
     stable_power: bool,
     unix: u64,
+    build: Option<String>,
 }
 
 impl Owner {
@@ -388,16 +390,28 @@ impl Owner {
                 ctl.network(Some(n))?;
             }
             ("DELETE", "/api/update/network") => ctl.network(None)?,
-            ("POST", "/api/update/check" | "/api/update/install" | "/api/update/os") => {
+            (
+                "POST",
+                "/api/update/check"
+                | "/api/update/install"
+                | "/api/update/os"
+                | "/api/update/development"
+                | "/api/update/restore",
+            ) => {
                 let intent = serde_json::from_slice::<Intent>(&r.body)
                     .map_err(|_| "Missing owner confirmation.")?;
                 if !intent.parked || !intent.stable_power {
                     return Err("Confirm parking and stable power.".into());
                 }
-                let action = match route.1 {
-                    "/api/update/os" => Action::System,
-                    "/api/update/install" => Action::Install,
-                    _ => Action::Check,
+                let action = match (route.1, intent.build) {
+                    ("/api/update/os", None) => Action::System,
+                    ("/api/update/install", None) => Action::App(AppAction::Install),
+                    ("/api/update/check", None) => Action::App(AppAction::Check),
+                    ("/api/update/restore", None) => Action::App(AppAction::Restore),
+                    ("/api/update/development", Some(code)) => {
+                        Action::App(AppAction::Development(code.parse()?))
+                    }
+                    _ => return Err("Supply a build code only for a development test.".into()),
                 };
                 ctl.start(action, intent.unix)?;
                 return Ok(Reply::text(202, "Accepted."));
@@ -626,6 +640,8 @@ mod tests {
             "/api/update/network",
             "/api/update/os",
             "/api/update/install",
+            "/api/update/development",
+            "/api/update/restore",
             "/api/update/rejoin",
             "/api/update/cancel",
             "/api/display/../trips",

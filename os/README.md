@@ -24,7 +24,7 @@ make build
 make os-image
 ```
 
-The two update channels have independent trust inputs. Install the public
+The update channels have independent trust inputs. Install the public
 files before building the first card and every successor. Leave a channel's
 key out to disable it on development images.
 
@@ -33,6 +33,10 @@ key out to disable it on development images.
 - **Apps** — Put the Ed25519 public key in `local/raspberrypi/release.pub`
   and the decimal factory sequence in `local/raspberrypi/release.sequence`.
   Use zero for development. See [app releases](../docs/RELEASING.md).
+- **Optional PR tests** — Add a distinct Ed25519 public key in
+  `local/raspberrypi/development.pub` only on images intended for
+  [development app tests](../docs/DEVELOPMENT_UPDATES.md). Keep
+  the factory app sequence appropriate for the bundled stable apps.
 
 `BOARD` defaults to `rpi02w`. The OS version defaults to [VERSION](../VERSION)
 and can advance independently of the bundled apps. A signed release needs

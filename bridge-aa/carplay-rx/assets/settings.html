@@ -1117,7 +1117,10 @@
             location.replace("/maintenance");
             return;
           }
-          if (!update.trusted) {
+          if (update.development) {
+            line.textContent = "Testing PR #" + update.development.pr + " · " +
+              update.development.commit.slice(0, 12) + ". Open maintenance to return to stable.";
+          } else if (!update.trusted && !update.development_trusted) {
             line.textContent = "Updates unavailable. Open maintenance for details.";
           } else if (update.available) {
             line.textContent = "Version " + update.available + " available";

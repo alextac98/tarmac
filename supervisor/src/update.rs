@@ -9,7 +9,20 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tarmac_registry::Release;
+use tarmac_registry::{BuildCode, Release};
+
+pub enum AppAction {
+    Check,
+    Install,
+    Development(BuildCode),
+    Restore,
+}
+
+impl AppAction {
+    pub fn stages(&self) -> bool {
+        matches!(self, Self::Install | Self::Development(_))
+    }
+}
 
 pub enum Rejoin {
     Confirmed,
@@ -24,34 +37,39 @@ pub trait Ops {
     fn close_cancellation(&self) -> bool;
     fn status(&self, message: &str);
     fn service(&self, action: &str) -> Result<()>;
-    fn download(&self, install: bool, until: Instant) -> Result<Release>;
+    fn download(&self, action: &AppAction, until: Instant) -> Result<Release>;
     fn connected(&self, trial: bool) -> Result<Rejoin>;
     fn self_test(&self, dir: &Path) -> Result<()>;
 }
 
 impl Store {
-    pub fn update(&self, ops: &impl Ops, install: bool) -> Result<String> {
+    pub fn update(&self, ops: &impl Ops, action: &AppAction) -> Result<String> {
         let state = self.state()?;
-        self.prepare(&state)?;
+        self.prepare(&state, action)?;
 
         atomic(&self.marker(), b"1").map_err(|e| e.to_string())?;
-        let mut result = self.with_exclusive_radio(ops, state, install);
+        let mut result = self.with_exclusive_radio(ops, state, action);
         // Checks and early exits can reach cleanup without a trial.
         if ops.close_cancellation() && result.is_ok() {
             result = Err("Cancelled.".into());
         }
-        if self.run.join("apps-stopped").exists() {
-            // An interrupted stop or start may have left a mix of live
-            // processes. Reconcile under the existing lock before leaving.
+        // A rollback stop can fail before creating apps-stopped. The trial
+        // journal still requires recovery. If the retry fails, leave the
+        // marker and watchdog armed for supervisor restart or cold boot.
+        let pending = action.stages() && result.is_err() && self.state()?.pending.is_some();
+        if pending || self.run.join("apps-stopped").exists() {
             ops.service("stop")?;
-            self.boot()?;
+            let recovery = self.boot()?;
             ops.service("start")?;
+            if pending {
+                result = Err(recovery);
+            }
         }
         let left = ops.service("leave");
         if left.is_ok() {
             fs::remove_file(self.marker()).map_err(|e| e.to_string())?;
         }
-        if install {
+        if action.stages() {
             let _ = fs::remove_dir_all(self.staging());
         }
         left.map_err(|_| {
@@ -60,15 +78,23 @@ impl Store {
         result
     }
 
-    fn with_exclusive_radio(&self, ops: &impl Ops, state: State, install: bool) -> Result<String> {
+    fn with_exclusive_radio(
+        &self,
+        ops: &impl Ops,
+        mut state: State,
+        action: &AppAction,
+    ) -> Result<String> {
         ops.service("enter").map_err(
             |_| "Maintenance unavailable. Use external power, unplug USB data and end projection.",
         )?;
         if ops.cancelled() {
             return Err("Cancelled.".into());
         }
+        if matches!(action, AppAction::Restore) {
+            return self.restore(ops, &state);
+        }
         ops.set_time()?;
-        if install {
+        if action.stages() {
             self.begin_staging(&state)?;
         }
         ops.status("Connecting to maintenance Wi-Fi…");
@@ -76,20 +102,20 @@ impl Store {
         // scheduling margin before the 120-second station watchdog fires.
         let until = Instant::now() + Duration::from_secs(85);
         let result = ops.service("online").and_then(|_| {
-            ops.status(if install {
+            ops.status(if action.stages() {
                 "Checking and downloading signed release…"
             } else {
                 "Checking stable channel…"
             });
-            ops.download(install, until)
+            ops.download(action, until)
         });
         ops.status("Restoring the Tarmac hotspot…");
         ops.service("offline")?;
         let release = result?;
-        if !self.newer(&state, &release)? {
+        if !self.eligible(&state, action, &release)? {
             return Ok("Already up to date.".into());
         }
-        if !install {
+        if !action.stages() {
             return Ok(format!("Version {} is available.", release.version));
         }
         let dir = self.finish_staging(&release)?;
@@ -99,10 +125,8 @@ impl Store {
         }
         ops.status("Testing the signed applications…");
         if let Err(err) = ops.self_test(&dir) {
-            self.save(&State {
-                failed: Some(release.id),
-                ..state
-            })?;
+            state.quarantine(release);
+            self.save(&state)?;
             return Err(err);
         }
         if ops.cancelled() {
@@ -111,8 +135,39 @@ impl Store {
         self.trial(ops, state, release, &dir)
     }
 
-    fn trial(&self, ops: &impl Ops, state: State, release: Release, dir: &Path) -> Result<String> {
+    /// A local return never associates, downloads, or reactivates development
+    /// on failure. Boot uses this same verified stable target after power loss.
+    fn restore(&self, ops: &impl Ops, state: &State) -> Result<String> {
+        ops.status("Confirming the owner connection to return to stable apps…");
+        if matches!(ops.connected(false)?, Rejoin::Cancelled) || ops.close_cancellation() {
+            return Err("Cancelled.".into());
+        }
+        let stable = self.target(state.committed.as_ref())?;
+        ops.service("preflight")?;
+        ops.status("Restoring stable apps…");
+        ops.service("stop")?;
+        self.select(&stable)?;
+        let saved = self.save(&State {
+            development: None,
+            ..state.clone()
+        });
+        ops.service("start")?;
+        saved.map_err(|e| format!("Stable apps selected. Check storage. {e}"))?;
+        ops.status("Checking stable services and owner connection…");
+        ops.connected(true)
+            .map_err(|e| format!("Stable apps selected. {e}"))?;
+        Ok(format!("Restored stable apps {}.", self.version(state)?))
+    }
+
+    fn trial(
+        &self,
+        ops: &impl Ops,
+        mut state: State,
+        release: Release,
+        dir: &Path,
+    ) -> Result<String> {
         let previous = self.target(state.committed.as_ref())?;
+        ops.service("preflight")?;
         self.save(&State {
             pending: Some(release.clone()),
             ..state.clone()
@@ -137,29 +192,34 @@ impl Store {
             if cancelled {
                 return Err("Cancelled.".into());
             }
-            self.save(&State {
-                committed: Some(release.clone()),
-                previous: state.committed.clone(),
-                pending: None,
-                failed: None,
-            })
+            let mut next = state.clone();
+            if release.development.is_some() {
+                next.development = Some(release.clone());
+            } else {
+                next.previous = next.committed.replace(release.clone());
+                next.failed = None;
+            }
+            self.save(&next)
         });
         if let Err(error) = attempt {
             ops.status("Restoring the previous version…");
             ops.service("stop")?;
             self.select(&previous)?;
             ops.service("start")?;
-            self.save(&State {
-                failed: if cancelled {
-                    state.failed
-                } else {
-                    Some(release.id)
-                },
-                ..state
-            })?;
+            if !cancelled {
+                state.quarantine(release);
+            }
+            self.save(&state)?;
             return Err(format!("Previous version restored. {error}"));
         }
-        Ok(format!("Installed version {}.", release.version))
+        if let Some(dev) = release.development {
+            Ok(format!(
+                "Testing PR #{} until you return to stable or reboot.",
+                dev.pr
+            ))
+        } else {
+            Ok(format!("Installed version {}.", release.version))
+        }
     }
 
     // An unexpected supervisor exit leaves a runtime marker. Reconcile before
@@ -188,13 +248,39 @@ impl Store {
         Ok(())
     }
 
+    /// Check the requested channel both before downloading any executables
+    /// and when accepting the worker's reply.
+    pub fn eligible(&self, state: &State, action: &AppAction, release: &Release) -> Result<bool> {
+        match action {
+            AppAction::Check | AppAction::Install => self.newer(state, release),
+            AppAction::Development(code) => {
+                if release.development.as_ref() != Some(&code.source) || release.sequence != 0 {
+                    return Err("Unexpected development build.".into());
+                }
+                if state.failed_development.as_ref() == Some(&release.id) {
+                    return Err("This development build failed a previous trial.".into());
+                }
+                Ok(true)
+            }
+            AppAction::Restore => Err("Return to stable is offline.".into()),
+        }
+    }
+
     /// Short-lived child so the parent can enforce a single hard deadline for
     /// association, token, registry, redirects and all layer requests.
-    pub fn fetch(&self, install: bool) -> Result<Release> {
+    pub fn fetch(&self, action: &AppAction) -> Result<Release> {
         let state = self.state()?;
-        let candidate = tarmac_registry::check(&self.key(), self.floor(&state)?)?;
+        let candidate = match action {
+            AppAction::Development(code) => {
+                tarmac_registry::check_development(&self.development_key(), code)?
+            }
+            AppAction::Check | AppAction::Install => {
+                tarmac_registry::check(&self.key(), self.floor(&state)?)?
+            }
+            AppAction::Restore => return Err("Return to stable is offline.".into()),
+        };
         let release = candidate.release().clone();
-        if self.newer(&state, &release)? && install {
+        if self.eligible(&state, action, &release)? && action.stages() {
             candidate.stage(&self.staging())?;
         }
         Ok(release)

@@ -8,6 +8,7 @@ mod update;
 use controller::Controller;
 use std::sync::Arc;
 use store::{Result, Store, atomic};
+use update::AppAction;
 
 fn run() -> Result<()> {
     let store = Store::system();
@@ -27,7 +28,7 @@ fn run() -> Result<()> {
             app.refresh();
             https::serve(app)
         }
-        Some(action @ ("check" | "fetch" | "fetch-os")) => {
+        Some(action @ ("check" | "fetch" | "fetch-dev" | "fetch-os")) => {
             if !store.marker().exists() || store.lock().is_ok() {
                 return Err("No exclusive maintenance session.".into());
             }
@@ -36,7 +37,17 @@ fn run() -> Result<()> {
                 let data = serde_json::to_vec(&result).map_err(|e| e.to_string())?;
                 return atomic(&store.run.join("fetch.json"), &data).map_err(|e| e.to_string());
             }
-            let result = store.fetch(action == "fetch");
+            let app = match action {
+                "fetch-dev" => AppAction::Development(
+                    std::env::args()
+                        .nth(2)
+                        .ok_or("Missing build code.")?
+                        .parse()?,
+                ),
+                "fetch" => AppAction::Install,
+                _ => AppAction::Check,
+            };
+            let result = store.fetch(&app);
             let data = serde_json::to_vec(&result).map_err(|e| e.to_string())?;
             atomic(&store.run.join("fetch.json"), &data).map_err(|e| e.to_string())
         }

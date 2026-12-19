@@ -101,8 +101,11 @@ test("phone settings, recovery and trusted controls", async (t) => {
   assert.deepEqual(writes.slice(-2), [["/api/projection", "restart-video"], ["/api/projection", "calibrate-start"]]);
 
   access = "trusted";
+  data["/api/update/status"] = { trusted: false, development: { pr: 42, commit: "ab".repeat(20) } };
   await page.goto(base + "?trusted#trusted");
   await page.waitForSelector("#trusted");
+  await page.waitForFunction(() => document.getElementById("update_status").textContent
+    .includes("Testing PR #42 · abababababab"));
   await go("access");
   await click("#names summary");
   await page.selectOption("#radio_kind", "bluetooth");
@@ -134,5 +137,75 @@ test("phone settings, recovery and trusted controls", async (t) => {
       assert.equal(overflow, 0, hash + " overflows at " + width);
     }
   }
+  assert.deepEqual(errors, []);
+});
+
+test("parked development opt-in, exact revision and offline return", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  page.setDefaultTimeout(4000);
+  const errors = [], writes = [];
+  const dev = { pr: 42, commit: "ab".repeat(20) };
+  const build = `pr-${dev.pr}-${dev.commit}@sha256:${"cd".repeat(32)}`;
+  const status = { trusted: true, configured: true, running: "1.2.3", stable: "1.2.3", os_trusted: true };
+  page.on("pageerror", (error) => errors.push(error));
+  await page.route("**/*", (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path === "/maintenance") return route.fulfill({ path: "supervisor/assets/maintenance.html" });
+    if (path === "/owner.css") return route.fulfill({ path: "supervisor/assets/owner.css" });
+    if (path === "/api/update/status") return route.fulfill({ json: status });
+    if (req.method() !== "POST") return route.fulfill({ status: 404 });
+    writes.push([path, JSON.parse(req.postData())]);
+    if (path === "/api/update/development") {
+      Object.assign(status, { development: dev, configured: false, running: "0.8.0-dev" });
+    } else if (path === "/api/update/restore") {
+      Object.assign(status, { development: null, running: status.stable, restore_pending: !status.restore_pending });
+    }
+    return route.fulfill({ status: 202 });
+  });
+  await page.goto("https://tarmac.local/maintenance");
+  await page.waitForSelector("#controls");
+  assert(await page.isHidden("#test-build"));
+  status.development_trusted = true;
+  await page.reload();
+  await page.click("#test-build summary");
+  await page.fill("#build", "https://untrusted.example/");
+  await page.check("#dev-ready");
+  assert(await page.isDisabled("#development"));
+  await page.fill("#build", build);
+  assert(!(await page.isChecked("#dev-ready")));
+  assert((await page.textContent("#selection")).includes(dev.commit));
+  assert(await page.isDisabled("#development"));
+  await page.check("#dev-ready");
+  assert(await page.isDisabled("#install"));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+  await page.click("#development");
+  await page.waitForSelector("#return");
+  assert.deepEqual(writes[0], ["/api/update/development",
+    { parked: true, stable_power: true, unix: writes[0][1].unix, build }]);
+  assert.equal(await page.textContent("#channel"), "Development");
+  assert.equal(await page.textContent("#revision"), "PR #42 · " + dev.commit);
+  assert((await page.textContent("#fallback")).includes("1.2.3"));
+  assert(await page.isHidden("#controls"));
+  assert(await page.isHidden("#system"));
+  assert(await page.isDisabled("#restore"));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+  await page.check("#return-ready");
+  await page.click("#restore");
+  await page.waitForSelector('#channel:has-text("Stable")');
+  assert.deepEqual(writes[1], ["/api/update/restore",
+    { parked: true, stable_power: true, unix: writes[1][1].unix }]);
+  assert(await page.isVisible("#retry-help"));
+  assert(await page.isHidden("#testing"));
+  assert(await page.isHidden("#apps-help"));
+  assert(await page.isDisabled("#restore"));
+  await page.check("#return-ready");
+  await page.click('#restore:has-text("Retry return to stable")');
+  await page.waitForSelector("#return", { state: "hidden" });
+  assert.equal(writes.length, 3);
+  assert.equal(writes[2][0], "/api/update/restore");
+  assert(await page.isHidden("#return"));
   assert.deepEqual(errors, []);
 });

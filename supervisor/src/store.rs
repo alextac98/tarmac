@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Exactly one durable record selects a complete, signed application generation.
 //! The runtime pointer is on tmpfs and never decides what to boot.
+use crate::update::AppAction;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -29,6 +30,30 @@ pub struct State {
     pub previous: Option<Release>,
     pub pending: Option<Release>,
     pub failed: Option<String>,
+    // A successful development trial is active only until the next boot.
+    // Neither field participates in stable selection or replay protection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub development: Option<Release>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_development: Option<String>,
+}
+
+impl State {
+    fn releases(&self) -> impl Iterator<Item = &Release> {
+        self.committed
+            .iter()
+            .chain(&self.previous)
+            .chain(&self.pending)
+            .chain(&self.development)
+    }
+
+    pub fn quarantine(&mut self, release: Release) {
+        if release.development.is_some() {
+            self.failed_development = Some(release.id);
+        } else {
+            self.failed = Some(release.id);
+        }
+    }
 }
 
 pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -81,6 +106,9 @@ impl Store {
     pub fn key(&self) -> PathBuf {
         self.etc.join("release.pub")
     }
+    pub fn development_key(&self) -> PathBuf {
+        self.etc.join("development.pub")
+    }
     pub fn staging(&self) -> PathBuf {
         self.data.join("staging")
     }
@@ -130,11 +158,24 @@ impl Store {
             }
             Err(_) => return Err("Update record unavailable. Inspect the data partition.".into()),
         };
-        for r in [&state.committed, &state.previous, &state.pending]
-            .into_iter()
-            .flatten()
+        if state
+            .committed
+            .iter()
+            .chain(&state.previous)
+            .any(|r| r.development.is_some())
+            || state
+                .development
+                .as_ref()
+                .is_some_and(|r| r.development.is_none() || state.pending.is_some())
         {
-            if !valid_id(&r.id) || Version::parse(&r.version).is_err() || r.sequence == 0 {
+            return Err("Conflicting update channels in release record.".into());
+        }
+        for r in state.releases() {
+            let valid_channel = match &r.development {
+                Some(dev) => r.sequence == 0 && dev.valid(),
+                None => r.sequence > 0,
+            };
+            if !valid_id(&r.id) || Version::parse(&r.version).is_err() || !valid_channel {
                 return Err("Invalid release record.".into());
             }
         }
@@ -169,7 +210,7 @@ impl Store {
         if state.pending.is_some() {
             return Err("A previous trial still needs recovery.".into());
         }
-        if !valid_id(&release.id) {
+        if release.development.is_some() || !valid_id(&release.id) {
             return Err("Invalid release identifier.".into());
         }
         let version = Version::parse(&release.version).map_err(|_| "Invalid release version.")?;
@@ -245,14 +286,18 @@ impl Store {
             let mut state = self.state()?;
             let dir = self.target(state.committed.as_ref())?;
             self.select(&dir)?;
-            if let Some(trial) = state.pending.take() {
-                state.failed = Some(trial.id);
-                if self.save(&state).is_err() {
-                    return Ok("Restored previous version. Free space before updating.".into());
-                }
-                return Ok("Restored previous version after an interrupted update.".into());
+            let message = if let Some(trial) = state.pending.take() {
+                state.quarantine(trial);
+                "Restored previous version after an interrupted update."
+            } else if state.development.take().is_some() {
+                "Development test ended. Restored stable apps."
+            } else {
+                return Ok("Ready".into());
+            };
+            if self.save(&state).is_err() {
+                return Ok("Restored previous version. Free space before updating.".into());
             }
-            Ok("Ready".into())
+            Ok(message.into())
         })();
         if let Err(msg) = result {
             self.select(&self.factory)?;
@@ -262,16 +307,37 @@ impl Store {
         result
     }
 
-    pub fn prepare(&self, state: &State) -> Result<()> {
+    pub fn prepare(&self, state: &State, action: &AppAction) -> Result<()> {
         if self.updates_blocked() || state.pending.is_some() {
             return Err("Resolve local recovery before updating.".into());
         }
-        if fs::read_link(self.current()).ok() != Some(self.target(state.committed.as_ref())?) {
+        let stable = self.target(state.committed.as_ref())?;
+        let selected = fs::read_link(self.current()).ok();
+        if matches!(action, AppAction::Restore) {
+            let dev = state
+                .development
+                .as_ref()
+                .ok_or("No active development test.")?;
+            // A previous return may have selected stable but failed to
+            // persist the cleared record. Allow the owner to retry offline.
+            if selected != Some(stable) && selected != Some(self.apps().join(&dev.id)) {
+                return Err("Check the running version and available storage.".into());
+            }
+            return Ok(());
+        }
+        if state.development.is_some() {
+            return Err("Return to stable apps before another update.".into());
+        }
+        if selected != Some(stable) {
             return Err("Running version disagrees with the update record.".into());
         }
         self.floor(state)?;
         self.version(&State::default())?;
-        if !self.key().is_file() {
+        if matches!(action, AppAction::Development(_)) {
+            if !self.development_key().is_file() {
+                return Err("This image has no trusted development key.".into());
+            }
+        } else if !self.key().is_file() {
             return Err("This image has no trusted release key.".into());
         }
         if !self.data.join("station.conf").is_file() {
@@ -289,11 +355,7 @@ impl Store {
                 let entry = entry?;
                 let id = entry.file_name();
                 let Some(s) = id.to_str() else { continue };
-                if valid_id(s)
-                    && ![&state.committed, &state.previous, &state.pending]
-                        .iter()
-                        .any(|r| r.as_ref().is_some_and(|r| r.id == s))
-                {
+                if valid_id(s) && !state.releases().any(|r| r.id == s) {
                     fs::remove_dir_all(entry.path())?;
                 }
             }
@@ -308,7 +370,14 @@ impl Store {
 
     pub fn finish_staging(&self, r: &Release) -> Result<PathBuf> {
         let stage = self.staging();
-        if !valid_id(&r.id) || tarmac_registry::verify(&self.key(), &stage)? != *r {
+        let key = if r.development.is_some() {
+            self.development_key()
+        } else {
+            self.key()
+        };
+        if !valid_id(&r.id)
+            || tarmac_registry::verify_for(&key, &stage, r.development.as_ref())? != *r
+        {
             return Err("Staged release changed before activation.".into());
         }
         let dest = self.apps().join(&r.id);
