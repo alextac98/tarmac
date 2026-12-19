@@ -19,6 +19,7 @@ catplay_util={path="../../catplay/core/catplay_util"}
 async-trait="0.1.89"
 tokio={version="1",features=["rt","rt-multi-thread","macros","signal","time","net","io-util","sync"]}
 log="0.4"
+libc="0.2"
 env_logger="0.11"
 openssl={version="0.10",features=["vendored"]}
 catplay_bt={path="../../catplay/bluetooth/catplay_bt"}

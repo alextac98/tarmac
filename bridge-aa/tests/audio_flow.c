@@ -10,6 +10,21 @@ static void capture(int ch,int id,const void *data,size_t n){
  assert(out_n<64);out_ch[out_n]=ch;out_id[out_n]=id;out_len[out_n]=n;memcpy(out_body[out_n],data,n<16?n:16);out_n++;
 }
 static void play(int blocks){for(int i=0;i<blocks;i++)assert(send(pcm_peer,pcm,sizeof pcm,0)==(ssize_t)sizeof pcm);}
+static int media_peer;
+static void media_packet(unsigned kind,unsigned stream,uint64_t due){
+ unsigned char packet[MEDIA_HEADER+sizeof pcm]={0};
+ packet[0]=kind;packet[4]=stream;
+ for(int i=12;i>=5;i--){packet[i]=(unsigned char)due;due>>=8;}
+ size_t n=MEDIA_HEADER;
+ if(kind==MEDIA_DATA){memcpy(packet+MEDIA_HEADER,pcm,sizeof pcm);n+=sizeof pcm;}
+ assert(send(media_peer,packet,n,0)==(ssize_t)n);
+}
+static uint64_t timestamp(int index){
+ assert(out_ch[index]==audio_channel&&out_id[index]==0);
+ uint64_t result=0;
+ for(int i=0;i<8;i++)result=(result<<8)|out_body[index][i];
+ return result;
+}
 int main(void){
  send_hook=capture;audio_channel=4;
  int pair[2];assert(!socketpair(AF_UNIX,SOCK_DGRAM,0,pair));audio_fd=pair[0];pcm_peer=pair[1];
@@ -149,5 +164,118 @@ int main(void){
   audio_pump(now+AUDIO_RELEASE_IDLE_US+1,start);
   assert(!audio_focus&&out_id[out_n-1]==0x12&&out_body[out_n-1][1]==4);
  }
+ /* A real sample allows a focus request during negotiated latency.
+  * The legacy 450 ms timer must not run on this stream. */
+ int media[2];assert(!socketpair(AF_UNIX,SOCK_DGRAM,0,media));media_fd=media[0];media_peer=media[1];
+ const uint64_t boot=now+40000000,origin=boot-7000000;
+ audio_preroll_us=450000;audio_max_unacked=1;out_n=0;
+ media_packet(MEDIA_PREPARE,1,boot+250000);audio_pump(boot,origin);
+ assert(out_n==1&&out_id[0]==0x12&&audio_focus==1&&!audio_streaming);
+ media_packet(MEDIA_DATA,1,boot+250000);audio_pump(boot+250000,origin);
+ assert(out_n==1&&!audio_prime_until&&media_clock.wait_until==boot+330000);
+ audio_on_focus_at(1,boot+260000);audio_pump(boot+260000,origin);
+ assert(out_n==3&&out_id[1]==0x8001&&timestamp(2)==7250000);
+ /* AA backpressure only changes delivery time. An expired block after
+  * a long outage cannot shift the rest of the presentation timeline. */
+ dropped=audio_discarded;
+ media_packet(MEDIA_DATA,1,boot+270000);audio_pump(boot+270000,origin);
+ assert(out_n==3);
+ audio_on_ack((unsigned char[]){16,1},2);audio_pump(boot+300000,origin);
+ assert(out_n==4&&timestamp(3)==7270000);
+ audio_on_ack((unsigned char[]){16,1},2);
+ media_packet(MEDIA_DATA,1,boot+290000);media_packet(MEDIA_DATA,1,boot+890000);
+ audio_pump(boot+890000,origin);
+ assert(out_n==5&&timestamp(4)==7890000&&audio_discarded==dropped+1);
+ audio_on_ack((unsigned char[]){16,1},2);
+ /* Unrelated or invalid datagrams, including truncated headers, never
+  * escape into speaker samples or terminate the active session. */
+ media_packet(MEDIA_STOP,2,0);media_packet(MEDIA_DATA,1,boot+890000);
+ media_packet(MEDIA_DATA,1,UINT64_MAX);media_packet(MEDIA_DATA,0,boot+910000);
+ assert(send(media_peer,"bad",3,0)==3);
+ audio_pump(boot+900000,origin);assert(out_n==5&&audio_streaming);
+ media_packet(MEDIA_STOP,1,0);audio_pump(boot+920000,origin);
+ assert(out_n==6&&out_id[5]==0x8002&&!audio_streaming&&!media_clock.stream);
+ /* A denied request may never replay the stale opening on a later gain. */
+ audio_focus=0;
+ media_packet(MEDIA_PREPARE,2,boot+3300000);audio_pump(boot+3000000,origin);
+ assert(audio_focus==1);
+ media_packet(MEDIA_DATA,2,boot+3300000);audio_pump(boot+3300000,origin);
+ audio_on_focus_at(3,boot+3310000);audio_on_focus_at(1,boot+3320000);
+ audio_pump(boot+3320000,origin);assert(!audio_streaming);
+ /* A fresh block on that same CarPlay stream is still eligible. */
+ media_packet(MEDIA_DATA,2,boot+3340000);audio_pump(boot+3340000,origin);
+ assert(audio_streaming&&timestamp(out_n-1)==10340000);
+ audio_on_ack((unsigned char[]){16,1},2);
+ audio_on_focus_at(3,boot+3350000);
+ before=out_n;
+ media_packet(MEDIA_DATA,2,boot+3360000);audio_pump(boot+3360000,origin);
+ assert(!audio_streaming&&out_n==before);
+ media_packet(MEDIA_DATA,2,boot+5400000);audio_pump(boot+5400000,origin);
+ assert(audio_focus==1&&media_clock.wait_until);
+ audio_on_focus_at(1,boot+5410000);audio_pump(boot+5410000,origin);
+ assert(audio_streaming&&timestamp(out_n-1)==12400000);
+ /* Fallback prompts on the raw socket do not kill timed playback. */
+ audio_on_ack((unsigned char[]){16,1},2);play(1);audio_pump(boot+5420000,origin);
+ assert(timestamp(out_n-1)==12420000);
+ audio_on_ack((unsigned char[]){16,1},2);
+ media_packet(MEDIA_DATA,2,boot+5420000);media_packet(MEDIA_DATA,2,boot+5440000);
+ before=out_n;audio_pump(boot+5440000,origin);
+ assert(out_n==before+1&&timestamp(out_n-1)==12440000);
+ /* Call setup drains only outgoing music. New media may be prepared
+  * before the hangup control packet reaches the bridge. */
+ media_packet(MEDIA_DATA,2,boot+5460000);
+ source_format(call);assert(!media_clock.stream&&audio_call&&!audio_streaming);
+ media_packet(MEDIA_PREPARE,3,boot+5600000);
+ media_packet(MEDIA_DATA,3,boot+5600000);
+ before=out_n;audio_pump(boot+5550000,origin);assert(out_n==before);
+ playback_role(0);audio_pump(boot+5600000,origin);
+ assert(media_clock.stream==3&&timestamp(out_n-1)==12600000);
+ /* With the one-block window full, more than one batch can go stale
+  * before the ACK timeout. The same phone stream must restart the sink. */
+ for(int i=1;i<=11;i++)media_packet(MEDIA_DATA,3,boot+5600000+i*20000);
+ audio_pump(boot+7600001,origin);
+ assert(!audio_streaming&&media_clock.stream==3);
+ media_packet(MEDIA_DATA,3,boot+7620000);audio_pump(boot+7620000,origin);
+ assert(audio_streaming&&timestamp(out_n-1)==14620000);
+ /* A focus change races the end of one stream and the next setup.
+  * Drop the queued PCM, preserving only the new stream's identity. */
+ media_packet(MEDIA_STOP,3,0);media_packet(MEDIA_PREPARE,4,boot+7700000);
+ media_packet(MEDIA_DATA,4,boot+7700000);
+ audio_on_focus_at(3,boot+7650000);audio_on_focus_at(1,boot+7680000);
+ audio_pump(boot+7700000,origin);
+ assert(!audio_streaming&&media_clock.stream==4);
+ media_packet(MEDIA_DATA,4,boot+7720000);audio_pump(boot+7720000,origin);
+ assert(audio_streaming&&timestamp(out_n-1)==14720000);
+ /* Teardown and a new PREPARE during shared guidance cannot stop the
+  * prompt or force its next packet to wait a full raw pre-roll. */
+ audio_on_ack((unsigned char[]){16,1},2);
+ play(1);audio_pump(boot+7740000,origin);
+ audio_on_ack((unsigned char[]){16,1},2);before=out_n;
+ media_packet(MEDIA_STOP,4,0);audio_pump(boot+7745000,origin);
+ assert(audio_streaming&&!media_clock.stream&&out_n==before);
+ media_packet(MEDIA_PREPARE,5,boot+7780000);audio_pump(boot+7750000,origin);
+ play(1);audio_pump(boot+7760000,origin);
+ assert(out_n==before+1&&!audio_prime_until&&timestamp(out_n-1)==14760000);
+ audio_on_ack((unsigned char[]){16,1},2);
+ media_packet(MEDIA_DATA,5,boot+7780000);audio_pump(boot+7780000,origin);
+ assert(timestamp(out_n-1)==14780000&&!media_clock.raw_until);
+ /* Music has already primed the radio. A gap between two packets of
+  * one prompt must not let future music and STOP interrupt the prompt. */
+ audio_on_ack((unsigned char[]){16,1},2);
+ media_packet(MEDIA_DATA,5,boot+8040000);audio_pump(boot+7800000,origin);
+ audio_on_ack((unsigned char[]){16,1},2);
+ play(1);audio_pump(boot+7820000,origin);
+ assert(timestamp(out_n-1)==15060000);
+ audio_on_ack((unsigned char[]){16,1},2);before=out_n;
+ media_packet(MEDIA_DATA,5,boot+8080000);media_packet(MEDIA_STOP,5,0);
+ audio_pump(boot+7840000,origin);
+ assert(out_n==before&&media_clock.wait_until==boot+7860000);
+ play(1);audio_pump(boot+7842000,origin);
+ assert(out_n==before+1&&timestamp(out_n-1)==15080000);
+ audio_on_ack((unsigned char[]){16,1},2);
+ audio_pump(boot+7860000,origin);
+ assert(audio_streaming&&!media_clock.stream&&!audio_prime_until);
+ stop_live_audio();assert(!media_clock.stream&&!media_clock.wait_until);
+ close(media_fd);close(media_peer);
  puts("Audio flow: CONFIG window 4096, focus before START, new session per stream, STOP on silence and focus loss, release after 15 s: PASS");
 }

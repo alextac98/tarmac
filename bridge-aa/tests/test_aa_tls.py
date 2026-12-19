@@ -381,6 +381,52 @@ class AndroidAutoTLS(unittest.TestCase):
             self.assertIn("AA_MIC_STATS rate=16000 voice=0 frames=1 dropped=0 peak=2400", trace)
             self.assertNotIn("AA_VOICE_SESSION", trace)
 
+    def test_carplay_media_deadlines_through_encrypted_radio_channel(self):
+        client, incoming, outgoing = self.discover(True, with_audio=True, preroll=450)
+
+        def send(ch, message, flags=11):
+            client.write(bytes.fromhex(message))
+            self.send(outgoing.read(), flags, channel=ch)
+
+        def read(ch):
+            incoming.write(self.receive(ch, 11))
+            return client.read(16384)
+
+        send(3, "0008 0800", 15)
+        self.assertEqual(read(3), bytes.fromhex("8000 0801"))
+        send(3, "8003 0802 1018 1800")
+        self.wait_for_event("AUDIO_READY window=24")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as audio:
+            audio.connect(str(self.root / "video.sock.media"))
+            audio.settimeout(2)
+            def submit(kind, due, pcm=b""):
+                audio.send(struct.pack(">BIQ", kind, 42, due) + pcm)
+
+            submit(0, time.monotonic_ns() // 1000 + 250000)
+            self.assertEqual(read(0), bytes.fromhex("0012 0801"))
+            send(0, "0013 0801 1000")
+            self.wait_for_event("AUDIO_FOCUS state=1 granted")
+            # Absolute presentation times survive transport and omitted frames.
+            first = time.monotonic_ns() // 1000
+            for index, offset in enumerate((0, 7333, 60000, 80000)):
+                pcm = bytes([index]) * (1408 if index < 2 else 3840)
+                submit(1, first + offset, pcm)
+                if not index:
+                    self.assertEqual(read(3), bytes.fromhex("8001 0801 1000"))
+                packet = read(3)
+                self.assertEqual(packet[:2], bytes(2))
+                self.assertEqual(packet[10:], pcm)
+                stamp = int.from_bytes(packet[2:10], "big")
+                if not index:
+                    origin = stamp
+                self.assertEqual(stamp - origin, offset)
+                send(3, "8004 0801 1001")
+            send(3, "800b")
+            self.wait_for_event("AUDIO_UNDERFLOW n=1 sent=4 acks=4")
+            submit(2, 0)
+            self.assertEqual(read(3), bytes.fromhex("8002"))
+            self.wait_for_event("AUDIO_STOP session=1 reason=media_end")
+
     def test_radio_appearance_before_and_after_phone_connects(self):
         night = self.root / "video.sock.night"
         night.write_text("1\n")

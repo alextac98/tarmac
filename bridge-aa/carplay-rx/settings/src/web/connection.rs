@@ -85,19 +85,25 @@ fn event(line: &str, phone: bool) -> Option<String> {
         (false, "VIDEO_RATE") => &["ms", "phone", "sent", "acked", "full_ms", "bytes"],
         (false, "VIDEO_PREPARE_SLOW" | "VIDEO_SEND_SLOW") => &["duration_us", "bytes"],
         (true, "VIDEO_RELAY_SLOW") => &["wait_ms", "bytes"],
-        (true, "CP_AUDIO") => &["route", "codec", "hz", "channels", "out_hz", "out_channels"],
+        (true, "CP_AUDIO") => &["route", "codec", "hz", "channels", "out_hz", "out_channels", "requested_ms", "timed"],
+        (true, "CP_AUDIO_TIMING") => &["output_ms"],
+        (true, "CP_AUDIO_START") => &["requested_ms", "queued_ms"],
+        (true, "CP_AUDIO_PLAYOUT") => &["queued_ms", "jitter_ms"],
+        (true, "CP_AUDIO_REBUFFER") => &["queued_ms"],
         (true, "CP_AUDIO_GAP") => &["gaps", "missing_samples", "hz", "channels"],
-        (true, "CP_AUDIO_DROP") => &["blocks", "hz", "channels"],
+        (true, "CP_AUDIO_DROP") => &["blocks", "hz", "channels", "queued_ms"],
         (true, "CP_MIC_READY") => &["rate", "channels"],
         (false, "AA_VOLUME_KEYS") => &["up", "down"],
         (false, "AA_VOLUME_PRESS") => &["up", "forwarded", "call"],
         (false, "AA_MIC_REQUEST") => &["open", "voice"],
         (false, "AA_MIC_OPEN_REJECTED" | "AA_MIC_UNAVAILABLE") => &[],
         (false, "AA_MIC_STATS") => &["rate", "voice", "frames", "dropped", "peak", "clipped", "max_gap_ms"],
-        (false, "AUDIO_START") => &["session", "discarded", "call", "preroll_ms"],
+        (false, "AUDIO_START") => &["session", "waited_ms", "focus_ms", "discarded", "call", "preroll_ms", "timed"],
+        (false, "AUDIO_STOP") => &["session", "reason"],
+        (false, "AUDIO_UNDERFLOW") => &["n", "sent", "acks"],
         (false, "AUDIO_STATS") => &["sent", "acks", "unacked", "streaming", "discarded", "underflows", "peak"],
         (false, "AUDIO_ACK_STALL") => &["unacked", "window"],
-        (false, "AUDIO_PCM_GAP") => &["gap_us", "max_loop_gap_us"],
+        (false, "AUDIO_PCM_GAP") => &["gap_us", "max_loop_gap_us", "late_us"],
         (false, "AUDIO_CLOCK_RESYNC") => &["late_us"],
         (false, "VIDEO_READY" | "VIDEO_ACK_STALL") => &["window", "unacked"],
         (false, "VIDEO_FOCUS_FRAME" | "VIDEO_FOCUS_ACK" | "VIDEO_ACK_RECOVERED") => {
@@ -143,7 +149,12 @@ fn event(line: &str, phone: bool) -> Option<String> {
             ),
             "route" => matches!(*value, "music" | "alternate" | "main" | "call"),
             "codec" => matches!(*value, "aac" | "pcm" | "opus" | "other"),
+            "timed" => matches!(*value, "0" | "1"),
             "state" => super::is_calibration_state(value),
+            "reason" if name == "AUDIO_STOP" => matches!(
+                *value,
+                "focus_lost" | "guidance_only" | "voice" | "idle" | "carplay_disconnected" | "media_end" | "media_restart" | "source_change"
+            ),
             "reason" => matches!(
                 *value,
                 "closed" | "timeout" | "keepalive" | "teardown" | "io" | "idle" | "other"
@@ -198,6 +209,10 @@ fn summarize(log: &str, phone: bool) -> String {
     let mut touches = std::collections::VecDeque::new();
     let mut rates = std::collections::VecDeque::new();
     let mut busiest = None;
+    // Keep the first occurrence of each allowed audio event in the trace.
+    // Periodic healthy counters can otherwise erase a startup interruption.
+    let mut first_audio = Vec::new();
+    let mut audio_start = None;
     let mut first_rate = None;
     let mut audio = std::collections::VecDeque::new();
     let mut microphone = std::collections::VecDeque::new();
@@ -221,6 +236,15 @@ fn summarize(log: &str, phone: bool) -> String {
         let Some(row) = event(line, phone) else {
             continue;
         };
+        let name = row.split_ascii_whitespace().nth(usize::from(!phone)).unwrap_or_default();
+        let audio_event = name.starts_with("AUDIO_") || name.starts_with("CP_AUDIO");
+        if audio_event && name != "AUDIO_STATS" && !first_audio.iter().any(|(key, _)| key == name) {
+            first_audio.push((name.to_owned(), row.clone()));
+        }
+        if name == "AUDIO_START" {
+            audio_start = Some(row);
+            continue;
+        }
         if row.starts_with("CP_SESSION_END recorded=false") {
             before_record += 1;
         } else if row.starts_with("CP_SESSION_END recorded=true video=false") {
@@ -235,7 +259,7 @@ fn summarize(log: &str, phone: bool) -> String {
             (&mut microphone, 3)
         } else if row.contains("ms AA_VOLUME_PRESS ") {
             (&mut volume, 4)
-        } else if (row.contains("ms AUDIO_") && !row.contains("ms AUDIO_START ")) || row.starts_with("CP_AUDIO_") {
+        } else if row.contains("ms AUDIO_") || row.starts_with("CP_AUDIO_") {
             (&mut audio, 6)
         } else if row.contains("_SLOW ") {
             (&mut slow, 4)
@@ -272,7 +296,16 @@ fn summarize(log: &str, phone: bool) -> String {
     if recent.is_empty() {
         out.push_str("No events yet\n");
     }
+    first_audio.retain(|(_, row)| !recent.contains(row));
     for row in recent {
+        let _ = writeln!(out, "{row}");
+    }
+    for (_, row) in first_audio {
+        if audio_start.as_ref() != Some(&row) && !audio.contains(&row) {
+            let _ = writeln!(out, "{row}");
+        }
+    }
+    if let Some(row) = audio_start {
         let _ = writeln!(out, "{row}");
     }
     if inputs > 0 {
@@ -564,6 +597,34 @@ mod tests {
             tx: Some(0),
             details: format!("test-{id}\n"),
         }
+    }
+
+    #[test]
+    fn startup_audio_problems_survive_later_healthy_playback() {
+        let mut log = String::from(
+            "100 AUDIO_START session=1 discarded=0 waited_ms=250 focus_ms=120 timed=1\n\
+             300 AUDIO_PCM_GAP gap_us=200000 max_loop_gap_us=3000 late_us=0 data=PRIVATE\n\
+             375 AUDIO_UNDERFLOW n=1 sent=19 acks=19\n\
+             411 AUDIO_CLOCK_RESYNC late_us=91000\n\
+             501 AUDIO_STOP session=1 reason=focus_lost\n\
+             8000 AUDIO_START session=2 discarded=0 waited_ms=250 focus_ms=0\n",
+        );
+        log.push_str(&"15000 AUDIO_STATS sent=400 underflows=1\n".repeat(80));
+        let aa = summarize(&log, false);
+        assert!(aa.contains("focus_ms=120 discarded=0 timed=1") && aa.contains("session=2"));
+        assert!(aa.contains("max_loop_gap_us=3000 late_us=0"));
+        assert!(aa.contains("375ms AUDIO_UNDERFLOW n=1"));
+        assert!(aa.contains("AUDIO_CLOCK_RESYNC late_us=91000"));
+        assert!(aa.contains("AUDIO_STOP session=1 reason=focus_lost"));
+        assert!(!summarize("37 AUDIO_STOP session=2 reason=PRIVATE", false).contains("PRIVATE"));
+        assert!(!aa.contains("PRIVATE"));
+        assert_eq!(aa.matches("AUDIO_STATS").count(), 6);
+        let cp = summarize(&("CP_AUDIO_TIMING output_ms=75\nCP_AUDIO_PLAYOUT queued_ms=250 jitter_ms=25 secret=PRIVATE\nCP_AUDIO_GAP gaps=1 missing_samples=288\n".to_owned()
+            + &"CP_AUDIO_DROP blocks=16\n".repeat(80)), true);
+        assert!(cp.contains("CP_AUDIO_TIMING output_ms=75"));
+        assert!(cp.contains("missing_samples=288"));
+        assert!(cp.contains("queued_ms=250 jitter_ms=25") && !cp.contains("PRIVATE"));
+        assert_eq!(cp.matches("CP_AUDIO_DROP").count(), 6);
     }
 
     #[test]

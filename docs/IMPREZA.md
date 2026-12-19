@@ -343,11 +343,51 @@ It cannot restore detail already lost in the source track. Some wireless
 phones may still select AAC or fail to play music. Disable the option and
 reconnect if needed. Navigation prompts and calls have separate formats.
 
+### Checking startup cutouts and audio delay
+
+While parked, compare the same downloaded video on direct CarPlay and
+Tarmac. Choose a clip with a visible clap or similar sharp sound. Play it
+on the iPhone soon after a cold boot and repeat once the system settles.
+Keep the phone, app and codec fixed. A second device recording the phone
+screen and the speakers together can measure the offset. Check the first
+cue, a cue after any skip, and another several minutes later. Repeat after
+a pause, a track change, a seek and a call. Listen for a clipped first
+sound and note whether navigation prompts play through to the end.
+
+Use **Diagnostics → Download report** soon after a cutout. Note whether
+the beginning was missing or playback started normally and then went
+silent. Compare these events around that time.
+
+- `CP_AUDIO route=music timed=1` selects the media clock. `requested_ms`
+  is the latency negotiated with the phone. `CP_AUDIO_START` and
+  `CP_AUDIO_PLAYOUT` show queued sample duration at the start signal and
+  first send. `jitter_ms` estimates variation in packet arrival time.
+- `AUDIO_START` records the actual time between the bridge receiving a
+  prepare message and sending audio (`waited_ms`) and time spent waiting
+  for radio permission (`focus_ms`) for timed media.
+- `AUDIO_PCM_GAP` samples delivery gaps. `late_us=0` means the next block
+  still arrived on time. `max_loop_gap_us` shows the longest interval
+  between bridge checks. `AUDIO_UNDERFLOW` means the radio ran out of audio.
+- `CP_AUDIO_REBUFFER` marks a break in the source timeline. An
+  `AUDIO_STOP reason=focus_lost` means the radio withdrew permission.
+  `AUDIO_CLOCK_RESYNC` applies to the legacy raw path.
+- If audio goes silent, check for repeated `CP_AUDIO_DROP` events after
+  `CP_AUDIO_REBUFFER` with `queued_ms` stuck near `requested_ms` plus 500.
+  For persistent lag, check whether `CP_AUDIO_PLAYOUT` shows much more
+  queued audio than the phone requested. Include the report with the
+  approximate time of the skip.
+
+A consistent offset across runs is a candidate for
+[output latency calibration](ARCHITECTURE.md#carplay-media-timing).
+Check whether iOS and the player respond to the reported value before
+using it. An offset that changes after a skip or grows over time needs
+a timing investigation. The report alone cannot measure speaker delay.
+
 In the report, `CP_AUDIO` describes the selected stream. `CP_AUDIO_GAP`
 records holes or overflows in the receiver timeline and `CP_AUDIO_DROP`
-records local queue overflow. These events are sampled at powers of two.
-`AUDIO_STATS discarded` includes blocks received while waiting for the
-radio to grant focus. An `AUDIO_ACK_STALL` indicates that the radio stopped
+records queue overflow or expired blocks. These events are sampled at
+powers of two. `AUDIO_STATS discarded` includes blocks received while
+waiting for the radio to grant focus. An `AUDIO_ACK_STALL` indicates that the radio stopped
 acknowledging audio while its window was full.
 
 ### Keeping the gauges bright with dark dashboard colors

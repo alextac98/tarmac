@@ -3,6 +3,7 @@ use tarmac_config::{self as config, effective_night_mode};
 mod display;
 use display::CarPlayDisplay as _;
 mod maintenance;
+mod pcm;
 mod microphone;
 mod voice;
 mod gps_iap2;
@@ -25,6 +26,7 @@ const PCM_PACKET_BYTES:usize=7680; // 40 ms of 48 kHz stereo PCM16, below aa-pho
 struct CallState { active:bool, generation:u64 }
 type SharedCall=Arc<std::sync::Mutex<CallState>>;
 enum AudioRoute {
+ Media(pcm::Player),
  Standard,
  Call{control:std::os::unix::net::UnixDatagram,state:SharedCall},
  SharedGuidance{state:SharedCall,generation:u64},
@@ -49,6 +51,10 @@ impl catplay_carplay::audio::AudioPlayer for Audio {
  }
  fn on_event(&mut self,event:catplay_carplay::audio::AudioPlayerEvent){
   use catplay_carplay::audio::{AudioPlayerEvent,RingSegment};
+  if let AudioRoute::Media(media)=&self.route {
+   if event==AudioPlayerEvent::Stop {media.stop(&self.socket);}
+   else if event!=AudioPlayerEvent::AddedDataToRing {media.event(event);}
+  }
   match event {
    AudioPlayerEvent::Start | AudioPlayerEvent::Pause | AudioPlayerEvent::Stop | AudioPlayerEvent::Anchor=>{self.last_pcm=None;return;},
    AudioPlayerEvent::AddedDataToRing=>{},
@@ -56,13 +62,26 @@ impl catplay_carplay::audio::AudioPlayer for Audio {
   let mut pcm=std::mem::take(&mut self.pcm_buf);
   pcm.clear();
   let out_frame_bytes=self.out_channels*2;
-  if let Some(ring)=&self.ring {
-   for segment in ring.iter_segments(16384,false){
+  let mut first_frame=0;
+  if let Some(ring)=&mut self.ring {
+   // CatPlay advances this position from RTP timestamps, including missed
+   // frames. It is independent of the time our socket write succeeds.
+   let stat=ring.stat();
+   let mut input_frame=(stat.consumed/self.channels) as u64;
+   first_frame=pcm::output_frame(input_frame,self.rate);
+   // A gap can span the entire ring. Consume its logical length once so
+   // the fresh audio after it is available in this callback.
+   let timed=matches!(self.route,AudioRoute::Media(_));
+   let read=if timed {stat.readable}else{16384};
+   for segment in ring.iter_segments(read,false){
+    input_frame+=(segment.len()/self.channels) as u64;
     let samples=match segment {
      RingSegment::Data(samples)=>samples,
      RingSegment::Gap(count)|RingSegment::Overflow(count)=>{
       // Preserve brief holes in the RTP timeline without accumulating long outages.
-      let frames=(count/self.channels).min(self.rate as usize/20);
+      let missing=count/self.channels;
+      // Never restart playout on synthetic silence after a long break.
+      let frames=if timed&&missing>self.rate as usize/2 {0}else{missing.min(self.rate as usize/20)};
       let silence=if let Some(voice)=&mut self.voice {
        voice.gap(frames)
       }else{
@@ -71,6 +90,14 @@ impl catplay_carplay::audio::AudioPlayer for Audio {
        phase/self.rate as usize
       };
       pcm.resize(pcm.len()+silence*out_frame_bytes,0);
+      if let AudioRoute::Media(media)=&self.route && count/self.channels>frames {
+       // Send at most 50 ms of actual silence. Carry the rest as a jump
+       // in the next block's timestamp instead of compressing the timeline.
+       media.push(first_frame,&pcm);
+       pcm.clear();
+       first_frame=pcm::output_frame(input_frame,self.rate);
+       self.phase=(input_frame*48_000%u64::from(self.rate)) as u32;
+      }
       self.previous=[0;2];
       self.gaps+=1;
       if self.gaps.is_power_of_two(){
@@ -121,6 +148,11 @@ impl catplay_carplay::audio::AudioPlayer for Audio {
      log::warn!("AUDIO_SOURCE_GAP gap_ms={} pcm_bytes={}",gap.as_millis(),pcm.len());
     }
    }
+  }
+  if let AudioRoute::Media(media)=&self.route{
+   media.push(first_frame,&pcm);
+   self.pcm_buf=pcm;
+   return;
   }
   // Drain the ring above even when the media sink is reserved for a call.
   // Serialize fallback sends with call setup so no prompt can be queued
@@ -356,13 +388,30 @@ fn audio_encoding(codec:catplay_carplay::msg::AudioFormat)->(&'static str,u8){
   _ => ("other",0),
  }
 }
-fn configure_audio(info:&mut InfoMessageResponse,pcm_music:bool,pcm_calls:bool){
+// Calibration describes only measured downstream delay. The negotiated
+// RTP latency is already in the playback clock and must not be added again.
+fn media_output_latency()->Option<u64>{
+ let ms=std::env::var("AA_MEDIA_OUTPUT_LATENCY_MS").ok()?.parse::<u64>().ok()?;
+ if ms>1000{return None;}
+ eprintln!("CP_AUDIO_TIMING output_ms={ms}");
+ Some(ms*1000)
+}
+fn configure_audio(info:&mut InfoMessageResponse,pcm_music:bool,pcm_calls:bool,output_latency:Option<u64>){
   use catplay_carplay::msg::{AudioFormat,StreamType,AudioType};
   // MainHighAudio Media is AAC. MainAudio Media already advertises PCM.
   // Keep the music preference independent of voice and guidance.
   if pcm_music {
    info.audio_formats.retain(|f| !(f.stream_type==StreamType::MainHighAudio && f.audio_type==Some(AudioType::Media)));
    info.audio_latencies.retain(|f| !(f.stream_type==Some(StreamType::MainHighAudio) && f.audio_type==Some(AudioType::Media)));
+  }
+  // The iPhone can use the output latency to schedule local video.
+  if let Some(us)=output_latency {
+   for latency in &mut info.audio_latencies {
+    if matches!(latency.stream_type,Some(StreamType::MainAudio|StreamType::MainHighAudio))
+      && latency.audio_type==Some(AudioType::Media) {
+     latency.output_latency_micros=Some(us);
+    }
+   }
   }
   for fmt in &mut info.audio_formats {
    if pcm_calls && fmt.stream_type==StreamType::MainAudio && fmt.audio_type==Some(AudioType::Telephony) {
@@ -642,7 +691,7 @@ impl AirPlayReceiverSink for Receiver {
   let geometry=self.geometry();
   let options=config::options_for(Some(geometry));
   let (w,h)=(geometry.width,geometry.height);
-  configure_audio(info,options.pcm_music && !self.is_airplay,options.pcm_calls && !self.is_airplay);
+  configure_audio(info,options.pcm_music && !self.is_airplay,options.pcm_calls && !self.is_airplay,if self.is_airplay{None}else{media_output_latency()});
   if self.is_airplay {
    let name=format!("{} AirPlay",config::bluetooth_name());
    info.name=name.clone();
@@ -682,10 +731,14 @@ impl AirPlayReceiverSink for Receiver {
  async fn open_microphone(&mut self,_:catplay_carplay::msg::StreamType,_:catplay_carplay::msg::AudioType,_:catplay_carplay::audio::AudioStreamBasicDescription)->RtspResult<catplay_carplay::audio::AudioRecorderBox<i16>>{
   Ok(Box::new(microphone::Microphone::new(&self.socket)?))
  }
- async fn open_audio(&mut self,_:Duration,stream_type:catplay_carplay::msg::StreamType,kind:catplay_carplay::msg::AudioType,codec:catplay_carplay::msg::AudioFormat,format:catplay_carplay::audio::AudioStreamBasicDescription,_:bool)->RtspResult<catplay_carplay::audio::AudioPlayerBox<i16>>{
+ async fn open_audio(&mut self,latency:Duration,stream_type:catplay_carplay::msg::StreamType,kind:catplay_carplay::msg::AudioType,codec:catplay_carplay::msg::AudioFormat,format:catplay_carplay::audio::AudioStreamBasicDescription,_:bool)->RtspResult<catplay_carplay::audio::AudioPlayerBox<i16>>{
   use catplay_carplay::msg::{AudioType,StreamType};
   let call=!self.is_airplay && stream_type==StreamType::MainAudio && kind==AudioType::Telephony;
   let socket=std::os::unix::net::UnixDatagram::unbound().map_err(|_|RtspError::Closed)?;
+  socket.set_nonblocking(true).map_err(|_|RtspError::Closed)?;
+  let media=kind==AudioType::Media && matches!(stream_type,StreamType::MainAudio|StreamType::MainHighAudio);
+  // A distinct socket gives older bridges raw PCM without a capability file.
+  let timed=!self.is_airplay && media && socket.connect(format!("{}.media",self.socket)).is_ok();
   let mut route=AudioRoute::Standard;
   let (out_rate,out_channels)=if !self.is_airplay
    && stream_type==StreamType::AltAudio
@@ -698,14 +751,17 @@ impl AirPlayReceiverSink for Receiver {
    if stream_type==StreamType::AltAudio&&!self.is_airplay {
     route=AudioRoute::SharedGuidance{state:self.call_state.clone(),generation:0};
    }
-   let queue=if call {"call"}else{"audio"};
-   socket.connect(format!("{}.{queue}",self.socket)).map_err(|_|RtspError::Closed)?;
+   if timed {
+    route=AudioRoute::Media(pcm::Player::new(&socket,latency).map_err(|_|RtspError::Closed)?);
+   }else{
+    let queue=if call {"call"}else{"audio"};
+    socket.connect(format!("{}.{queue}",self.socket)).map_err(|_|RtspError::Closed)?;
+   }
    (48000,2)
   };
-  socket.set_nonblocking(true).map_err(|_|RtspError::Closed)?;
   let (encoding,codec_id)=audio_encoding(codec);
   let label=if call {"call"} else if stream_type==StreamType::AltAudio {"alternate"} else if kind==AudioType::Media || stream_type==StreamType::MainHighAudio {"music"} else {"main"};
-  eprintln!("CP_AUDIO route={label} codec={encoding} hz={} channels={} out_hz={out_rate} out_channels={out_channels}",format.sample_rate,format.channels_per_frame);
+  eprintln!("CP_AUDIO route={label} codec={encoding} hz={} channels={} out_hz={out_rate} out_channels={out_channels} requested_ms={} timed={}",format.sample_rate,format.channels_per_frame,latency.as_millis(),u8::from(timed));
   if stream_type!=StreamType::AltAudio {
    // SETUP opens playback before the recorder. The call queue needs its
    // control message before the first microphone or playback packet.
@@ -768,7 +824,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
   let geometry=std::env::var("AA_VIDEO_SOCKET").ok().and_then(|s|display::Geometry::read(&s));
   let options=config::options_for(geometry);
   catplay_carplay::carplay_rx::sink::AirPlayReceiver::setup_audio_defaults(&mut info);
-  configure_audio(&mut info,options.pcm_music,options.pcm_calls);
+  configure_audio(&mut info,options.pcm_music,options.pcm_calls,media_output_latency());
   configure_oem_icon(&mut info,&options);
   if let Ok(socket)=std::env::var("AA_VIDEO_SOCKET"){
    configure_night_mode(&mut info,&options.theme,&socket);
@@ -1065,6 +1121,63 @@ mod audio_gap_tests {
   for suffix in ["audio","call","control"]{std::fs::remove_file(format!("{base}.{suffix}")).unwrap();}
  }
 
+ #[tokio::test]
+ async fn only_carplay_media_uses_the_playout_clock() {
+  use catplay_carplay::{audio::AudioStreamBasicDescription as Pcm,msg::{AudioFormat,AudioType,StreamType}};
+  use tokio::net::UnixDatagram;
+  let base=format!("/tmp/cp-media-test-{}",std::process::id());
+  let raw=UnixDatagram::bind(format!("{base}.audio")).unwrap();
+  let mut rx=Receiver{call_state:Default::default(),projection:display::Projection::default(),session:None,socket:base.clone(),
+   input_task:None,touch_generation:None,handle:None,session_active:false,mfi:None,gps:gps_iap2::GpsHub::new(),is_airplay:false};
+  let stereo=Pcm::fill_pcm(48000,16,16,2,false);
+  let mono=Pcm::fill_pcm(16000,16,16,1,false);
+  let calls=UnixDatagram::bind(format!("{base}.call")).unwrap();
+  let _control=UnixDatagram::bind(format!("{base}.control")).unwrap();
+  let mut media=None;
+  for (stream,kind,codec,format,airplay,timed) in [
+   (StreamType::MainAudio,AudioType::Media,AudioFormat::PCM_48000_STEREO,stereo,false,false),
+   (StreamType::MainAudio,AudioType::Media,AudioFormat::PCM_48000_STEREO,stereo,false,true),
+   (StreamType::MainHighAudio,AudioType::Media,AudioFormat::AAC_LC_48000_STEREO,stereo,false,true),
+   (StreamType::MainAudio,AudioType::Telephony,AudioFormat::PCM_16000_MONO,mono,false,false),
+   (StreamType::MainAudio,AudioType::SpeechRecognition,AudioFormat::PCM_16000_MONO,mono,false,false),
+   (StreamType::AltAudio,AudioType::Default,AudioFormat::PCM_48000_STEREO,stereo,false,false),
+   (StreamType::GeneralAudio,AudioType::Media,AudioFormat::PCM_48000_STEREO,stereo,true,false),
+  ] {
+   rx.is_airplay=airplay;
+   let mut sink=rx.open_audio(Duration::from_millis(32),stream,kind,codec,format,false).await.unwrap();
+   let (mut input,ring)=RingBuffer::<i16>::spsc(1024);
+   sink.init(ring,format).unwrap();
+   input.write(&[1,2,3,4]);
+   sink.on_event(AudioPlayerEvent::AddedDataToRing);
+   let mut packet=[0;256];
+   let peer=if timed{media.as_ref().unwrap()}else if kind==AudioType::Telephony{&calls}else{&raw};
+   let receive=||async {
+    let mut b=[0;256];
+    let n=tokio::time::timeout(Duration::from_secs(1),peer.recv(&mut b)).await.unwrap().unwrap();
+    b[..n].to_vec()
+   };
+   let first=receive().await;
+   if timed {
+    assert_eq!((first[0],first.len()),(0,13));
+    assert!(peer.try_recv(&mut packet).is_err());
+    sink.on_event(AudioPlayerEvent::Start);
+    let data=receive().await;
+    assert_eq!(data[0],1);
+    assert_eq!(data[1..13],first[1..13]);
+    assert_eq!(data[13..],[1,0,2,0,3,0,4,0]);
+    sink.on_event(AudioPlayerEvent::Stop);
+    assert_eq!(receive().await[0],2);
+   }else{
+    assert_eq!(first.len()%4,0);
+   }
+   if media.is_none(){media=Some(UnixDatagram::bind(format!("{base}.media")).unwrap());}
+  }
+  std::fs::remove_file(format!("{base}.call")).unwrap();
+  std::fs::remove_file(format!("{base}.control")).unwrap();
+  std::fs::remove_file(format!("{base}.audio")).unwrap();
+  std::fs::remove_file(format!("{base}.media")).unwrap();
+ }
+
  #[test]
  fn blocked_small_pcm_packets_survive_preroll_and_stay_bounded() {
   let (socket,_peer)=std::os::unix::net::UnixDatagram::pair().unwrap();
@@ -1082,6 +1195,69 @@ mod audio_gap_tests {
   for _ in 0..200 {audio.enqueue(&[42;352*4]);}
   assert!(audio.dropped>0 && audio.pending.len()==16);
   assert!(audio.pending.iter().all(|b|b.len()<=PCM_PACKET_BYTES && b.len()%4==0));
+ }
+
+ #[tokio::test]
+ async fn long_rtp_hole_restarts_at_the_first_real_sample_in_one_callback() {
+  // Cover both a gap that fits in the ring and one split across an
+  // overflow and the ring's gap bitmap. No later callback may be needed.
+  for (capacity,frames) in [(262144,352),(131072,1024)] {
+   let (socket,peer)=std::os::unix::net::UnixDatagram::pair().unwrap();
+   socket.set_nonblocking(true).unwrap();
+   peer.set_nonblocking(true).unwrap();
+   let peer=tokio::net::UnixDatagram::from_std(peer).unwrap();
+   let (mut input,ring)=RingBuffer::<i16>::spsc(capacity);
+   let route=AudioRoute::Media(pcm::Player::new(&socket,Duration::from_millis(250)).unwrap());
+   let mut audio=Audio{socket,ring:Some(ring),rate:48000,channels:2,out_rate:48000,out_channels:2,phase:0,
+    previous:[0,0],voice:None,route,pending:Default::default(),pcm_buf:Vec::new(),dropped:0,gaps:0,last_pcm:None};
+   input.write(&[1;1920]);
+   audio.on_event(AudioPlayerEvent::AddedDataToRing);
+   input.advance_timeline(2*48000*2);
+   input.write(&vec![2;frames*2]);
+   audio.on_event(AudioPlayerEvent::AddedDataToRing);
+   assert_eq!(audio.ring.as_mut().unwrap().stat().readable,0);
+   audio.on_event(AudioPlayerEvent::Start);
+   let mut buf=[0;4096];
+   tokio::time::timeout(Duration::from_secs(1),async {
+    assert_eq!(peer.recv(&mut buf).await.unwrap(),13);
+    assert_eq!(buf[0],0);
+    let n=peer.recv(&mut buf).await.unwrap();
+    assert_eq!(n,13+4*frames.min(960));
+    assert_eq!(buf[0],1);
+    assert!(buf[13..n].chunks_exact(2).all(|v|v==[2,0]));
+   }).await.unwrap();
+  }
+ }
+
+ #[tokio::test]
+ async fn resampling_preserves_the_full_duration_of_a_capped_hole() {
+  let (socket,peer)=std::os::unix::net::UnixDatagram::pair().unwrap();
+  socket.set_nonblocking(true).unwrap();
+  peer.set_nonblocking(true).unwrap();
+  let peer=tokio::net::UnixDatagram::from_std(peer).unwrap();
+  let (mut input,ring)=RingBuffer::<i16>::spsc(16384);
+  let route=AudioRoute::Media(pcm::Player::new(&socket,Duration::from_millis(100)).unwrap());
+  let mut audio=Audio{socket,ring:Some(ring),rate:44100,channels:2,out_rate:48000,out_channels:2,phase:0,
+   previous:[0,0],voice:None,route,pending:Default::default(),pcm_buf:Vec::new(),dropped:0,gaps:0,last_pcm:None};
+  input.write(&[1;882]);
+  audio.on_event(AudioPlayerEvent::AddedDataToRing);
+  input.advance_timeline(8820);
+  input.write(&[2;882]);
+  audio.on_event(AudioPlayerEvent::AddedDataToRing);
+  audio.on_event(AudioPlayerEvent::Start);
+  let mut buf=[0;4096];
+  tokio::time::timeout(Duration::from_secs(2),async {
+   assert_eq!(peer.recv(&mut buf).await.unwrap(),13);
+   let first=u64::from_be_bytes(buf[5..13].try_into().unwrap());
+   // Emit only 50 ms of silence, but timestamp the next real block
+   // at 110 ms, after all 100 ms of missing input.
+   for (offset,frames) in [(0,480),(10,960),(30,960),(50,480),(110,480)] {
+    let n=peer.recv(&mut buf).await.unwrap();
+    assert_eq!(n,13+4*frames);
+    assert_eq!(u64::from_be_bytes(buf[5..13].try_into().unwrap()),first+offset*1000);
+    assert_eq!(buf[13..n].iter().all(|&b|b==0),offset>0&&offset<110);
+   }
+  }).await.unwrap();
  }
 
  #[test]
