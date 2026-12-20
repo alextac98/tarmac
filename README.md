@@ -11,7 +11,25 @@ targets the US 2024 Subaru Impreza RS with the 11.6-inch portrait display.
 
 *Headless 800 × 480 preview with sample data. The car applies its own display margins.*
 
+## Install on a microSD card
+
+[Flash the image for your board](docs/SD_CARDS.md) directly with Raspberry
+Pi Imager. On first boot Tarmac creates a 10-character Wi-Fi password.
+Scan the QR under **Settings → Phone → Settings on your phone**, or read
+`TARMAC-WIFI.txt` on the boot volume and delete the note. To choose your
+own password, put `wifi-pass.txt` there before boot. The car display and
+CarPlay require [separate projection credentials](docs/SD_CARDS.md#enable-projection).
+
+**The first SD release is pending.** Version 0.1.0 ships as source only.
+For now, use the [local build instructions](os/README.md) or see the
+[factory release process](docs/RELEASING.md#factory-sd-releases).
+Use a spare card. Flashing replaces existing data.
+
 ## Development status
+
+An [experimental Radxa ZERO 3W image](os/board/radxa-zero3w/README.md)
+adds a 5 GHz phone hotspot and a 2.4 GHz Wi-Fi client for bench testing.
+The Raspberry Pi Zero 2 W remains the default.
 
 - **Dashboard** — English controls and US units, with a responsive layout for
   narrow viewports. Tests render at 800 × 480, 1280 × 720 and 1920 × 1080,
@@ -51,7 +69,8 @@ across reboots for up to a year. To remove access, choose **Phone access → For
 This leaves Wi-Fi and CarPlay pairing intact.
 
 If the car screen is unavailable, choose **Phone access → Trust this phone → Use the
-owner code instead** on the phone. Enter the code from card preparation.
+owner code instead** on the phone. Enter the code you supplied in `owner-code.txt`.
+You can [set a recovery code](docs/SD_CARDS.md#join-the-hotspot) at any time.
 This temporary session lasts 30 minutes or until reboot.
 
 ### Using the dashboard
@@ -172,8 +191,11 @@ open **Troubleshooting**. Keep Android Auto open.
   volume. Check **Phone audio** and restore Automatic if playback stutters.
 
 **Prepare for updates.** In **Settings → Device → Maintenance Wi-Fi**, add,
-replace or forget a trusted 2.4 GHz WPA2 network. The Pi uses that network
-only during maintenance. CarPlay keeps its own hotspot. On older OS images
+replace or forget a trusted 2.4 GHz WPA2 network. On the Radxa ZERO 3W,
+tap a nearby network, enter its password and choose **Test & save**.
+Tarmac checks the connection, saves it on success and disconnects.
+The phone hotspot stays up. **Enter manually** saves a network for later.
+On the Pi, Tarmac connects only during maintenance. On older OS images
 without this menu, use a trusted browser to set up the network.
 
 If call quality is poor, [check the call format and volume controls](docs/IMPREZA.md#checking-call-audio-and-volume)

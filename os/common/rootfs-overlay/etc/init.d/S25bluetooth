@@ -16,14 +16,30 @@ start() {
  if [ ! -d /sys/class/bluetooth/hci0 ]; then board_attach; fi
 
  hciconfig hci0 up 2>/dev/null || true
- /usr/sbin/carfluxoid-supervise start bluetoothd 1 -- /usr/libexec/bluetooth/bluetoothd -n --experimental
+ /usr/sbin/carfluxoid-supervise start bluetoothd 1 -- /etc/init.d/S25bluetooth daemon
+}
+
+daemon() {
+ # With DiscoverableTimeout=0 BlueZ restores discovery before the agent
+ # and iAP2 profile exist. Clear only that flag, including on daemon restarts.
+ for file in /data/bluetooth/??:??:??:??:??:??/settings; do
+  [ -f "$file" ] && [ ! -L "$file" ] || continue
+  if grep -qx 'Discoverable=true' "$file"; then
+   sed -i 's/^Discoverable=true$/Discoverable=false/' "$file"
+  fi
+ done
+ exec /usr/libexec/bluetooth/bluetoothd -n --experimental
 }
 
 stop() {
  /usr/sbin/carfluxoid-supervise stop bluetoothd
+ if [ -f /run/carfluxoid-svc/btattach.sup.pid ]; then
+  /usr/sbin/carfluxoid-supervise stop btattach
+ fi
 }
 
 case "${1:-start}" in
+ daemon) daemon ;;
  start) start ;;
  stop) stop ;;
  restart) stop; start ;;

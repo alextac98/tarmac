@@ -16,6 +16,10 @@ for key,value in {'usb_online':'Y','accessory_active':'Y','aoa_completed':'6','a
  Path(bridge_folder,key).write_text(value+'\n')
 Path(bridge_folder,'carfluxoid-aa.log').write_text('MTP_READY: PRIVATE\nMTP_CLOSED: disconnect\nMTP_READY: PRIVATE\nMTP_SWITCHED_TO_ACCESSORY: USB endpoints ready\n')
 Path(bridge_folder,'carfluxoid-radio.log').write_text('AIRPLAY_READY mac=02:11:22:33:44:55\nCP_RECORD waiting for screen\nCP_RTSP_END reason=closed\nCP_SESSION_END recorded=true video=false view=true record_ms=527\n')
+with Path(bridge_folder,'carfluxoid-radio.log').open('a') as radio:
+ radio.write('BT_PAIR_REQUEST passkey=PRIVATE\nBT_IAP2_CONNECTED peer=PRIVATE\nBT_WIFI_REQUEST\nBT_WIFI_REPLY_QUEUED password=PRIVATE\n')
+Path(bridge_folder,'bluetoothd.log').write_text('bluetoothd[65]: BT_LINK CONNECTED\n'*20 +
+ 'bluetoothd[65]: BT_LINK AUTH_FAILED 0x05\nbluetoothd[65]: BT_LINK CONNECTED PRIVATE\n')
 p=subprocess.Popen(shlex.split(os.environ.get('AA_WEB_TEST_COMMAND','/build/aa/web-server-test')),env=web_env,stderr=subprocess.DEVNULL)
 def req(method,path,body=None,headers={}):
  c=http.client.HTTPConnection('127.0.0.1',80,timeout=3);c.request(method,path,body,headers);r=c.getresponse();data=r.read();status=r.status;c.close();return status,data
@@ -396,6 +400,8 @@ try:
  assert b'No Android Auto bulk traffic' in report and b'aoa_completed=6' in report
  assert b'MTP_READY -> MTP_CLOSED -> MTP_READY -> MTP_SWITCHED_TO_ACCESSORY' in report
  assert b'CP_RTSP_END reason=closed' in report and b'record_ms=527' in report
+ assert b'BT_PAIR_REQUEST -> BT_IAP2_CONNECTED -> BT_WIFI_REQUEST -> BT_WIFI_REPLY_QUEUED' in report
+ assert b'Bluetooth Classic (BlueZ): '+b'CONNECTED -> '*11+b'AUTH_FAILED 0x05\n' in report
  Path(bridge_folder,'rx_bytes').write_text('1248\n')
  Path(bridge_folder,'session.log').write_text('1 TLS_OK\n2 SERVICES bt=PRIVATE\n3 AA_TOUCH_DISPLAY input=800x450 canvas=1920x1080\n')
  report=connection()

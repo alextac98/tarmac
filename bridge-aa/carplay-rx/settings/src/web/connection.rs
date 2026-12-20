@@ -202,8 +202,72 @@ fn phone_rate(row: &str) -> Option<f64> {
     Some(f64::from(count("phone=")?) * 1000.0 / f64::from(ms))
 }
 
+// Keep a separate, bounded setup trace. Do not copy log arguments, even
+// when a future build adds a device name or a pairing code to a line.
+fn setup_event(line: &str) -> Option<&str> {
+    let event = line.split_ascii_whitespace().next()?;
+    matches!(
+        event,
+        "BT_HOTSPOT_UNAVAILABLE" | "BT_HOTSPOT_READY"
+        | "BT_AGENT_READY" | "BT_AGENT_FAILED" | "BT_AGENT_RELEASED"
+        | "BT_IAP2_REGISTER_FAILED" | "BT_IAP2_READY" | "BT_IAP2_RELEASED"
+        | "BT_ADVERTISEMENT_DEGRADED" | "BT_DISCOVERABLE" | "BT_DISCOVERY_FAILED"
+        | "BT_HIDDEN" | "BT_HIDE_FAILED" | "BT_PAIR_REQUEST" | "BT_PAIR_ACCEPTED"
+        | "BT_PAIR_REJECTED" | "BT_LEGACY_PAIR_REJECTED" | "BT_PAIR_CANCELLED"
+        | "BT_PAIR_TIMEOUT" | "BT_PAIRED" | "BT_TRUSTED" | "BT_TRUST_FAILED"
+        | "BT_RECONNECT_OK" | "BT_RECONNECT_SKIPPED" | "BT_RECONNECT_FAILED"
+        | "BT_IAP2_CONNECTED" | "BT_IAP2_SOCKET_FAILED" | "BT_IAP2_CLOSED"
+        | "BT_AUTH_OK" | "BT_AUTH_FAILED" | "BT_IDENTIFIED" | "BT_IDENTIFICATION_FAILED"
+        | "BT_WIFI_REQUEST" | "BT_WIFI_REPLY_QUEUED" | "BT_WIFI_REPLY_FAILED"
+    ).then_some(event)
+}
+
+// BlueZ can observe a failed Classic link before a pairing agent is called.
+// Keep its Linux management status bytes separate from the receiver trace.
+fn link_event(line: &str) -> Option<&str> {
+    let (pid, event) = line.strip_prefix("bluetoothd[")?.split_once("]: BT_LINK ")?;
+    pid.parse::<u32>().ok()?;
+    if event == "CONNECTED" {
+        return Some(event);
+    }
+    let (name, code) = event.split_once(" 0x")?;
+    (matches!(name, "CONNECT_FAILED" | "AUTH_FAILED" | "DISCONNECTED")
+        && code.len() == 2 && code.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then_some(event)
+}
+
+// Leases can outlive a device. Count only entries matching a current AP
+// station, and never persist either source or attribute a lease to a phone.
+fn hotspot_counts(stations: &str, leases: &str) -> (usize, usize) {
+    let mut associated = 0;
+    let mut with_lease = 0;
+    for addr in stations.lines().filter_map(|line| {
+        line.strip_prefix("Station ")?.split_ascii_whitespace().next()
+    }) {
+        associated += 1;
+        if leases.lines().any(|line| {
+            line.split_ascii_whitespace().nth(1).is_some_and(|mac| mac.eq_ignore_ascii_case(addr))
+        }) {
+            with_lease += 1;
+        }
+    }
+    (associated, with_lease)
+}
+
+fn hotspot() -> Option<(usize, usize)> {
+    if !Path::new("/run/hostapd.pid").exists() {
+        return None;
+    }
+    let leases = read_tail("/run/dnsmasq.leases", 32 * 1024)?;
+    let stations = std::process::Command::new("timeout")
+        .args(["1", "/usr/sbin/iw", "dev", "wlan0", "station", "dump"])
+        .output().ok()?;
+    stations.status.success().then(|| hotspot_counts(&String::from_utf8_lossy(&stations.stdout), &leases))
+}
+
 fn summarize(log: &str, phone: bool) -> String {
     let mut recent = std::collections::VecDeque::new();
+    let mut setup = std::collections::VecDeque::new();
     // A burst of taps or a long animation must not erase setup and Home
     // transitions. Keep separate bounded samples, with session timestamps.
     let mut touches = std::collections::VecDeque::new();
@@ -226,6 +290,13 @@ fn summarize(log: &str, phone: bool) -> String {
     let mut before_video = 0;
     let mut configs = 0;
     for line in log.lines() {
+        if phone && let Some(step) = setup_event(line) {
+            if setup.len() == 24 {
+                setup.pop_front();
+            }
+            setup.push_back(step);
+            continue;
+        }
         if !phone
             && line
                 .split_once(' ')
@@ -293,7 +364,10 @@ fn summarize(log: &str, phone: bool) -> String {
     } else {
         format!("Android Auto (ms from session start, recent codec configurations={configs})\n")
     };
-    if recent.is_empty() {
+    if !setup.is_empty() {
+        let _ = writeln!(out, "Bluetooth setup: {}", setup.make_contiguous().join(" -> "));
+    }
+    if recent.is_empty() && setup.is_empty() {
         out.push_str("No events yet\n");
     }
     first_audio.retain(|(_, row)| !recent.contains(row));
@@ -449,6 +523,16 @@ fn capture() -> Snapshot {
         steps.reverse();
         let _ = writeln!(details, "Recent USB discovery: {}", steps.join(" -> "));
     }
+    if let Some((associated, leased)) = hotspot() {
+        let _ = writeln!(details, "Hotspot stations={associated} with_dhcp_lease={leased}");
+    }
+    if let Some(log) = read_tail(logs.join("bluetoothd.log"), 32 * 1024) {
+        let mut links = log.lines().rev().filter_map(link_event).take(12).collect::<Vec<_>>();
+        if !links.is_empty() {
+            links.reverse();
+            let _ = writeln!(details, "Bluetooth Classic (BlueZ): {}", links.join(" -> "));
+        }
+    }
     let radio = read_tail(logs.join("carfluxoid-radio.log"), 128 * 1024).unwrap_or_default();
     details.push_str(&summarize(&aa, false));
     details.push_str(&summarize(&radio, true));
@@ -588,6 +672,38 @@ pub(super) fn report() -> String {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn bluez_link_status_only_accepts_known_events_and_single_bytes() {
+        for s in ["CONNECTED", "CONNECT_FAILED 0x04", "AUTH_FAILED 0x0a", "DISCONNECTED 0x03"] {
+            assert_eq!(link_event(&format!("bluetoothd[321]: BT_LINK {s}")), Some(s));
+        }
+        for s in ["CONNECTED PRIVATE", "AUTH_FAILED 0x012345", "AUTH_FAILED 0xzz",
+                  "DISCONNECTED 0x01 PRIVATE", "PRIVATE 0xff"] {
+            assert_eq!(link_event(&format!("bluetoothd[321]: BT_LINK {s}")), None);
+        }
+        assert!(link_event("another[123]: BT_LINK CONNECTED").is_none());
+    }
+
+    #[test]
+    fn setup_trace_is_bounded_and_never_copies_pairing_data() {
+        let mut log = "BT_PAIR_CANCELLED\n".repeat(100);
+        log.push_str("BT_PAIR_REQUEST passkey=123456\nBT_PRIVATE addr=PRIVATE\nBT_IAP2_CONNECTED peer=PRIVATE\nBT_WIFI_REPLY_QUEUED ssid=PRIVATE\n");
+        log.push_str(&"CP_RECORD\n".repeat(60));
+        let report = summarize(&log, true);
+        assert!(report.contains("BT_PAIR_REQUEST -> BT_IAP2_CONNECTED -> BT_WIFI_REPLY_QUEUED"));
+        assert_eq!(report.matches("BT_PAIR_CANCELLED").count(), 21);
+        assert!(!report.contains("PRIVATE") && !report.contains("123456"));
+        assert!(!summarize(&log, false).contains("BT_PAIR_REQUEST"));
+    }
+
+    #[test]
+    fn offline_leases_are_not_counted_as_connected_phones() {
+        let stations = "Station 02:00:00:00:00:aa (on wlan0)\n\tsignal: -55\nStation 02:00:00:00:00:bb (on wlan0)\n";
+        let leases = "0 02:00:00:00:00:AA 172.31.0.10 Name *\n0 02:00:00:00:00:cc 172.31.0.12 Other *\n";
+        assert_eq!(hotspot_counts(stations, leases), (2, 1));
+        assert_eq!(hotspot_counts("", leases), (0, 0));
+    }
 
     fn sample(id: u8, uptime: u64) -> Snapshot {
         Snapshot {

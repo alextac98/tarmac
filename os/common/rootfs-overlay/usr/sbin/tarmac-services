@@ -4,11 +4,13 @@
 # belongs to this helper until both the AP and app services have been restored.
 set -eu
 umask 077
+. /etc/tarmac-board
 run=/run/tarmac
 svc=/run/carfluxoid-svc
 socket=/run/carfluxoid/video.sock
 init=/etc/init.d
 station=/data/tarmac/station.conf
+freqs="2412 2417 2422 2427 2432 2437 2442 2447 2452 2457 2462"
 
 fail() { echo "Tarmac: $1" >&2; exit 1; }
 uptime_s() { cut -d. -f1 /proc/uptime; }
@@ -32,8 +34,7 @@ provisioned() {
  [ -s /data/identity/certificate.p7b ] && [ -s /data/identity/identity.pk8 ]
 }
 
-idle() {
- usb_idle || return 1
+radio_idle() {
  [ ! -e "$socket.touch" ] && [ ! -e "$socket.airplay" ] || return 1
  if provisioned; then
   check_app radio catplay-aa-rx &&
@@ -43,12 +44,20 @@ idle() {
  fi
 }
 
+idle() {
+ usb_idle && radio_idle
+}
+
 ap_ready() {
  for service in hostapd dnsmasq; do
   pid=$(cat "/run/$service.pid" 2>/dev/null) || return 1
   [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "$service" ] || return 1
  done
- iw dev wlan0 info | grep -q 'type AP' &&
+ info=$(iw dev wlan0 info) || return 1
+ if [ "$station_device" = sta0 ]; then
+  printf '%s\n' "$info" | grep -q 'channel 36 (5180 MHz)' || return 1
+ fi
+ printf '%s\n' "$info" | grep -q 'type AP' &&
   ip -4 addr show dev wlan0 | grep -q 'inet 172\.31\.0\.2/24 '
 }
 
@@ -97,7 +106,8 @@ watch() {
 }
 
 enter() {
- [ -f "$run/maintenance" ] && [ ! -e "$run/entered" ] || fail 'Maintenance is not exclusive'
+ [ -f "$run/maintenance" ] && [ ! -e "$run/entered" ] && [ ! -e "$run/wifi-setup" ] ||
+  fail 'Maintenance is not exclusive'
  idle || fail 'Projection is active or its state is unknown'
  ap_ready || fail 'Hotspot is not healthy'
  rm -f "$run/watch.pid"
@@ -117,6 +127,21 @@ online() {
  [ -s "$run/entered" ] && [ ! -e "$run/station" ] && [ -s "$station" ] || fail 'No maintenance network configured'
  require_watchdog
  usb_idle || fail 'Disconnect USB data'
+ connect_station
+ station_lease
+}
+
+station_lease() {
+ udhcpc -f -n -q -i "$station_device" -t 4 -T 2 -s /usr/sbin/tarmac-lease >/dev/null 2>&1
+ [ -s /run/resolv.conf ] || fail 'Incomplete station lease'
+ ip -4 route show default dev "$station_device" | grep -q '^default via '
+}
+
+connect_station() {
+ if [ "$station_device" = sta0 ]; then
+  ap_ready || fail '5 GHz hotspot unavailable'
+  [ ! -d /sys/class/net/sta0 ] || fail 'Station interface already in use'
+ fi
  uptime_s > "$run/station"
  # No client mode without the filter. Even an AP address reused on the
  # upstream network must not expose the HTTPS or SSH endpoints.
@@ -124,47 +149,76 @@ online() {
   rm -f "$run/station"
   fail 'Cannot install station isolation'
  fi
- "$init/S50ssh" stop
- "$init/S30wifi" stop
- ip link set wlan0 down
- ip address flush dev wlan0
- sysctl -qw net.ipv4.ip_forward=0 net.ipv6.conf.all.forwarding=0 net.ipv6.conf.wlan0.disable_ipv6=1
- iw reg set US
- iw dev wlan0 set type managed
- ip link set wlan0 up
- wpa_supplicant -B -P "$run/wpa.pid" -i wlan0 -D nl80211 -c "$station" >/dev/null 2>&1
+ config=$station
+ if [ "$station_device" = sta0 ]; then
+  iw dev wlan0 interface add sta0 type managed || fail 'Cannot add concurrent client'
+  # Restrict scans and associations even when both bands use the same SSID.
+  config=$run/sta0.conf
+  {
+   echo "freq_list=$freqs"
+   cat "$station"
+  } > "$config"
+ else
+  "$init/S50ssh" stop
+  "$init/S30wifi" stop
+  ip link set wlan0 down
+  ip address flush dev wlan0
+  iw reg set US
+  iw dev wlan0 set type managed
+ fi
+ sysctl -qw net.ipv4.ip_forward=0 net.ipv6.conf.all.forwarding=0 "net.ipv6.conf.$station_device.disable_ipv6=1"
+ ip link set "$station_device" up
+ wpa_supplicant -B -P "$run/wpa.pid" -i "$station_device" -D nl80211 -c "$config" >/dev/null 2>&1
+ if [ "${1:-}" = wifi-test ]; then echo associating > "$run/wifi-stage"; fi
  i=0
- until wpa_cli -i wlan0 status 2>/dev/null | grep -q '^wpa_state=COMPLETED$'; do
+ until wpa_cli -i "$station_device" status 2>/dev/null | grep -q '^wpa_state=COMPLETED$'; do
   [ "$i" -lt 18 ] || fail 'Station association timed out'
   sleep 1
   i=$((i + 1))
  done
+ if [ "$station_device" = sta0 ]; then
+  check_bands
+ fi
+ # Only a fresh lease from tarmac-lease can mark this connection ready.
  rm -f /run/resolv.conf
- # The DHCP hook whitelists only IPv4 addressing, one route and DNS. A
- # short-lived client avoids background DHCP renewals after the AP returns.
- udhcpc -f -n -q -i wlan0 -t 4 -T 2 -s /usr/sbin/tarmac-lease >/dev/null 2>&1
- [ -s /run/resolv.conf ] || fail 'Incomplete station lease'
- ip -4 route show default dev wlan0 | grep -q '^default via '
+}
+
+check_bands() {
+ iw dev sta0 link | grep -Eq 'freq: 24[0-9][0-9]([.]0+)?$' || fail 'Client is not connected on 2.4 GHz'
+ ap_ready || fail 'Concurrent Wi-Fi disrupted the 5 GHz hotspot'
 }
 
 offline() {
  if [ -e "$run/station" ]; then
   # Never remove the station filter while the client can still associate.
   if pidof wpa_supplicant >/dev/null; then
-   wpa_cli -i wlan0 terminate >/dev/null 2>&1 || true
+   wpa_cli -i "$station_device" terminate >/dev/null 2>&1 || true
    i=0
    while pidof wpa_supplicant >/dev/null; do
-    [ "$i" -lt 30 ] || fail 'Station did not stop'
+    if [ "$i" -ge 30 ]; then
+     # A stuck supplicant must not keep its lease. Remove only the
+     # temporary client and retain the filter and marker until recovery.
+     if [ "$station_device" = sta0 ] && [ -d /sys/class/net/sta0 ]; then
+      ip link set sta0 down || true
+      iw dev sta0 del || true
+      rm -f /run/resolv.conf
+     fi
+     fail 'Station did not stop'
+    fi
     sleep 0.1
     i=$((i + 1))
    done
   fi
-  rm -f "$run/wpa.pid" /run/resolv.conf /run/resolv.conf.new
-  "$init/S30wifi" stop
-  ip link set wlan0 down
-  ip -4 route flush dev wlan0
-  ip address flush dev wlan0
-  sysctl -qw net.ipv6.conf.wlan0.disable_ipv6=0
+  rm -f "$run/wpa.pid" "$run/sta0.conf" /run/resolv.conf /run/resolv.conf.new
+  if [ "$station_device" = sta0 ]; then
+   if [ -d /sys/class/net/sta0 ]; then iw dev sta0 del; fi
+  else
+   "$init/S30wifi" stop
+   ip link set wlan0 down
+   ip -4 route flush dev wlan0
+   ip address flush dev wlan0
+   sysctl -qw net.ipv6.conf.wlan0.disable_ipv6=0
+  fi
   tables=$(nft list tables)
   if printf '%s\n' "$tables" | grep -qx 'table inet tarmac_station'; then
    nft delete table inet tarmac_station
@@ -176,6 +230,85 @@ offline() {
   "$init/S50ssh" restart
  fi
  ap_ready || fail 'Hotspot did not recover'
+}
+
+# The supervisor owns maintenance.lock for the entire scan or test. Never
+# switch wlan0 out of AP mode. The test candidate is private and temporary.
+wifi_cleanup() {
+ [ -e "$run/wifi-setup" ] || return 0
+ if [ "$(cat "$run/wifi-setup")" = wifi-scan ] && [ -d /sys/class/net/sta0 ]; then
+  iw dev sta0 del
+ fi
+ offline 8>&-
+ rm -f "$run/wifi-setup" "$run/wifi-test.conf"
+}
+
+wifi_setup() {
+ [ "$station_device" = sta0 ] || fail 'Concurrent Wi-Fi unavailable on this board'
+ [ ! -e "$run/maintenance" ] && [ ! -e "$run/entered" ] && [ ! -e "$run/station" ] &&
+  [ ! -e "$run/wifi-setup" ] &&
+  [ ! -d /sys/class/net/sta0 ] || fail 'Station interface busy'
+ ap_ready || fail '5 GHz hotspot unavailable'
+ trap 'exit 1' HUP INT TERM
+ echo "$1" > "$run/wifi-setup"
+ trap wifi_cleanup EXIT
+ # The receiver withdraws idle before checking wifi-setup. A parked
+ # dashboard may still have USB attached when there is no projection.
+ radio_idle || fail 'End wireless projection before Wi-Fi setup'
+ if [ "$1" = wifi-scan ]; then
+  iw dev wlan0 interface add sta0 type managed
+  ip link set sta0 up
+  timeout 12 iw dev sta0 scan freq $freqs > "$run/wifi-scan"
+  ap_ready
+ else
+  station=$run/wifi-test.conf
+  [ -s "$station" ] || fail 'Missing test network'
+  connect_station wifi-test 8>&-
+  echo dhcp > "$run/wifi-stage"
+  station_lease 8>&-
+  check_bands
+  echo connected > "$run/wifi-stage"
+  # Leave time for both displays to report the live link.
+  sleep 4
+  check_bands
+  echo closing > "$run/wifi-stage"
+ fi
+ trap - EXIT
+ wifi_cleanup
+}
+
+# Foreground bench session. Hold both locks so neither an update nor an
+# AP restart can race this test. Leave the receiver and USB bridge running.
+dual_wifi() {
+ [ "$station_device" = sta0 ] || fail 'Concurrent Wi-Fi unavailable on this board'
+ exec 9>>"$run/maintenance.lock"
+ flock -n 9 || fail 'Maintenance is busy'
+ [ ! -e "$run/maintenance" ] && [ ! -e "$run/entered" ] && [ ! -e "$run/station" ] &&
+  [ ! -e "$run/wifi-setup" ] ||
+  fail 'Unfinished maintenance session'
+ [ -s "$station" ] || fail 'Save Maintenance Wi-Fi first'
+ trap 'exit 1' HUP INT TERM
+ trap 'offline 8>&- 9>&-' EXIT
+ connect_station 8>&- 9>&-
+ echo '5 GHz hotspot and 2.4 GHz station associated. Requesting DHCP. Press Ctrl-C to disconnect.'
+ udhcpc -f -n -i sta0 -t 4 -T 2 -s /usr/sbin/tarmac-lease 8>&- 9>&- &
+ dhcp=$!
+ trap 'kill "$dhcp" 2>/dev/null || true; wait "$dhcp" || true; offline 8>&- 9>&-' EXIT
+ tries=0
+ until [ -s /run/resolv.conf ]; do
+  kill -0 "$dhcp" 2>/dev/null || fail 'DHCP stopped'
+  [ "$tries" -lt 6 ] || fail 'Client lease unavailable'
+  sleep 2
+  check_bands
+  tries=$((tries + 1))
+ done
+ echo 'Client lease active. Hotspot remains on channel 36.'
+ while kill -0 "$dhcp" 2>/dev/null; do
+  sleep 2
+  check_bands
+  [ -s /run/resolv.conf ] || fail 'Client lease lost'
+ done
+ fail 'DHCP stopped'
 }
 
 stop_apps() {
@@ -231,11 +364,17 @@ leave() {
 }
 
 if [ "${1:-}" = watch ]; then watch "$2"; exit 0; fi
+# Read-only check. The radio can start while the supervisor still holds
+# the action lock, including when restoring the AP after maintenance.
+if [ "${1:-}" = ap-ready ]; then ap_ready; exit; fi
 # Serialize a restarting supervisor with an orphaned command. Only this
 # shell holds the lock; it must not leak into long-lived background services.
 exec 8>>"$run/action.lock"
 flock -n 8 || fail 'Previous action still running'
 case "${1:-}" in
+ wifi-scan|wifi-test) wifi_setup "$1" ;;
+ wifi-cleanup) wifi_cleanup ;;
+ dual-wifi) dual_wifi ;;
  enter) enter 8>&- ;;
  online) online 8>&- ;;
  offline) offline 8>&- ;;

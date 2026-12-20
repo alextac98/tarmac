@@ -1,0 +1,23 @@
+# The client and phone share a PHY but never a network. Keep the AP's
+# existing services and local protocol traffic confined to wlan0.
+table inet tarmac_station {
+ chain input {
+  type filter hook input priority filter; policy drop;
+  iifname { "lo", "wlan0" } accept
+  iifname "sta0" ip daddr 172.31.0.0/24 drop
+  iifname "sta0" meta nfproto ipv4 udp sport 67 udp dport 68 accept
+  iifname "sta0" ct direction reply ct state established udp sport 53 accept
+  iifname "sta0" ct direction reply ct state established tcp sport { 53, 443 } accept
+ }
+ chain output {
+  type filter hook output priority filter; policy drop;
+  oifname { "lo", "wlan0" } accept
+  oifname "sta0" ip saddr 172.31.0.0/24 drop
+  oifname "sta0" meta nfproto ipv4 udp sport 68 udp dport 67 accept
+  oifname "sta0" meta nfproto ipv4 udp dport 53 accept
+  oifname "sta0" meta nfproto ipv4 tcp dport { 53, 443 } accept
+ }
+ chain forward {
+  type filter hook forward priority filter; policy drop;
+ }
+}

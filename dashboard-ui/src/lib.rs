@@ -175,11 +175,33 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
 
     ui.set_edit_target(ctrl.edit_target.clone().into());
     ui.set_preview(ctrl.dry_run);
-    ui.set_station_available(ctrl.station_saved.is_some());
-    ui.set_station_saved(ctrl.station_saved.unwrap_or(false));
+    ui.set_station_available(ctrl.station.is_some());
+    if matches!(ctrl.active_page.as_str(), "station" | "system") {
+        let s = ctrl.station.as_ref();
+        ui.set_station_saved(s.is_some_and(|s| s.configured));
+        ui.set_station_concurrent(s.is_some_and(|s| s.concurrent));
+        ui.set_station_busy(s.is_none_or(|s| s.busy()));
+        ui.set_station_name(s.and_then(|s| s.saved.as_deref()).unwrap_or("Saved network").into());
+        ui.set_station_testing(s.and_then(|s| s.testing.as_deref()).unwrap_or("").into());
+        ui.set_station_scan_state(s.map_or("", |s| s.scan.as_str()).into());
+        ui.set_station_failed(s.is_none_or(|s| s.test.ends_with("failed")));
+        ui.set_station_status(s.map_or("Wi-Fi settings unavailable", |s| s.status()).into());
+        let rows = s.into_iter().flat_map(|s| &s.networks).map(|ap| NetworkRow {
+            ssid: ap.ssid.as_str().into(),
+            bars: match ap.signal { -55.. => 4, -65.. => 3, -75.. => 2, _ => 1 },
+        }).collect::<Vec<_>>();
+        ui.set_nearby(slint::ModelRc::new(slint::VecModel::from(rows)));
+    } else if ctrl.edit_target == "password" {
+        ui.set_station_name(ctrl.station_ssid.as_str().into());
+    }
     ui.set_symbols(ctrl.symbols);
+    ui.set_caps_lock(ctrl.caps_lock);
+    ui.set_test_on_save(ctrl.test_on_save);
+    ui.set_draft_count(ctrl.draft.chars().count() as i32);
+    // Encoded menu frames can outlive the display connection. Never give
+    // the renderer plaintext passwords, even for a single frame.
     ui.set_draft(if ctrl.edit_target == "password" {
-        "*".repeat(ctrl.draft.len())
+        "●".repeat(ctrl.draft.len())
     } else {
         ctrl.draft.clone()
     }.into());
@@ -417,6 +439,9 @@ fn wire_callbacks(
                 if opens_section {
                     ui.set_settings_y(0.);
                 }
+                if page == "station" {
+                    ui.set_station_y(0.);
+                }
                 cancel_pairing(&ui, &mut c);
                 ui.set_trust_notice("".into());
                 ui.set_phones_forgotten(false);
@@ -609,6 +634,18 @@ fn wire_callbacks(
     }
     {
         let change = change.clone();
+        ui.on_station_scan(move || change(&|c| c.station_action(b'A')));
+    }
+    {
+        let change = change.clone();
+        ui.on_station_test(move || change(&|c| c.station_action(b'T')));
+    }
+    {
+        let change = change.clone();
+        ui.on_station_select(move |name| change(&|c| c.select_station(name.as_str())));
+    }
+    {
+        let change = change.clone();
         ui.on_key_symbols(move || change(&|c| c.symbols = !c.symbols));
     }
     {
@@ -660,6 +697,8 @@ fn wire_callbacks(
             let limit = if c.edit_target == "password" { 63 } else { 32 };
             if c.draft.chars().count() < limit {
                 c.draft.push_str(ch.as_str());
+                c.shift = c.caps_lock;
+                c.last_shift = None;
             }
             refresh(&c, false);
             *dirty.borrow_mut() = true;
@@ -671,7 +710,9 @@ fn wire_callbacks(
         let refresh = refresh.clone();
         ui.on_key_shift(move || {
             let mut c = ctrl.borrow_mut();
-            c.shift = !c.shift;
+            c.caps_lock = c.shift && c.last_shift.is_some_and(|t| t.elapsed() < Duration::from_millis(500));
+            c.shift = c.caps_lock || !c.shift;
+            c.last_shift = (c.shift && !c.caps_lock).then(Instant::now);
             refresh(&c, false);
             *dirty.borrow_mut() = true;
         });
@@ -704,18 +745,6 @@ fn wire_callbacks(
         let ctrl = ctrl.clone();
         let dirty = dirty.clone();
         let refresh = refresh.clone();
-        ui.on_key_cancel(move || {
-            let mut c = ctrl.borrow_mut();
-            c.notice.clear();
-            c.navigate("back");
-            refresh(&c, false);
-            *dirty.borrow_mut() = true;
-        });
-    }
-    {
-        let ctrl = ctrl.clone();
-        let dirty = dirty.clone();
-        let refresh = refresh.clone();
         ui.on_key_save(move || {
             let mut c = ctrl.borrow_mut();
             c.save_editor();
@@ -723,6 +752,10 @@ fn wire_callbacks(
             *dirty.borrow_mut() = true;
         });
     }
+}
+
+fn scroll_y(ui: &DashboardWindow) -> f32 {
+    if ui.get_active_page() == "station" { ui.get_station_y() } else { ui.get_settings_y() }
 }
 
 fn dispatch_touch(
@@ -1210,7 +1243,7 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
     );
     *dirty.borrow_mut() = false;
 
-    let mut last_scroll = (Instant::now(), ui.get_settings_y());
+    let mut last_scroll = (Instant::now(), scroll_y(&ui));
     let mut rx = [0u8; 32];
     loop {
         if let Ok(n) = server.recv(&mut rx) {
@@ -1251,10 +1284,10 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
         // Advance Flickable's drag recognition and inertia even when no new
         // reports arrive. Coalesce movement without delaying button actions.
         let mut need_publish = *dirty.borrow();
-        if ui.get_in_settings() {
+        if ui.get_in_settings() || ui.get_active_page() == "station" {
             slint::platform::update_timers_and_animations();
             need_publish |= last_scroll.0.elapsed() >= Duration::from_millis(60)
-                && ui.get_settings_y() != last_scroll.1;
+                && scroll_y(&ui) != last_scroll.1;
         }
         {
             let mut c = ctrl.borrow_mut();
@@ -1387,7 +1420,7 @@ pub fn run_daemon(paths: Paths) -> Result<(), String> {
                 &mut cfg_cache,
                 &mut encoder,
             );
-            last_scroll = (Instant::now(), ui.get_settings_y());
+            last_scroll = (Instant::now(), scroll_y(&ui));
             *dirty.borrow_mut() = false;
         }
     }
@@ -1477,6 +1510,9 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         ("54_gauges_partial.png", "voyage", false, "800 480 184 0"),
         ("55_trip_obd_night.png", "trip", false, "1920 1080 926 0"),
         ("56_trip_obd_day.png", "trip", false, "1920 1080 926 0"),
+        ("57_station_tall.png", "station", false, "1920 1080 926 0"),
+        ("58_password_tall.png", "keyboard", false, "1920 1080 926 0"),
+        ("59_password.png", "keyboard", false, "800 480 0 0"),
         ("attente-800x480.png", "home", true, "800 480 0 0"),
         ("attente-1280x720.png", "home", true, "1280 720 0 0"),
         ("attente-1920x1080.png", "home", true, "1920 1080 0 0"),
@@ -1499,7 +1535,9 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         }
         if page == "keyboard" {
             ctrl.symbols = filename == "47_symbols.png";
-            ctrl.edit_target = if ctrl.symbols { "password" } else { "wifi" }.into();
+            ctrl.test_on_save = ctrl.symbols || filename.contains("password");
+            ctrl.station_ssid = "Maple House".into();
+            ctrl.edit_target = if ctrl.test_on_save { "password" } else { "wifi" }.into();
             ctrl.draft = ctrl.radio_name("wifi");
         }
         sync_ui(&ui, &ctrl, waiting);

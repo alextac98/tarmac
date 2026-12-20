@@ -1,0 +1,11 @@
+#!/bin/sh
+# The SDIO driver uploads the combo firmware before Bluetooth uses UART1.
+set -eu
+. /etc/tarmac-board
+[ -d /sys/class/net/wlan0 ] || board_wifi
+[ -d /sys/class/net/wlan0 ] && [ -c /dev/ttyS1 ] || exit 1
+modprobe aic8800_btlpm
+modprobe hci_uart
+# Unlike hciattach -r, btattach asks Linux to reset the controller before
+# reading features. H4 enables RTS/CTS. Keep the UART open under supervision.
+exec /usr/bin/btattach -B /dev/ttyS1 -P h4 -S 1500000

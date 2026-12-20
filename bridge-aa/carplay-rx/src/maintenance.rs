@@ -44,7 +44,7 @@ impl Session {
         // Withdraw idle before checking the marker. The supervisor first
         // creates the marker and then requires idle for the current PID.
         clear(&format!("{socket}.idle"))?;
-        if marker.try_exists()? {
+        if marker.try_exists()? || marker.with_file_name("wifi-setup").try_exists()? {
             return Err(io::Error::other("Parked maintenance in progress"));
         }
         let display = crate::display::Geometry::read(socket)
@@ -122,6 +122,9 @@ mod tests {
         }
         fs::write(&display, "1920 1080 926 0\n").unwrap();
         assert!(display_ready(socket));
+        fs::write(dir.join("wifi-setup"), "wifi-test").unwrap();
+        assert!(Session::admit(socket, &marker).is_err());
+        fs::remove_file(dir.join("wifi-setup")).unwrap();
         let session = Session::admit(socket, &marker).unwrap();
         assert!(!idle.exists());
         health.update(Some(&State::Inviting), true).unwrap();

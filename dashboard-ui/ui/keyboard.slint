@@ -1,0 +1,178 @@
+// Adapted from Slint v1.19.1 examples/virtual_keyboard/ui/virtual_keyboard.slint
+// Copyright © SixtyFPS GmbH <info@slint.dev>
+// SPDX-License-Identifier: MIT
+// See LICENSES/MIT.txt.
+
+import { KeyCap, Label, Hint, Palette, Glyph, Symbols } from "controls.slint";
+
+export struct KeyModel {
+    key: string,
+    shift-key: string,
+}
+
+// Reusable software keyboard for touch-only, headless displays.
+export component Keyboard inherits Rectangle {
+    in property <string> draft;
+    in property <string> notice;
+    in property <string> target;
+    in property <string> submit;
+    in property <bool> shift;
+    in property <bool> caps-lock;
+    in property <bool> symbols;
+    in property <int> count;
+    in property <bool> tall;
+    callback press(string);
+    callback change-case();
+    callback change-layout();
+    callback erase();
+    callback clear();
+    callback save();
+    private property <bool> password: root.target == "password";
+    private property <bool> radio: root.target == "wifi" || root.target == "bluetooth";
+    in property <string> network;
+    private property <length> gap: root.tall ? 9px : 6px;
+    private property <length> unit: (self.width + self.gap) / 10;
+    private property <length> field-height: root.tall ? 78px : 56px;
+    private property <[[KeyModel]]> letters: [
+        [
+            { key: "q", shift-key: "Q" }, { key: "w", shift-key: "W" }, { key: "e", shift-key: "E" },
+            { key: "r", shift-key: "R" }, { key: "t", shift-key: "T" }, { key: "y", shift-key: "Y" },
+            { key: "u", shift-key: "U" }, { key: "i", shift-key: "I" }, { key: "o", shift-key: "O" },
+            { key: "p", shift-key: "P" }
+        ],
+        [
+            { key: "a", shift-key: "A" }, { key: "s", shift-key: "S" }, { key: "d", shift-key: "D" },
+            { key: "f", shift-key: "F" }, { key: "g", shift-key: "G" }, { key: "h", shift-key: "H" },
+            { key: "j", shift-key: "J" }, { key: "k", shift-key: "K" }, { key: "l", shift-key: "L" }
+        ],
+        [
+            { key: "z", shift-key: "Z" }, { key: "x", shift-key: "X" }, { key: "c", shift-key: "C" },
+            { key: "v", shift-key: "V" }, { key: "b", shift-key: "B" }, { key: "n", shift-key: "N" },
+            { key: "m", shift-key: "M" }
+        ]
+    ];
+    vertical-stretch: 1;
+
+    // The key grid stays docked to the bottom. Limit each row by the
+    // width of a letter key, even when the radio has a portrait viewport.
+    if root.tall: VerticalLayout {
+        y: 0px; height: field.y; width: parent.width; alignment: center; spacing: 12px;
+        if field.y >= 158px: Glyph {
+            commands: root.password || root.target == "ssid" || root.target == "wifi" ? Symbols.wifi : Symbols.cast;
+            width: 44px; x: (parent.width - self.width)/2;
+        }
+        Label {
+            text: root.password ? root.network : root.target == "ssid" ? "Other network"
+                : root.target == "wifi" ? "Phone hotspot" : root.target == "app" ? "CarPlay" : "Phone pairing";
+            font-size: 32px; horizontal-alignment: center; min-width: 0px;
+        }
+        Hint {
+            horizontal-alignment: center; font-size: 19px;
+            text: root.password || root.target == "ssid" ? "2.4 GHz · WPA2 Personal"
+                : root.target == "app" ? "Reconnect CarPlay to use the new name." : "The new name takes effect on restart.";
+        }
+    }
+
+    field := HorizontalLayout {
+        x: 0px; width: parent.width;
+        y: grid.y - self.height - (root.tall ? 22px : root.gap);
+        height: root.field-height;
+        spacing: 8px;
+        Rectangle {
+            horizontal-stretch: 1; min-width: 0px;
+            border-radius: 12px;
+            background: Palette.bg-deep;
+            border-width: 1.5px;
+            border-color: root.notice != "" ? Palette.red : Palette.accent;
+            HorizontalLayout {
+                padding-left: 16px; padding-right: 16px; spacing: 10px;
+                Rectangle {
+                    horizontal-stretch: 1; min-width: 0px; clip: true;
+                    Label {
+                        width: self.preferred-width;
+                        x: min(0px, parent.width - self.width);
+                        height: parent.height;
+                        text: root.draft != "" ? root.draft : root.password ? "8–63 characters" : "Enter a name";
+                        font-size: root.tall ? 28px : 23px;
+                        color: root.draft != "" ? Palette.ink : Palette.muted;
+                    }
+                }
+                Hint {
+                    wrap: no-wrap; font-size: root.tall ? 20px : 16px;
+                    text: root.notice != "" ? root.notice : root.count + (root.password ? " / 63" : " / 32");
+                    color: root.notice != "" ? Palette.red : Palette.muted;
+                }
+            }
+        }
+        KeyCap { width: 98px; label: "Clear"; muted-btn: true; clicked => { root.clear(); } }
+    }
+
+    grid := VerticalLayout {
+        width: parent.width;
+        height: min(parent.height - root.field-height - (root.tall ? 22px : root.gap), 5 * root.unit - root.gap);
+        y: parent.height - self.height;
+        spacing: root.gap;
+        if !root.symbols: HorizontalLayout {
+            spacing: root.gap;
+            for ch in ["1","2","3","4","5","6","7","8","9","0"]: KeyCap {
+                horizontal-stretch: 1; label: ch; clicked => { root.press(ch); }
+            }
+        }
+        if !root.symbols: VerticalLayout {
+            vertical-stretch: 3; spacing: root.gap;
+            for row[index] in root.letters: HorizontalLayout {
+                padding-left: index == 1 ? root.unit / 2 : 0px;
+                padding-right: index == 1 ? root.unit / 2 : 0px;
+                spacing: root.gap;
+                if index == 2: KeyCap {
+                    width: root.unit * 1.5 - root.gap; muted-btn: true; accent: root.shift;
+                    icon: root.caps-lock ? "M3 12l9-10 9 10h-5v5H8v-5ZM8 21h8" : "M3 12l9-10 9 10h-5v8H8v-8Z";
+                    clicked => { root.change-case(); }
+                }
+                for km in row: KeyCap {
+                    horizontal-stretch: 1;
+                    label: root.shift ? km.shift-key : km.key;
+                    clicked => { root.press(self.label); }
+                }
+                if index == 2: KeyCap {
+                    width: root.unit * 1.5 - root.gap; muted-btn: true;
+                    icon: "M9 5h11q2 0 2 2v10q0 2-2 2H9l-7-7ZM12 9l6 6M18 9l-6 6";
+                    clicked => { root.erase(); }
+                }
+            }
+        }
+        if root.symbols: VerticalLayout {
+            spacing: root.gap; vertical-stretch: 4;
+            for row in [
+                ["!", "@", "#", "$", "%", "^", "&", "*"],
+                ["(", ")", "-", "_", "+", "=", "/", "\\"],
+                ["?", ".", ",", ":", ";", "'", "\"", "`"],
+                ["[", "]", "{", "}", "<", ">", "|", "~"]
+            ]: HorizontalLayout {
+                spacing: root.gap;
+                for ch in row: KeyCap {
+                    horizontal-stretch: 1;
+                    label: ch; clicked => { root.press(ch); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: root.gap;
+            if !root.radio: KeyCap {
+                width: root.width * 0.144; muted-btn: true; label: root.symbols ? "ABC" : "#+=";
+                clicked => { root.change-layout(); }
+            }
+            if !root.symbols: KeyCap { width: root.width * 0.092; label: "-"; clicked => { root.press("-"); } }
+            if !root.symbols: KeyCap { width: root.width * 0.092; label: "_"; clicked => { root.press("_"); } }
+            KeyCap { horizontal-stretch: 1; label: "Space"; clicked => { root.press(" "); } }
+            if !root.symbols: KeyCap { width: root.width * 0.092; label: "."; clicked => { root.press("."); } }
+            if root.symbols: KeyCap {
+                width: root.width * 0.144; muted-btn: true;
+                icon: "M9 5h11q2 0 2 2v10q0 2-2 2H9l-7-7ZM12 9l6 6M18 9l-6 6";
+                clicked => { root.erase(); }
+            }
+            KeyCap { width: root.width * 0.24; accent: true; label: root.submit; clicked => { root.save(); } }
+        }
+    }
+}

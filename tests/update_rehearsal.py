@@ -197,13 +197,13 @@ def launch():
     assert b"Settings and diagnostics" in request("/", host=IP)
     assert b"Trust this phone" in request("/maintenance")
     assert b"Trust this phone" in request("/pair")
-    for path in ("/api/update/status", "/logs?which=connection", "/diag", "/api/trips",
+    for path in ("/api/update/status", "/api/update/wifi", "/logs?which=connection", "/diag", "/api/trips",
                  "/api/obd/live", "/api/names", "/api/parking", "/api/trips/1.gpx"):
         request(path, expected=401)
     request("/api/obd/dtc/clear", "POST", expected=401)
     request("/api/names", "PUT", "wifi=Guest", expected=401)
     request("/api/update/network", "DELETE", expected=401)
-    for action in ("development", "restore"):
+    for action in ("development", "restore", "wifi/test", "wifi/scan"):
         request("/api/update/" + action, "POST", expected=401)
     request("/options", "PUT", expected=400, origin="https://" + IP)
     request("/options?layout=shared", "PUT", "theme=night")
@@ -326,6 +326,10 @@ def main():
     assert dashboard(b"N") == "saved"
     assert json.loads(request("/api/update/status"))["configured"]
     assert b"test-only" not in (DATA / "station.conf").read_bytes()
+    wifi = request("/api/update/wifi")
+    assert json.loads(wifi) == json.loads(dashboard(b"I"))
+    assert json.loads(wifi)["saved"] == "lab" and b"test-only" not in wifi and b"psk" not in wifi
+    assert dashboard(b"T") == "error" and dashboard(b"A") == "error"
     assert dashboard(b"D") == "ok" and not (DATA / "station.conf").exists()
     assert not json.loads(request("/api/update/status"))["configured"]
     request("/api/update/network", "PUT", json.dumps(dict(ssid="lab", password="test-only")))

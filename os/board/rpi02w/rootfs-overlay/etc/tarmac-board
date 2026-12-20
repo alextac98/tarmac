@@ -1,6 +1,7 @@
 # Sourced only from the read-only image.
 boot_device=/dev/mmcblk0p1
 data_device=/dev/mmcblk0p4
+station_device=wlan0
 
 board_usb() { modprobe dwc2 2>/dev/null || true; }
 board_wifi() { modprobe brcmfmac 2>/dev/null || true; }

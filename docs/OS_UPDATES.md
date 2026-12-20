@@ -277,4 +277,6 @@ USB and radio setup, bootloader and environment layout, RAUC slots, and
 image hooks. Use a distinct board identifier, compatible string, output
 directory and registry package. Validate the app ABI, slot sizes, watchdog,
 USB peripheral mode and radio behavior before enabling updates. The
-Radxa ZERO 3W and Orange Pi Zero 3 still need their own BSPs and testing.
+[Radxa ZERO 3W](../os/board/radxa-zero3w/README.md) has an experimental
+microSD target pending hardware validation. Orange Pi boards still need
+their own BSPs and testing.

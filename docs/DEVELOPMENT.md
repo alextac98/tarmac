@@ -90,11 +90,12 @@ Run the steps that exercise your change.
    demo simulates these choices without remapping input or saving a fit.
 8. In **Device**, check **Visible display** for the current geometry,
    touch settings and layout. Scroll down to **Maintenance Wi-Fi**.
-   Use sample details only.
-   Try a short password, then enter eight or more characters including
-   a symbol. Check that the input stays masked and that forgetting the
-   network requires confirmation. The demo stores only the configured
-   flag in memory. **Reset settings** clears this display's saved layout
+   Choose a demo network. Try a short sample password, then enter eight
+   or more characters including a symbol. Check that the password stays
+   masked. Tap **Test & save**. Verify that the confirmation for forgetting
+   the network names the saved network.
+   The demo simulates a successful test and keeps only the selected network
+   name and status in memory. Try **Enter manually** too. **Reset settings** clears this display's saved layout
    and CarPlay preferences while preserving network settings.
 
 To have an agent run a specific check in T3 Code, name the panel and the

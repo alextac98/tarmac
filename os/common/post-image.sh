@@ -2,16 +2,12 @@
 # Buildroot post-image hook: boot, two root slots and persistent ext4.
 set -eu
 
-BOARD_DIR="$BR2_EXTERNAL_CARFLUXOID_PATH/board/rpi02w"
+BOARD_DIR="$BR2_EXTERNAL_CARFLUXOID_PATH/board/$BOARD"
 GENIMAGE_TMP="${BUILD_DIR}/genimage.tmp"
 ROOTPATH_TMP=$(mktemp -d)
 trap 'rm -rf "$ROOTPATH_TMP"' EXIT
 
 rm -rf "$GENIMAGE_TMP"
-
-# Always refresh boot configs on incremental builds (rpi-firmware only installs them once)
-install -m 644 "$BOARD_DIR/config.txt" "$BINARIES_DIR/rpi-firmware/config.txt"
-install -m 644 "$BOARD_DIR/cmdline.txt" "$BINARIES_DIR/rpi-firmware/cmdline.txt"
 
 # Seed both CRC-protected copies with U-Boot's actual compiled defaults.
 # No first-boot write is required to enable recovery.
@@ -31,5 +27,5 @@ genimage \
  --outputpath "$BINARIES_DIR" \
  --config "$BOARD_DIR/genimage.cfg"
 
-python3 "$BOARD_DIR/check-image.py" "$BINARIES_DIR"
+python3 "$BR2_EXTERNAL_CARFLUXOID_PATH/common/check-image.py" "$BINARIES_DIR" "$BOARD_DIR"
 echo "Tarmac SD image built: $BINARIES_DIR/tarmac-os.img"

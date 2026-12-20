@@ -1,9 +1,16 @@
 #!/bin/sh
-# A single IPv4 lease scoped to the short update window. Accept only a
-# directly connected gateway and one numeric resolver. No DHCP hooks.
+# Accept only an IPv4 lease for the station opened by tarmac-services.
 set -eu
-[ "$1" = bound ] || exit 0
-[ "$interface" = wlan0 ] && [ -f /run/tarmac/station ] || exit 1
+. /etc/tarmac-board
+[ "$interface" = "$station_device" ] && [ -f /run/tarmac/station ] || exit 1
+case "$1" in
+ bound|renew) ;;
+ deconfig)
+  ip -4 address flush dev "$interface"
+  rm -f /run/resolv.conf
+  exit 0 ;;
+ *) exit 0 ;;
+esac
 
 ipv4() {
  printf '%s\n' "$1" | awk -F. '
@@ -19,8 +26,24 @@ ipv4 "$gateway"
 ipv4 "$resolver"
 [ "$mask" -ge 1 ] && [ "$mask" -le 30 ] || exit 1
 [ "$ip" != 172.31.0.2 ] || exit 1
-ip -4 address replace "$ip/$mask" dev wlan0
-ip -4 route replace default via "$gateway" dev wlan0
+if [ "$interface" = sta0 ]; then
+ # No address, route or resolver may collide with the live phone subnet.
+ awk -v addr="$ip" -v gw="$gateway" -v dns="$resolver" -v bits="$mask" '
+  function net(s, n, a, value) {
+   split(s, a, /[.]/)
+   value=((a[1]*256+a[2])*256+a[3])*256+a[4]
+   while (n++ < 32) value=int(value/2)
+   return value
+  }
+  BEGIN {
+   prefix=bits<24?bits:24
+   if (net(addr,prefix)==net("172.31.0.2",prefix)) exit 1
+   if (net(dns,24)==net("172.31.0.2",24)) exit 1
+   if (net(addr,bits)!=net(gw,bits)) exit 1
+  }'
+fi
+ip -4 address replace "$ip/$mask" dev "$interface"
+ip -4 route replace default via "$gateway" dev "$interface"
 printf 'nameserver %s\n' "$resolver" > /run/resolv.conf.new
 chmod 644 /run/resolv.conf.new
 mv -f /run/resolv.conf.new /run/resolv.conf

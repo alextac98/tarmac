@@ -1,5 +1,7 @@
 # Publishing a signed Tarmac application
 
+For first-time installs, see [Factory SD releases](#factory-sd-releases).
+
 The Pi uses a native supervisor to read one public OCI artifact from
 `ghcr.io/alextac98/tarmac-app:stable`. Docker builds the application in CI.
 No Docker daemon or personal GitHub token is needed on the Pi. The supervisor,
@@ -131,3 +133,72 @@ wrong targets, stale sequences and disk exhaustion without a network.
   joining Wi-Fi, leaving time for hotspot recovery.
   Only the supervisor writes staging files. It authenticates the bytes on
   disk before granting execute permission. No downloaded installer is run.
+
+## Factory SD releases
+
+[Install from a release](SD_CARDS.md) describes the owner workflow.
+[The SD workflow](../.github/workflows/sd-release.yml) builds fresh
+cards independently of GHCR promotion. A fresh image includes the
+application version and OS version from the same stable `VERSION`.
+Choose a new tag and check for version conflicts with prior OS releases.
+
+1. Before dispatch, review the exact release commit, submodules, patches,
+   firmware, binary blobs, [CatPlay licensing](DEVELOPMENT.md#provenance),
+   redistribution rights, license notices and corresponding source.
+   Arrange access to the required sources for that build. A draft release
+   does **not** make Actions artifacts private. Use local rehearsal until
+   these checks are complete.
+2. Decide which updates this factory image will trust. Set only the
+   corresponding **public repository variables** below. The image jobs
+   run with read-only access outside the publishing environment. Leaving
+   a key unset disables that channel. Never upload projection credentials
+   or signing private keys. Keep the Radxa OS channel disabled until
+   [hardware acceptance](OS_UPDATES.md#bench-acceptance).
+
+   | Repository variable | Contents |
+   | --- | --- |
+   | `TARMAC_PI_OS_CA` | One PEM X.509 trust anchor for Pi OS updates |
+   | `TARMAC_RADXA_OS_CA` | One PEM X.509 trust anchor for Radxa OS updates |
+   | `TARMAC_PI_APP_PUBLIC_KEY` | The same Ed25519 PEM public key as the app release environment |
+
+3. Set up approval and tag restrictions for the `tarmac-release` environment.
+   Manually run **Tarmac SD images** on the reviewed `tarmac-vX.Y.Z` tag.
+   Confirm the redistribution review. Supply the matching positive
+   `app_sequence` only if the Pi app public key is configured. The ARM64
+   job compiles and tests the applications once. Linux jobs build both
+   boards via `make os-base`, check the boot allowlist, both SquashFS slots
+   and empty data partition, then stage only the named factory archives
+   and hashes. No owner setup software is included.
+4. Approve draft creation after inspecting the run. Only this job has
+   repository write access. It checks the tag commit and creates a **new
+   draft** with two board-specific `.img.xz` files and `SHA256SUMS`.
+   Check the recorded source revision, selected update keys, version
+   and sequence. Add notices, corresponding source links, hardware results,
+   known limitations and enabled update channels to the notes. Test
+   the downloaded images on spare cards before publishing manually.
+   Never reuse a released version. Publishing these files leaves both
+   signed update channels unchanged.
+
+### Local SD rehearsal
+
+After `make build` and `make os-image`, run these commands in a Linux
+checkout with mtools, squashfs-tools and e2fsprogs. The output is local
+and the commands never access a card.
+
+```sh
+mkdir -p local/dev
+stage=$(mktemp -d local/dev/cards.XXXXXXXX)
+for board in rpi02w radxa-zero3w; do
+  make os-base BOARD="$board" &&
+  python3 scripts/package_sd.py "$board" "$stage/$board" &&
+  cp "$stage/$board/"*.img.xz "$stage/" || exit 1
+done
+cat "$stage"/*/*.sums > "$stage/SHA256SUMS"
+(cd "$stage" && sha256sum --check --strict --ignore-missing SHA256SUMS)
+```
+
+For the first-boot test, leave the boot volume untouched. Verify the
+hotspot and HTTPS, record the generated password privately and delete
+`TARMAC-WIFI.txt`. Confirm the same password works on a second boot and
+the note stays deleted. Import a replacement `wifi-pass.txt` and confirm
+the HTTPS identity and owner access are unchanged.

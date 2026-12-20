@@ -9,6 +9,8 @@
 *.pem
 *.p7b
 *.pk8
+*-carplay.img
+*-carplay.img.xz
 *.key
 *.log
 *.ko

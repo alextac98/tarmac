@@ -36,6 +36,19 @@ make -C "$BR_SRC" O="$BR_OUT" BR2_EXTERNAL=/input/os BR2_DEFCONFIG=/br/tarmac_de
 # The local USB package has a fixed version. Discard its rsync and build
 # stamps so a cached Buildroot volume always uses this checkout's driver.
 make -C "$BR_OUT" aa-bulk-dirclean
+# Buildroot caches the patched source across builds, even when the board's
+# patch changes. BlueZ's installer needs a real state directory while it
+# runs. The post-build hook restores the persistent symlink afterwards.
+patches="/input/os/board/$BOARD/patches/bluez5_utils"
+if [ -d "$patches" ]; then
+ sha256sum "$patches"/*.patch > /br/bluez-patches.new
+ if ! cmp -s /br/bluez-patches.new /br/bluez-patches; then
+  make -C "$BR_OUT" bluez5_utils-dirclean
+  mv /br/bluez-patches.new /br/bluez-patches
+ fi
+ link="$BR_OUT/target/var/lib/bluetooth"
+ if [ "$(readlink "$link" || true)" = /data/bluetooth ]; then unlink "$link"; fi
+fi
 make -C "$BR_OUT" -j"$(nproc)" BR2_PRIMARY_SITE=https://sources.buildroot.net \
  BR2_WGET="wget -nd -t 2 --connect-timeout=10 --read-timeout=30"
 

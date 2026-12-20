@@ -30,7 +30,9 @@ snapshot() {
   echo "--- carfluxoid-aa ---"
   tail -n 80 /var/log/carfluxoid-aa.log 2>/dev/null || true
   echo "--- carfluxoid-radio (key events) ---"
-  grep -E 'CP_|BT_QUIET|AUDIO_|VIDEO_' /var/log/carfluxoid-radio.log 2>/dev/null | tail -n 80 || true
+  grep -E 'CP_|AUDIO_|VIDEO_' /var/log/carfluxoid-radio.log 2>/dev/null | tail -n 80 || true
+  echo "--- Bluetooth setup ---"
+  grep -E '^BT_[A-Z0-9_]+$' /var/log/carfluxoid-radio.log 2>/dev/null | tail -n 32 || true
   echo "--- carfluxoid-radio (tail) ---"
   tail -n 40 /var/log/carfluxoid-radio.log 2>/dev/null || true
   echo "--- carfluxoid-web (OBD) ---"

@@ -26,14 +26,25 @@ key. [Back up and migrate](OS_UPDATES.md#enroll-an-existing-pi) older cards
 before flashing. The old software cannot establish the new boot layout.
 
 Follow the [card preparation steps](../os/README.md#prepare-a-card) to
-include the Android Auto certificate and key for the car display. Running
-`python3 scripts/provision.py` alone prepares Wi-Fi and maintenance access.
+include the Android Auto certificate and key for the car display. The board
+can [generate Wi-Fi and HTTPS credentials](SD_CARDS.md#join-the-hotspot)
+on first boot. The optional `python3 scripts/provision.py` command prepares
+credentials on a computer and
+includes a [saved CarPlay identity](../os/README.md#save-a-carplay-identity-once) when available.
 Keep the recovery owner code, hotspot password and HTTPS certificate
 with the device record. While parked with the display connected, you can
 [trust your browser](../README.md#trust-a-phone-for-private-features) once
 before disconnecting USB data. If your dashboard shows **Settings → Device →
 Maintenance Wi-Fi**, you can save the network there before you
-disconnect. The OS certificate and app public key
+disconnect. On a Radxa ZERO 3W, end CarPlay or AirPlay first.
+Select a nearby 2.4 GHz WPA2 network
+on the car display or in **Software updates** on a trusted phone. Tap
+**Test & save** to verify association and an IP lease. The phone hotspot
+stays on, and the test disconnects automatically. A failed test leaves the
+previous network in place. **Enter manually** saves without a test, which
+also works when the network is out of range.
+
+The OS certificate and app public key
 authenticate software from the publisher.
 
 ## From your phone

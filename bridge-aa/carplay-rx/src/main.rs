@@ -3,6 +3,8 @@ use tarmac_config::{self as config, effective_night_mode};
 mod display;
 use display::CarPlayDisplay as _;
 mod maintenance;
+mod bluetooth;
+mod status_led;
 mod pcm;
 mod microphone;
 mod voice;
@@ -722,7 +724,7 @@ impl AirPlayReceiverSink for Receiver {
    if !info.bluetooth_ids.iter().any(|existing|existing.eq_ignore_ascii_case(&mac)) {
     info.bluetooth_ids.push(mac);
    }
-   eprintln!("CP_BT_IDS ids={:?}",info.bluetooth_ids);
+   eprintln!("CP_BT_IDS count={}",info.bluetooth_ids.len());
   }
   configure_oem_icon(info,&options);
   configure_carplay_display(info,&options,geometry,self.projection.view_enabled);
@@ -886,7 +888,7 @@ async fn start_airplay_server(
  );
  server.bind().await.map_err(|e|format!("bind :7000 failed: {e}"))?;
  server.start_advertise_named("airplay.local.",airplay_name).map_err(|e|format!("bonjour advertise failed: {e}"))?;
- eprintln!("AIRPLAY_READY name={airplay_name:?} port=7000 mac={mac}");
+ eprintln!("AIRPLAY_READY port=7000");
  Ok(server)
 }
 async fn run()->Result<(),Box<dyn std::error::Error>>{
@@ -936,15 +938,13 @@ async fn run()->Result<(),Box<dyn std::error::Error>>{
  let last_peer=pairing.join("last-iphone.txt");
  let password=firmware_wifi("password").or_else(||std::fs::read_to_string("/persist/config.txt").ok().and_then(|text|text.lines().filter_map(|line|line.split_once('=')).filter(|(key,_)|key.trim()=="wifi_password").map(|(_,value)|value.trim().trim_matches('"').to_string()).filter(|value|value.len()>=8&&value.len()<=63).last()).or_else(||std::env::var("AA_WIFI_PASSWORD").ok()));let socket=args[3].clone();
  eprintln!("CP_BOOT 7: starting wireless receiver");
- let mut pairing=catplay_bt::BluezManager::new();
- pairing.register_pin_agent().await?;
- pairing.set_powered("hci0",true).await?;
- pairing.set_pairable("hci0",true).await?;
- pairing.set_discoverable("hci0",true).await?;
- log::info!("Bluetooth pairing agent ready for this temporary bridge test");
+ let mut pairing=bluetooth::Discovery::start(&last_peer).await.map_err(|_|{
+  eprintln!("BT_AGENT_FAILED");
+  "Bluetooth setup unavailable"
+ })?;
+ let mut terminate=tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
  let ssid_override=firmware_wifi("ssid").or_else(||std::fs::read_to_string("/persist/config.txt").ok().and_then(|text|text.lines().filter_map(|line|line.split_once('=')).filter(|(key,_)|key.trim()=="wifi_name").map(|(_,value)|value.trim().trim_matches('"').to_string()).filter(|name|!name.is_empty()&&name.len()<=29).map(|base|format!("{base}_AP")).last()));
  let ssid=ssid_override.as_deref().unwrap_or(&args[2]);
- log::info!("TARMAC_WIFI_SSID {}",ssid);
  let receiver_name=config::bluetooth_name();
  let airplay_name=format!("{receiver_name} AirPlay");
  let session_mfi:catplay_mfi::MfiDeficeRef=mfi.clone();
@@ -952,12 +952,14 @@ async fn run()->Result<(),Box<dyn std::error::Error>>{
  let carplay_socket=socket.clone();
  let health=maintenance::Health::new(&socket)?;
  let layouts=display::LayoutHistory::default();
- let mut receiver=CarPlayWirelessGadget::new(homekit,Some(mfi),shared.clone(),&receiver_name,"hci0","wlan0",ssid,password.as_deref(),password.is_some(),None,Some(last_peer.to_str().ok_or("peer cache path")?),move||Receiver{call_state:Default::default(),projection:layouts.attempt(),session:None,socket:carplay_socket.clone(),input_task:None,touch_generation:None,handle:None,session_active:false,mfi:Some(session_mfi.clone()),gps:gps_iap2::GpsHub::new(),is_airplay:false});
+ let channel=std::env::var("AA_WIFI_CHANNEL").ok().and_then(|v|v.parse::<u8>().ok()).filter(|c|*c>0);
+ let mut receiver=CarPlayWirelessGadget::new(homekit,Some(mfi),shared.clone(),&receiver_name,"hci0","wlan0",ssid,password.as_deref(),password.is_some(),channel,Some(last_peer.to_str().ok_or("peer cache path")?),move||Receiver{call_state:Default::default(),projection:layouts.attempt(),session:None,socket:carplay_socket.clone(),input_task:None,touch_generation:None,handle:None,session_active:false,mfi:Some(session_mfi.clone()),gps:gps_iap2::GpsHub::new(),is_airplay:false});
  let mut airplay_server:Option<AirPlayServer>=None;
  let mut airplay_retry_at=Instant::now();
  log::info!("Standalone CarPlay + AirPlay receiver starting; no car-side CarPlay dependency");
- let mut bt_quiet=false;
- loop {
+ let mut discovery_retry=None;
+ let mut led=status_led::StatusLed::new(std::path::Path::new("/run/tarmac"),std::path::Path::new(&socket),config::dir());
+ let result=loop {
   if airplay_server.is_none()&&Instant::now()>=airplay_retry_at {
    match start_airplay_server("wlan0",&airplay_name,airplay_homekit.clone(),shared.clone(),socket.clone()).await {
     Ok(srv)=>{airplay_server=Some(srv);}
@@ -967,34 +969,40 @@ async fn run()->Result<(),Box<dyn std::error::Error>>{
     }
    }
   }
-  let want_quiet=ACTIVE_CARPLAY_SESSIONS.load(std::sync::atomic::Ordering::SeqCst)>0;
-  if want_quiet!=bt_quiet {
-   let discoverable=!want_quiet;
-   match pairing.set_discoverable("hci0",discoverable).await {
-    Ok(())=>{
-     let _=pairing.set_pairable("hci0",discoverable).await;
-     bt_quiet=want_quiet;
-     eprintln!("BT_QUIET enabled={bt_quiet}");
-    }
-    Err(e)=>log::warn!("BT_QUIET update failed (want_quiet={want_quiet}): {e}"),
+  let paused=std::path::Path::new(maintenance::MAINTENANCE).try_exists().unwrap_or(true);
+  let display=maintenance::display_ready(&socket);
+  receiver.child_mut().set_invites_blocked(paused || !display);
+  let _=receiver.reconcile().await;
+  let active=ACTIVE_CARPLAY_SESSIONS.load(std::sync::atomic::Ordering::SeqCst)>0;
+  let setup=bluetooth::Setup::for_state(receiver.child().bluetooth_ready(),paused,active,display);
+  if !active || discovery_retry.is_none_or(|due| Instant::now()>=due) {
+   discovery_retry=None;
+   if pairing.update(setup).await.is_err() {
+    eprintln!("BT_DISCOVERY_FAILED");
+    // A BlueZ restart must not terminate an established Wi-Fi projection.
+    // Supervise can restore the registrations when the session ends.
+    if !active {break Err("Bluetooth discovery unavailable".into());}
+    discovery_retry=Some(Instant::now()+Duration::from_secs(2));
    }
   }
-  if let Some(request)=pairing.get_pairing_request(){
-   log::info!("Bluetooth pairing request: {request:?}; accepting for bridge test");
-   request.accept();
+  if let Some(led)=led.as_mut(){
+   let waiting=discovery_retry.is_none() && setup!=bluetooth::Setup::Hidden && !receiver.child().bluetooth_connected();
+   led.update(Instant::now(),waiting);
   }
-  let paused=std::path::Path::new(maintenance::MAINTENANCE).try_exists().unwrap_or(true);
-  receiver.child_mut().set_invites_blocked(paused || !maintenance::display_ready(&socket));
-  let _=receiver.reconcile().await;
-  health.update(receiver.state().as_ref().ok(),airplay_server.is_some())?;
-  tokio::select!{_=tokio::signal::ctrl_c()=>break,_=receiver.sleep()=>{},_=tokio::time::sleep(Duration::from_millis(100))=>{}}
- }
+  if let Err(e)=health.update(receiver.state().as_ref().ok(),airplay_server.is_some()){
+   break Err(e.into());
+  }
+  tokio::select!{
+   _=tokio::signal::ctrl_c()=>break Ok(()),
+   _=terminate.recv()=>break Ok(()),
+   _=receiver.sleep()=>{},
+   _=tokio::time::sleep(Duration::from_millis(100))=>{}
+  }
+ };
+ pairing.stop().await;
  if let Some(mut srv)=airplay_server.take(){srv.shutdown().await;}
- if bt_quiet {
-  let _=pairing.set_pairable("hci0",true).await;
-  let _=pairing.set_discoverable("hci0",true).await;
- }
- receiver.shutdown().await;Ok(())
+ receiver.shutdown().await;
+ result
 }
 #[cfg(test)]mod lifecycle_tests{
  use super::*;

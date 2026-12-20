@@ -619,6 +619,31 @@ fn only_one_job_and_no_network_without_a_pinned_key() {
 }
 
 #[test]
+fn incomplete_wifi_setup_blocks_operations_and_resumes_without_restarting_apps() {
+    let f = Fixture::new();
+    let c = std::sync::Arc::new(Controller::new(f.store.clone()));
+    fs::write(f.store.etc.join("board"), "radxa-zero3w").unwrap();
+    let marker = f.store.run.join("wifi-setup");
+    fs::write(&marker, "wifi-test\n").unwrap();
+    f.fault.set("wifi-cleanup");
+    f.store.resume(&f).unwrap();
+    assert_eq!(f.calls.take(), ["wifi-cleanup"]);
+    assert!(c.wifi_status().unwrap().contains("cleanup_failed"));
+    assert!(c.scan_wifi().unwrap_err().contains("cleanup"));
+    assert!(c.test_wifi(None).unwrap_err().contains("cleanup"));
+    assert!(c.network(None).unwrap_err().contains("cleanup"));
+    assert!(f.store.data.join("station.conf").exists());
+    f.store.resume(&f).unwrap();
+    assert_eq!(f.calls.take(), ["wifi-cleanup"]);
+    // The real helper removes the marker only after successful teardown.
+    fs::remove_file(marker).unwrap();
+    assert!(!c.wifi_status().unwrap().contains("cleanup_failed"));
+    c.network(None).unwrap();
+    f.store.resume(&f).unwrap();
+    assert!(f.calls.borrow().is_empty());
+}
+
+#[test]
 fn resume_does_not_interrupt_projection_before_admission() {
     let f = Fixture::new();
     fs::write(f.store.marker(), "1").unwrap();
