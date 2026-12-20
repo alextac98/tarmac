@@ -1,0 +1,5 @@
+config BR2_PACKAGE_AIC8800
+	bool "AIC8800D80 SDIO Wi-Fi and Bluetooth"
+	depends on BR2_LINUX_KERNEL
+	help
+	  Radxa SDIO driver and D80 firmware for the Wi-Fi 6 ZERO 3W.

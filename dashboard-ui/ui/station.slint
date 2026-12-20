@@ -1,0 +1,132 @@
+import { Action, Glyph, Hint, Label, Palette, Symbols } from "controls.slint";
+
+export struct NetworkRow {
+    ssid: string,
+    bars: int,
+}
+
+export component StationPanel inherits VerticalLayout {
+    in property <[NetworkRow]> networks;
+    in property <string> scan;
+    in property <string> status;
+    in property <string> saved;
+    in property <string> testing;
+    in property <bool> failed;
+    in property <bool> busy;
+    in property <bool> concurrent;
+    in property <bool> tall;
+    in property <bool> preview;
+    in-out property <length> offset;
+    callback select(string);
+    callback manual();
+    callback forget();
+    callback test();
+    spacing: root.tall ? 16px : 8px;
+    vertical-stretch: 1;
+
+    HorizontalLayout {
+        height: root.tall ? 96px : 70px;
+        spacing: 10px;
+        VerticalLayout {
+            horizontal-stretch: 1; min-width: 0px;
+            Label {
+                min-width: 0px; font-size: root.tall ? 28px : 22px;
+                text: root.saved != "" ? "Saved · " + root.saved : "No network saved";
+            }
+            Hint {
+                min-width: 0px; wrap: no-wrap; font-size: root.tall ? 21px : 17px;
+                color: root.failed ? Palette.red : Palette.muted;
+                text: root.testing != "" ? root.status + " · " + root.testing : root.status;
+            }
+        }
+        if root.saved != "" && root.concurrent: Action {
+            width: 146px; label: "Test saved"; enabled: !root.busy;
+            clicked => { root.test(); }
+        }
+        if root.saved != "": Action {
+            width: 108px; label: "Forget"; enabled: !root.busy;
+            clicked => { root.forget(); }
+        }
+    }
+
+    HorizontalLayout {
+        height: root.tall ? 68px : 54px; spacing: 8px;
+        Label {
+            horizontal-stretch: 1; min-width: 0px;
+            color: Palette.accent;
+            text: (root.preview ? "Demo networks" : root.concurrent ? "Nearby" : "Manual setup") + " · 2.4 GHz WPA2";
+            font-size: root.tall ? 22px : 18px;
+        }
+        Action {
+            width: 187px; label: "Enter manually"; enabled: !root.busy;
+            clicked => { root.manual(); }
+        }
+    }
+
+    if root.networks.length == 0: Rectangle {
+        vertical-stretch: 1; background: Palette.surface; border-radius: 16px;
+        Glyph { x: 26px; y: (parent.height - self.height)/2; width: 42px; commands: Symbols.wifi; }
+        Hint {
+            x: 90px; width: parent.width - self.x - 24px; height: parent.height;
+            font-size: root.tall ? 24px : 20px;
+            text: !root.concurrent ? "Enter the network name and password. This device connects during parked maintenance."
+                : root.scan == "scanning" ? "Looking for 2.4 GHz networks…"
+                : root.scan == "failed" ? "Couldn’t scan. Try again or enter a network name."
+                : root.scan == "ready" ? "No compatible networks found. Move closer or enter a network name."
+                : "Scan for nearby networks or enter a name.";
+        }
+    }
+    if root.networks.length > 0: list := Rectangle {
+        vertical-stretch: 1;
+        private property <length> row-height: root.tall ? 94px : 61px;
+        private property <length> limit: max(0px, pane.content-height - self.height);
+        private property <length> step: max(self.row-height, floor(self.height / self.row-height) * self.row-height);
+        changed limit => { root.offset = clamp(root.offset, -self.limit, 0px); }
+        pane := Flickable {
+            x: 0px; y: 0px;
+            width: parent.width - (parent.limit > 0px ? 66px : 0px);
+            height: parent.height;
+            content-y <=> root.offset;
+            content-width: self.width;
+            content-height: root.networks.length * parent.row-height;
+            mouse-drag-pan-enabled: true;
+            for ap[i] in root.networks: Rectangle {
+                width: pane.width; height: list.row-height - 6px;
+                y: i * list.row-height;
+                background: tap.pressed ? Palette.surface-hover : Palette.surface;
+                border-radius: 13px;
+                HorizontalLayout {
+                    padding-left: 19px; padding-right: 18px; spacing: 16px;
+                    Rectangle {
+                        width: 30px;
+                        for n in [1, 2, 3, 4]: Rectangle {
+                            x: (n - 1) * 8px; y: parent.height / 2 + 11px - self.height;
+                            width: 5px; height: 3px + n * 5px; border-radius: 2px;
+                            background: n <= ap.bars ? Palette.accent : Palette.border;
+                        }
+                    }
+                    Label { text: ap.ssid; horizontal-stretch: 1; min-width: 0px; font-size: root.tall ? 25px : 21px; }
+                    Hint {
+                        text: ap.ssid == root.saved ? "Saved" : ap.bars >= 3 ? "Strong" : ap.bars == 2 ? "Fair" : "Weak";
+                        color: ap.ssid == root.saved ? Palette.accent : Palette.muted;
+                        font-size: root.tall ? 21px : 17px;
+                    }
+                    Glyph { commands: Symbols.lock; tint: Palette.muted; width: 21px; y: (parent.height - self.height)/2; }
+                    Glyph { commands: Symbols.next; width: 21px; y: (parent.height - self.height)/2; }
+                }
+                tap := TouchArea { enabled: !root.busy; clicked => { root.select(ap.ssid); } }
+            }
+        }
+        if list.limit > 0px: VerticalLayout {
+            width: 56px; height: parent.height; x: parent.width - self.width; spacing: 8px;
+            Action {
+                icon: "M5 15.5 12 8.5 19 15.5"; enabled: root.offset < -0.5px;
+                clicked => { root.offset = min(0px, root.offset + list.step); }
+            }
+            Action {
+                icon: "M5 8.5 12 15.5 19 8.5"; enabled: root.offset > -list.limit + 0.5px;
+                clicked => { root.offset = max(-list.limit, root.offset - list.step); }
+            }
+        }
+    }
+}

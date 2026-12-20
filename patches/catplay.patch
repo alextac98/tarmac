@@ -1,3 +1,244 @@
+diff --git a/bluetooth/catplay_bt/src/bluez_manager.rs b/bluetooth/catplay_bt/src/bluez_manager.rs
+--- a/bluetooth/catplay_bt/src/bluez_manager.rs
++++ b/bluetooth/catplay_bt/src/bluez_manager.rs
+@@ -271,6 +271,24 @@
+         self.iap2_registered.store(0, Ordering::Release);
+     }
+
++    /// Before the display is ready only reconnect a phone already bonded
++    /// and trusted by BlueZ. Never use ConnectProfile to initiate new pairing.
++    pub async fn reconnect_trusted_iap2(&self, adapter: &str, peer: MacAddr6) -> BluezResult<bool> {
++        let conn = Self::open_client_connection().await?;
++        let path = format!("/org/bluez/{}/dev_{}", adapter, peer.to_string().replace(':', "_"));
++        let proxy = Proxy::new("org.bluez", path, Duration::from_secs(2), conn.conn.clone());
++        for key in ["Bonded", "Trusted"] {
++            let (value,): (BluezValue,) = proxy
++                .method_call("org.freedesktop.DBus.Properties", "Get", ("org.bluez.Device1", key))
++                .await?;
++            if value.0.as_i64() != Some(1) {
++                return Ok(false);
++            }
++        }
++        self.iap2_connect(adapter, &peer.to_string()).await?;
++        Ok(true)
++    }
++
+     /// Pings device to connect to iAP2 profile (as an accessory pinging an iPhone)
+     pub async fn iap2_connect(&self, adapter: &str, addr: &str) -> BluezResult<()> {
+         let conn = Self::open_client_connection().await?;
+@@ -303,6 +321,22 @@
+
+         let conn = DbusConnection::new_async()
+             .await
++            .inspect_err(|_| self.unregister_pin_agent())?;
++
++        // bluetoothd can exit without calling Agent1.Release. Discard the
++        // stale registration so the supervisor will rebuild the D-Bus clients.
++        let rule = MatchRule::new_signal("org.freedesktop.DBus", "NameOwnerChanged")
++            .with_sender("org.freedesktop.DBus");
++        let active = self.agent_registred.clone();
++        conn.conn.start_receive(rule.clone(), Box::new(move |msg, _| {
++            if let Ok((name, old, _)) = msg.read3::<&str, &str, &str>()
++                && name == "org.bluez" && !old.is_empty()
++            {
++                let _ = active.compare_exchange(token, 0, Ordering::AcqRel, Ordering::Acquire);
++            }
++            true
++        }));
++        conn.conn.add_match_no_cb(&format!("{},arg0='org.bluez'", rule.match_str())).await
+             .inspect_err(|_| self.unregister_pin_agent())?;
+
+         let mut cr = Crossroads::new();
+diff --git a/bluetooth/catplay_bt/src/bluez_pin_agent.rs b/bluetooth/catplay_bt/src/bluez_pin_agent.rs
+--- a/bluetooth/catplay_bt/src/bluez_pin_agent.rs
++++ b/bluetooth/catplay_bt/src/bluez_pin_agent.rs
+@@ -11,7 +11,7 @@
+ use dbus::arg::{RefArg, Variant};
+ use dbus::nonblock::Proxy;
+ use dbus_crossroads::Crossroads;
+-use log::{debug, warn};
++use log::debug;
+ use tokio::sync::oneshot;
+ use tokio::time;
+
+@@ -108,8 +108,8 @@
+         // iOS can reject connections when busy, and without Trusted=true, BlueZ will permanently wipe link keys
+         // on such rejected connection
+         tokio::spawn(async move {
+-            if let Err(err) = Self::trust_after_pairing(device.clone()).await {
+-                warn!("Failed to mark paired device as trusted {device}: {err}");
++            if Self::trust_after_pairing(device).await.is_err() {
++                eprintln!("BT_TRUST_FAILED");
+             }
+         });
+     }
+@@ -124,6 +124,7 @@
+
+         for attempt in 0..40 {
+             if Self::device_is_paired_or_bonded(&proxy).await {
++                eprintln!("BT_PAIRED");
+                 let set_trusted: Result<(), dbus::Error> = proxy
+                     .method_call(
+                         "org.freedesktop.DBus.Properties",
+@@ -134,7 +135,7 @@
+
+                 resource_task.abort();
+                 set_trusted?;
+-                debug!("Marked paired device as trusted: {device}");
++                eprintln!("BT_TRUSTED");
+                 return Ok(());
+             }
+
+@@ -145,7 +146,7 @@
+         }
+
+         resource_task.abort();
+-        warn!("Timed out waiting for BlueZ pairing state before trusting {device}");
++        eprintln!("BT_PAIR_TIMEOUT");
+         Ok(())
+     }
+
+@@ -185,28 +186,28 @@
+         debug!("AuthorizeService {} {}", device, uuid)
+     }
+
+-    fn request_pin_code(&self, device: &str) -> Result<String, MethodErr> {
+-        debug!("RequestPinCode for device: {}", device);
++    fn request_pin_code(&self, _device: &str) -> Result<String, MethodErr> {
++        eprintln!("BT_LEGACY_PAIR_REJECTED");
+         Err(MethodErr::failed("legacy pairing requested"))
+     }
+
+-    fn request_passkey(&self, device: &str) -> Result<u32, MethodErr> {
+-        debug!("RequestPasskey for device: {}", device);
++    fn request_passkey(&self, _device: &str) -> Result<u32, MethodErr> {
++        eprintln!("BT_LEGACY_PAIR_REJECTED");
+         Err(MethodErr::failed("legacy pairing requested"))
+     }
+
+-    fn display_passkey(&self, device: &str, passkey: u32) -> Result<(), MethodErr> {
+-        debug!("DisplayPasskey for device {}: {}", device, passkey);
++    fn display_passkey(&self, _device: &str, _passkey: u32) -> Result<(), MethodErr> {
++        eprintln!("BT_LEGACY_PAIR_REJECTED");
+         Err(MethodErr::failed("legacy pairing requested"))
+     }
+
+-    fn display_pin_code(&self, device: &str, pincode: &str) -> Result<(), MethodErr> {
+-        debug!("DisplayPinCode for device {}: {}", device, pincode);
++    fn display_pin_code(&self, _device: &str, _pincode: &str) -> Result<(), MethodErr> {
++        eprintln!("BT_LEGACY_PAIR_REJECTED");
+         Err(MethodErr::failed("legacy pairing requested"))
+     }
+
+     fn begin_request_confirmation(&self, device: &str, passkey: u32) -> Result<oneshot::Receiver<bool>, MethodErr> {
+-        debug!("RequestConfirmation for device {}: {}", device, passkey);
++        eprintln!("BT_PAIR_REQUEST");
+         let (tx, rx) = oneshot::channel();
+
+         let remote = bluez_parse_path(device);
+@@ -232,7 +233,7 @@
+     }
+
+     fn cancel(&self) {
+-        debug!("Cancel received");
++        eprintln!("BT_PAIR_CANCELLED");
+         let Some(req) = self.pending.get_pending() else {
+             return;
+         };
+diff --git a/bluetooth/catplay_iap2_bt/src/lib.rs b/bluetooth/catplay_iap2_bt/src/lib.rs
+--- a/bluetooth/catplay_iap2_bt/src/lib.rs
++++ b/bluetooth/catplay_iap2_bt/src/lib.rs
+@@ -8,7 +8,7 @@
+     tokio::{AsyncClient, AsyncClientStream},
+ };
+ use catplay_util::{EventReconciler, event_select, sleep};
+-use log::{error, info, warn};
++use log::info;
+ use macaddr::MacAddr6;
+
+ #[derive(thiserror::Error, Debug)]
+@@ -35,6 +35,7 @@
+     csm: CsmSessionCallback,
+
+     last_connect: Arc<Mutex<Option<MacAddr6>>>,
++    live_streams: Arc<()>,
+ }
+
+ impl BluetoothManager {
+@@ -58,6 +59,7 @@
+             bluez: None,
+             csm,
+             last_connect: Default::default(),
++            live_streams: Default::default(),
+         }
+     }
+
+@@ -138,8 +140,10 @@
+                     sleep(HCIHACKS_DELAY).await;
+                 }
+                 Err(_err) => {
++                    // The EIR/class overrides are optional on some controllers.
++                    // The actual iAP2 profiles must still have registered above.
++                    eprintln!("BT_ADVERTISEMENT_DEGRADED");
+                     return Ok(());
+-                    // return Err(err.into());
+                 }
+             }
+         }
+@@ -167,6 +171,16 @@
+         Ok(())
+     }
+
++    pub fn profile_registered(&self) -> bool {
++        self.bluez.as_ref().is_some_and(BluezManager::is_iap2_active)
++    }
++
++    // One weak reference per live stream, dropped even on task cancellation.
++    // last_connect stays populated after disconnect for future invitations.
++    pub fn has_live_stream(&self) -> bool {
++        Arc::weak_count(&self.live_streams) != 0
++    }
++
+     pub fn get_last_connected(&mut self) -> Option<MacAddr6> {
+         *self.last_connect.lock().unwrap()
+     }
+@@ -177,28 +191,31 @@
+         let server = self.server;
+
+         let last_connect = self.last_connect.clone();
++        let live_streams = self.live_streams.clone();
+         self.bluez
+             .as_mut()
+             .unwrap()
+             .register_iap2(server, move |conn| {
+-                info!("New Bluetooth iAP2 conn from peer: {}", conn.peer);
++                eprintln!("BT_IAP2_CONNECTED");
+
+                 last_connect.lock().unwrap().replace(conn.peer);
+                 let socket = tokio::net::TcpStream::from_std(TcpStream::from(conn.socket));
+                 let session = (csm)();
+
+                 match socket {
+-                    Err(err) => {
+-                        error!("Failed to wrap Bluetooth socket: {}", err);
++                    Err(_) => {
++                        eprintln!("BT_IAP2_SOCKET_FAILED");
+                     }
+                     Ok(socket) => {
++                        let stream = Arc::downgrade(&live_streams);
+                         handle.spawn(async move {
++                            let _stream = stream;
+                             let task = AsyncClient::new(server, CsmRemote::bluetooth(conn.peer, conn.local), session);
+                             let mut t = AsyncClientStream::new(task.0, task.1, socket);
+
+                             loop {
+-                                if let Err(err) = t.reconcile().await {
+-                                    warn!("Reached final/error state for Bluetooth iAP2 session with {}: {}", conn.peer, err);
++                                if t.reconcile().await.is_err() {
++                                    eprintln!("BT_IAP2_CLOSED");
+                                     return;
+                                 }
+
 diff --git a/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs b/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs
 index 97a52b4..fcef956 100644
 --- a/carplay/catplay_carplay/src/carplay_rx/sink/receiver.rs
@@ -549,10 +790,9 @@ index f9e1815..9e7ac37 100644
      }
  }
 diff --git a/catplay_carplay_rx_gadget/src/iap2_session.rs b/catplay_carplay_rx_gadget/src/iap2_session.rs
-index ac1d9de..aaaf5e7 100644
 --- a/catplay_carplay_rx_gadget/src/iap2_session.rs
 +++ b/catplay_carplay_rx_gadget/src/iap2_session.rs
-@@ -306,6 +306,7 @@ impl CarPlayServerSession {
+@@ -306,6 +306,7 @@
                      NowPlayingUpdate::PACKET_ID,
                      DeviceInformationUpdate::PACKET_ID,
                      DeviceUUIDUpdate::PACKET_ID,
@@ -560,10 +800,10 @@ index ac1d9de..aaaf5e7 100644
                      CallStateUpdate::PACKET_ID,
                      ListUpdate::PACKET_ID,
                  ][..],
-@@ -446,11 +447,24 @@ impl CsmSession for CarPlayServerSession {
+@@ -446,11 +447,24 @@
          //     })?;
          // }
- 
+
 +        // Opt-in for the standalone bridge: the deployment clock service applies UTC.
 +        if std::env::var("AA_CLOCK_SYNC").as_deref() == Ok("1") {
 +            if let Some(time) = packet.cast::<DeviceTimeUpdate>() {
@@ -579,17 +819,62 @@ index ac1d9de..aaaf5e7 100644
          if let Some(np) = packet.cast::<NowPlayingUpdate>() {
              self.on_now_playing(np.clone());
          }
- 
+
          if let Some(start_location) = packet.cast::<StartLocationInformation>() {
 +            warn!("BT_IAP2_START_LOCATION received on Bluetooth iAP2 session");
              self.gps_sub = true;
              self.publish(CarPlayServerSessionEventTx::StartLocationInformation(start_location.clone()));
          }
+@@ -476,6 +490,17 @@
+             }
+         }
+
++        if self.wifi.is_some() {
++            if packet.cast::<AuthenticationSucceeded>().is_some() {
++                eprintln!("BT_AUTH_OK");
++            } else if packet.cast::<AuthenticationFailed>().is_some() {
++                eprintln!("BT_AUTH_FAILED");
++            } else if packet.cast::<IdentificationAccepted>().is_some() {
++                eprintln!("BT_IDENTIFIED");
++            } else if packet.cast::<IdentificationRejected>().is_some() {
++                eprintln!("BT_IDENTIFICATION_FAILED");
++            }
++        }
+         if ClientSessionHelper::handle_auth(self.mfi.clone(), &packet, _handle.clone()).await? {
+             debug!("Handled auth");
+             return Ok(());
+@@ -491,9 +516,13 @@
+         }
+
+         if let Some(wifi) = self.wifi.as_ref()
+-            && ClientSessionHelper::handle_wifi(&packet, _handle.clone(), &mut responded_to_wifi, wifi).await?
++            && packet.cast::<RequestAccessoryWiFiConfigurationInformation>().is_some()
+         {
+-            debug!("Handled wifi");
++            eprintln!("BT_WIFI_REQUEST");
++            ClientSessionHelper::handle_wifi(&packet, _handle, &mut responded_to_wifi, wifi)
++                .await
++                .inspect_err(|_| eprintln!("BT_WIFI_REPLY_FAILED"))?;
++            eprintln!("BT_WIFI_REPLY_QUEUED");
+             return Ok(());
+         }
+
 diff --git a/catplay_carplay_rx_gadget/src/server_wireless.rs b/catplay_carplay_rx_gadget/src/server_wireless.rs
 --- a/catplay_carplay_rx_gadget/src/server_wireless.rs
 +++ b/catplay_carplay_rx_gadget/src/server_wireless.rs
-@@ -227,6 +227,9 @@
+@@ -225,8 +225,20 @@
+         None
+     }
 
++    /// The profile is registered independently of the IP projection server.
++    pub fn bluetooth_ready(&self) -> bool {
++        self.bluetooth.as_ref().is_some_and(BluetoothManager::profile_registered)
++    }
++
++    pub fn bluetooth_connected(&self) -> bool {
++        self.bluetooth.as_ref().is_some_and(BluetoothManager::has_live_stream)
++    }
++
      pub fn set_invites_blocked(&mut self, blocked: bool) {
          self.invites_blocked = blocked;
 +        if blocked {
@@ -598,7 +883,28 @@ diff --git a/catplay_carplay_rx_gadget/src/server_wireless.rs b/catplay_carplay_
      }
  }
 
-@@ -331,6 +334,9 @@
+@@ -267,6 +279,7 @@
+                 server.shutdown().await;
+             }
+             self.bluetooth.take();
++            self.last_bt_peer_task.take();
+             self.last_mac.take();
+         }
+
+@@ -290,6 +303,12 @@
+             return err.into();
+         };
+
++        if self.bluetooth.is_some() && !self.bluetooth_ready() && self.find_active_session().is_none() {
++            // A Profile1.Release means BlueZ no longer owns our SDP registrations.
++            // Let the ordinary error recovery path rebuild both sides.
++            eprintln!("BT_IAP2_RELEASED");
++            return LocalError::UnexpectedState.into();
++        }
+         self.load_bt_last_connect();
+         self.sync_bt_last_connect();
+
+@@ -331,6 +350,9 @@
              LocalState::StartingBluetooth { hci, mac } => {
                  let mfi = self.mfi.clone();
                  let identity = CarPlaySessionIdentity {
@@ -608,7 +914,7 @@ diff --git a/catplay_carplay_rx_gadget/src/server_wireless.rs b/catplay_carplay_
                      display_name: self.name.clone(),
                      ncm_iface: None,
                      bt_mac: Some(*mac),
-@@ -339,7 +345,7 @@
+@@ -339,7 +361,7 @@
                      wifi_is_wpa: self.wpa,
                      wifi_channel: self.channel,
                      is_usb_transport: false,
@@ -617,7 +923,20 @@ diff --git a/catplay_carplay_rx_gadget/src/server_wireless.rs b/catplay_carplay_
                      wants_now_playing: false,
                      ..CarPlaySessionIdentity::default()
                  };
-@@ -463,6 +469,10 @@
+@@ -348,7 +370,11 @@
+                 let mut mgr = BluetoothManager::new(false, true, true, hci, cb);
+                 mgr.start()
+                     .await
+-                    .map_err(|e| LocalError::Bluetooth(e.into()))?;
++                    .map_err(|e| {
++                        eprintln!("BT_IAP2_REGISTER_FAILED");
++                        LocalError::Bluetooth(e.into())
++                    })?;
++                eprintln!("BT_IAP2_READY");
+
+                 self.bluetooth.replace(mgr);
+
+@@ -463,6 +489,10 @@
                  }
              }
              LocalState::StartingLastConnect { hci, peer_mac, .. } => {
@@ -628,25 +947,25 @@ diff --git a/catplay_carplay_rx_gadget/src/server_wireless.rs b/catplay_carplay_
                  if self.last_bt_peer_task.is_none() {
                      let hci = hci.clone();
                      let peer_mac = *peer_mac;
-@@ -512,12 +522,12 @@
+@@ -512,12 +542,12 @@
                      return LocalError::UnexpectedState.into();
                  };
 
-+                if self.invites_blocked {
-+                    server.stop_inviting();
-+                    return LocalState::Passive.into();
-+                }
-                 server.start_inviting();
+-                server.start_inviting();
 -
 -                match self.invites_blocked {
 -                    true => LocalState::Passive.into(),
 -                    false => LocalState::Inviting.into(),
--                }
++                if self.invites_blocked {
++                    server.stop_inviting();
++                    return LocalState::Passive.into();
+                 }
++                server.start_inviting();
 +                LocalState::Inviting.into()
              }
              LocalState::Receiving | LocalState::Passive => {
                  let Some(server) = self.server.as_mut() else {
-@@ -532,6 +542,17 @@
+@@ -532,6 +562,17 @@
 
                  match self.find_active_session() {
                      None if self.invites_blocked => LocalState::Passive.into(),

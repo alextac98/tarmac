@@ -1,10 +1,19 @@
 #!/bin/sh
 # Read the exact AP settings used by hostapd, never source a writable file.
 set -eu
+# A config file is created before hostapd starts. Do not offer its
+# credentials until the AP and DHCP server are actually up. Supervise retries.
+/usr/sbin/tarmac-services ap-ready || { echo BT_HOTSPOT_UNAVAILABLE >&2; exit 1; }
 AA_WIFI_SSID=$(sed -n 's/^ssid=//p' /run/hostapd.conf)
 AA_WIFI_PASSWORD=$(sed -n 's/^wpa_passphrase=//p' /run/hostapd.conf)
+# Advertise the 5 GHz channel explicitly. Leave the Pi's optional field unset.
+AA_WIFI_CHANNEL=
+if grep -qx 'hw_mode=a' /run/hostapd.conf; then
+ AA_WIFI_CHANNEL=$(sed -n 's/^channel=//p' /run/hostapd.conf)
+fi
 [ -n "$AA_WIFI_SSID" ] && [ "${#AA_WIFI_PASSWORD}" -ge 8 ] || exit 1
-export AA_WIFI_SSID AA_WIFI_PASSWORD
+echo BT_HOTSPOT_READY >&2
+export AA_WIFI_SSID AA_WIFI_PASSWORD AA_WIFI_CHANNEL
 export AA_RUNTIME_WORKERS=4 AA_SETTINGS_DIR=/data/settings AA_PAIRING_DIR=/data/pairing
 export AA_VIDEO_SOCKET=/run/carfluxoid/video.sock RUST_LOG=error
 cd /data/identity

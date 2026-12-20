@@ -8,27 +8,45 @@ import zlib
 MIB = 1024 * 1024
 images = Path(sys.argv[1])
 root = images / "rootfs.squashfs"
-env_config = Path(__file__).parent / "rootfs-overlay/etc/fw_env.config"
+board = Path(sys.argv[2])
+env_config = board / "rootfs-overlay/etc/fw_env.config"
+# Boot FAT start, redundant environment offsets (MiB), microSD device.
+boot, offsets, disk = {
+    "rpi02w": (4, (1, 2), "/dev/mmcblk0"),
+    "radxa-zero3w": (16, (14, 15), "/dev/mmcblk1"),
+}[board.name]
 
 
 def require(ok, message):
     if not ok:
-        raise SystemExit(f"Invalid Pi image: {message}")
+        raise SystemExit(f"Invalid {board.name} image: {message}")
 
 
 with (images / "tarmac-os.img").open("rb") as card:
     mbr = card.read(512)
     require(mbr[510:] == b"\x55\xaa", "MBR signature")
-    partitions = [(0x0C, 4, 64), (0x83, 68, 128), (0x83, 196, 128), (0x83, 324, 512)]
+    partitions = [(0x0C, boot, 64), (0x83, boot + 64, 128),
+                  (0x83, boot + 192, 128), (0x83, boot + 320, 512)]
     for i, (expected_type, start, size) in enumerate(partitions):
         kind, sector, length = struct.unpack_from("<B3xII", mbr, 450 + i * 16)
         require((kind, sector * 512, length * 512) == (expected_type, start * MIB, size * MIB),
                 f"partition {i + 1}")
 
+    if board.name == "radxa-zero3w":
+        loader = (images / "u-boot-rockchip.bin").read_bytes()
+        start = 64 * 512
+        require(loader.startswith(b"RKNS"), "Rockchip loader header")
+        require(len(loader) <= offsets[0] * MIB - start, "Rockchip loader size")
+        card.seek(start)
+        require(card.read(len(loader)) == loader, "loader missing at sector 64")
+        # SPL loads the FIT at sector 16384. Check the FDT magic there too.
+        card.seek(16384 * 512)
+        require(card.read(4) == b"\xd0\x0d\xfe\xed", "U-Boot FIT missing")
+
     copies = [line.split() for line in env_config.read_text().splitlines()]
     require(len(copies) == 2, "missing redundant environment")
     for i, (device, offset, size) in enumerate(copies, 1):
-        require(device == "/dev/mmcblk0" and int(offset, 0) == i * MIB and int(size, 0) == 0x4000,
+        require(device == disk and int(offset, 0) == offsets[i - 1] * MIB and int(size, 0) == 0x4000,
                 "fw_env.config disagrees with boot layout")
         card.seek(int(offset, 0))
         env = card.read(int(size, 0))

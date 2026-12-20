@@ -49,12 +49,26 @@
 </div>
 </section>
 <section id="network">
-<div class="line"><h2>Maintenance Wi-Fi</h2><span class="badge" id="saved">No network</span></div>
-<p>Choose a trusted 2.4 GHz WPA2 network with internet access. Tarmac uses it only for maintenance.</p>
-<form autocomplete="off">
-<label for="ssid">Network name</label><input id="ssid" required maxlength="32" autocapitalize="off" spellcheck="false">
-<label for="password">Wi-Fi password</label><input id="password" type="password" autocomplete="new-password" minlength="8" maxlength="63" required>
-<div class="actions"><button type="button" id="forget" hidden>Forget network</button><button class="primary">Save network</button></div>
+<div class="line"><h2>Maintenance Wi-Fi</h2><span class="badge" id="saved">Checking…</span></div>
+<p id="wifi-status" aria-live="polite"></p>
+<output role="alert" id="wifi-error"></output>
+<div class="line">
+<button type="button" id="retest" hidden>Test saved network</button>
+<button type="button" id="forget" hidden>Forget network</button>
+</div>
+<p id="wifi-help">Use a trusted 2.4 GHz WPA2 network with internet access.</p>
+<div id="picker" hidden>
+<div class="line"><strong>Nearby networks</strong><button id="scan">Scan again</button></div>
+<p id="scan-status" aria-live="polite"></p>
+<div id="nearby"></div>
+<button type="button" id="manual" class="link">Enter a network manually</button>
+</div>
+<form id="wifi-form" autocomplete="off" hidden>
+<label for="ssid">Network name</label><input id="ssid" required maxlength="32" autocapitalize="off" autocorrect="off" spellcheck="false">
+<label for="password">Wi-Fi password</label>
+<div class="secret"><input id="password" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" minlength="8" maxlength="63" required>
+<button type="button" id="reveal">Show</button></div>
+<div class="actions"><button type="button" id="dismiss">Cancel</button><button id="save-wifi" class="primary">Save network</button></div>
 </form>
 </section>
 </main>
@@ -73,15 +87,110 @@ async function request(path,method='GET',body) {
   return res;
 }
 const api=(path,method,body)=>request('/api/update/'+path,method,body);
+let wifiBusy=false, sending=false, tested=false, lastList='', autoScan=true;
+const wifiForm=el('wifi-form');
+function hidePassword(){
+  el('password').type='password';
+  el('reveal').textContent='Show';
+}
+function closeForm(){
+  wifiForm.reset();
+  hidePassword();
+  wifiForm.hidden=true;
+}
+function editWifi(name){
+  closeForm();
+  tested=name!==undefined;
+  el('ssid').readOnly=tested;
+  el('ssid').value=name??'';
+  el('save-wifi').textContent=tested?'Test & save':'Save network';
+  wifiForm.hidden=false;
+  el(tested?'password':'ssid').focus();
+}
+function wifiControls(){
+  for(const control of document.querySelectorAll('#network button'))
+    control.disabled=active||wifiBusy||sending;
+  buttons();
+}
+async function wifiAction(path,method='POST',body){
+  if(active||wifiBusy||sending)return;
+  sending=true;
+  wifiControls();
+  el('wifi-error').textContent='';
+  try{
+    await api(path,method,body);
+    if(path!=='wifi/scan')closeForm();
+    if(path!=='wifi/scan')el('network').scrollIntoView({block:'start'});
+  }catch(e){
+    el('wifi-error').textContent=e.message;
+  }finally{
+    sending=false;
+    wifiControls();
+    await render();
+  }
+}
+function showWifi(w){
+  const phase={
+    connecting:'Connecting…',dhcp:'Getting an IP address…',
+    connected:'Connected. Tarmac received an IP address.',
+    closing:'Test complete. Disconnecting…',
+    verified:'Test passed. Saved and disconnected until maintenance.',
+    association_failed:'Couldn’t join. Check the password and signal, then try again.',
+    dhcp_failed:'No IP address. Check the router’s DHCP settings.',
+    save_failed:'Connected, but couldn’t save the network. Check storage.',
+    cleanup_failed:'Wi-Fi cleanup incomplete. Restart Tarmac before continuing.',
+    projecting:'End CarPlay or AirPlay before Wi-Fi setup.',
+    failed:'Test failed. Check the hotspot and try again.'
+  };
+  const scanning=w.scan==='scanning';
+  wifiBusy=scanning||['connecting','dhcp','connected','closing','cleanup_failed','projecting'].includes(w.test);
+  el('saved').textContent=w.configured?'Saved · '+(w.saved||'Network'):'No network saved';
+  el('wifi-status').textContent=(w.testing?w.testing+' · ':'')+
+    (phase[w.test]||(w.configured?'Disconnected until maintenance.':'Choose a network for software updates.'));
+  el('forget').hidden=!w.configured;
+  el('retest').hidden=!w.configured||!w.concurrent;
+  el('picker').hidden=!w.concurrent;
+  el('dismiss').hidden=!w.concurrent;
+  if(w.concurrent){
+    el('wifi-help').textContent='Choose a trusted 2.4 GHz WPA2 network. Tarmac checks the password and gets an IP address before saving. The phone hotspot stays on.';
+    el('scan-status').textContent=scanning?'Looking for networks…':w.scan==='failed'?'Couldn’t scan. Try again or enter a network manually.':
+      w.scan==='ready'&&!w.networks.length?'No compatible networks nearby.':'';
+    const list=JSON.stringify(w.networks);
+    if(list!==lastList){
+      lastList=list;
+      el('nearby').replaceChildren(...w.networks.map(ap=>{
+        const row=document.createElement('button'), name=document.createElement('bdi'), signal=document.createElement('small');
+        name.textContent=ap.ssid;
+        signal.textContent=ap.signal>=-65?'Strong':ap.signal>=-75?'Fair':'Weak';
+        row.append(name,signal);
+        row.onclick=()=>editWifi(ap.ssid);
+        return row;
+      }));
+    }
+    if(autoScan&&!wifiBusy&&w.scan!=='ready'&&'IntersectionObserver' in window){
+      const observer=new IntersectionObserver(entries=>{
+        if(!entries.some(entry=>entry.isIntersecting))return;
+        observer.disconnect();
+        if(wifiForm.hidden&&!active)wifiAction('wifi/scan');
+      });
+      observer.observe(el('picker'));
+    }
+  }else{
+    wifiForm.hidden=false;
+  }
+  autoScan=false;
+  wifiControls();
+}
 function buttons(){
+  const busy=active||wifiBusy||sending;
   const code=el('build').value.trim();
   const match=/^pr-([1-9][0-9]{0,9})-([0-9a-f]{40})@sha256:[0-9a-f]{64}$/.exec(code);
   const valid=match&&Number(match[1])<=4294967295&&!/^0+$/.test(match[2]);
   el('selection').textContent=valid?'PR #'+match[1]+' · '+match[2]:code?'Paste the complete build code.':'';
-  el('development').disabled=active||!devAllowed||!valid||!el('dev-ready').checked;
-  el('restore').disabled=active||!canReturn||!el('return-ready').checked;
-  el('os').disabled=active||!osAllowed||!el('os-ready').checked;
-  el('check').disabled=el('install').disabled=active||!allowed||!el('ready').checked;
+  el('development').disabled=busy||!devAllowed||!valid||!el('dev-ready').checked;
+  el('restore').disabled=busy||!canReturn||!el('return-ready').checked;
+  el('os').disabled=busy||!osAllowed||!el('os-ready').checked;
+  el('check').disabled=el('install').disabled=busy||!allowed||!el('ready').checked;
 }
 async function render(){
   if(polling)return;
@@ -117,8 +226,7 @@ async function render(){
     el('progress').hidden=!active;
     el('cancel').disabled=s.finalizing;
     el('network').hidden=active;
-    el('saved').textContent=s.configured?'Network saved':'No network';
-    el('forget').hidden=!s.configured;
+    if(!active)showWifi(await (await api('wifi')).json());
     el('controls').hidden=active||!allowed;
     el('apps-help').hidden=active||s.trusted||canReturn;
     el('logout').disabled=active;
@@ -126,6 +234,7 @@ async function render(){
     if(s.challenge)await api('rejoin','POST',s.challenge);
   }catch{
     el('message').textContent='Waiting for the Tarmac hotspot. Reconnect to continue.';
+    el('wifi-status').textContent='Connection status unavailable. Rejoin the Tarmac hotspot.';
     allowed=osAllowed=devAllowed=canReturn=false; buttons();
   }finally{polling=false;}
 }
@@ -155,15 +264,23 @@ el('logout').onclick=()=>act(async()=>{
   await request('/session','DELETE');
   location.replace('/');
 });
-el('forget').onclick=()=>act(()=>api('network','DELETE'));
-document.querySelector('form').onsubmit=e=>{
+el('scan').onclick=()=>wifiAction('wifi/scan');
+el('retest').onclick=()=>wifiAction('wifi/test');
+el('manual').onclick=()=>editWifi();
+el('dismiss').onclick=closeForm;
+el('forget').onclick=()=>{
+  if(confirm('Forget the saved maintenance network?'))wifiAction('network','DELETE');
+};
+el('reveal').onclick=()=>{
+  if(el('password').type==='text')hidePassword();
+  else{el('password').type='text';el('reveal').textContent='Hide';}
+};
+wifiForm.onsubmit=e=>{
   e.preventDefault();
-  act(async()=>{
-    await api('network','PUT',JSON.stringify({ssid:el('ssid').value,password:el('password').value}));
-    e.target.reset();
-  });
+  const body=JSON.stringify({ssid:el('ssid').value,password:el('password').value});
+  wifiAction(tested?'wifi/test':'network',tested?'POST':'PUT',body);
 };
 window.addEventListener('online',render);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)render();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)hidePassword();else render();});
 render();setInterval(render,2500);
 </script></body></html>

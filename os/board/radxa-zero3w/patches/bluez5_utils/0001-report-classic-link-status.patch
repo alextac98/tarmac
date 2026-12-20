@@ -1,0 +1,51 @@
+Subject: [PATCH] adapter: report BR/EDR link outcomes without peer identifiers
+
+Report Linux management status and disconnect reason bytes even if pairing
+fails before Agent1 is invoked. Debug output can include addresses and
+passkeys. Only emit fixed event names and single-byte status codes here.
+
+Upstream: Inappropriate [Tarmac connection report]
+
+--- a/src/adapter.c
++++ b/src/adapter.c
+@@ -8583,6 +8583,9 @@
+ 		return;
+ 	}
+
++	if (ev->addr.type == BDADDR_BREDR)
++		info("BT_LINK AUTH_FAILED 0x%02x", ev->status);
++
+ 	bonding_attempt_complete(adapter, &ev->addr.bdaddr, ev->addr.type,
+ 								ev->status);
+ }
+@@ -9412,6 +9415,9 @@
+ 	else
+ 		reason = ev->reason;
+
++	if (ev->addr.type == BDADDR_BREDR)
++		info("BT_LINK DISCONNECTED 0x%02x", reason);
++
+ 	dev_disconnected(adapter, &ev->addr, reason);
+ }
+
+@@ -9437,6 +9443,9 @@
+ 		return;
+ 	}
+
++	if (ev->addr.type == BDADDR_BREDR)
++		info("BT_LINK CONNECTED");
++
+ 	ba2str(&ev->addr.bdaddr, addr);
+
+ 	DBG("hci%u device %s connected eir_len %u", index, addr, eir_len);
+@@ -9575,7 +9584,10 @@
+ 		btd_error(adapter->dev_id, "Too small connect failed event");
+ 		return;
+ 	}
++
++	if (ev->addr.type == BDADDR_BREDR)
++		info("BT_LINK CONNECT_FAILED 0x%02x", ev->status);
+
+ 	ba2str(&ev->addr.bdaddr, addr);
+
+ 	DBG("hci%u %s status %u", index, addr, ev->status);

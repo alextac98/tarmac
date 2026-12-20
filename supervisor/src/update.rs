@@ -225,6 +225,14 @@ impl Store {
     // An unexpected supervisor exit leaves a runtime marker. Reconcile before
     // exposing the listener again, even if the device itself never rebooted.
     pub fn resume(&self, ops: &impl Ops) -> Result<()> {
+        if self.run.join("wifi-setup").exists() {
+            let _lock = self.lock()?;
+            // The helper serializes against a surviving shell. If cleanup
+            // fails, keep HTTPS available to explain how to recover.
+            if let Err(err) = ops.service("wifi-cleanup") {
+                eprintln!("Wi-Fi recovery failed: {err}");
+            }
+        }
         if !self.marker().try_exists().map_err(|e| e.to_string())? {
             return Ok(());
         }
@@ -339,8 +347,10 @@ pub fn bounded(cmd: &mut Command, until: Instant, mut cancel: impl FnMut() -> bo
 
 pub fn service(action: &str) -> Result<()> {
     let secs = match action {
+        "wifi-scan" => 25,
+        "wifi-test" => 55,
         "online" => 48,
-        "offline" | "leave" => 30,
+        "offline" | "leave" | "wifi-cleanup" => 30,
         "enter" | "stop" | "start" => 15,
         "health" | "preflight" => 4,
         "os-health" => 9,

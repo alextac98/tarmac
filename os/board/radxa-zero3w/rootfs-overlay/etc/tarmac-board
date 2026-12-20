@@ -1,0 +1,27 @@
+# RK3566 aliases mmc0 to optional eMMC and mmc1 to the microSD slot.
+boot_device=/dev/mmcblk1p1
+data_device=/dev/mmcblk1p4
+station_device=sta0
+status_led=/sys/class/leds/green:status/hr_pattern
+
+# DWC3 and the USB2 PHY are built in. The slot DT forces peripheral mode.
+board_usb() { :; }
+board_wifi() { modprobe aic8800_fdrv; }
+# Begin the firmware upload now. A late SDIO probe is retried by the
+# supervised helper, so bluetoothd can still start and see a hot-added UART.
+board_bluetooth() { board_wifi || true; }
+board_attach() {
+ /usr/sbin/carfluxoid-supervise start btattach 2 -- /usr/sbin/tarmac-btattach
+ # A trial holds maintenance.lock and requires a single receiver launch.
+ # Wait for the combo chip here, before starting the AP and supervisor.
+ # Leave time for health checks inside S03trial's 105-second deadline.
+ limit=40
+ if grep -qw 'tarmac.boot=trial' /proc/cmdline && [ ! -e /run/tarmac/os-confirmed ]; then
+  limit=600
+ fi
+ i=0
+ while [ "$i" -lt "$limit" ] && [ ! -d /sys/class/bluetooth/hci0 ]; do
+  sleep 0.1
+  i=$((i + 1))
+ done
+}

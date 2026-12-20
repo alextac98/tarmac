@@ -21,36 +21,6 @@ export global Symbols {
     out property <string> cup: "M3 8h14v6q0 5-5 5H8q-5 0-5-5ZM17 9h1.5a3 3 0 0 1 0 6H17M6 2v2m4-2v2m4-2v2";
 }
 
-export component KeyCap inherits Rectangle {
-    in property <string> label;
-    in property <bool> accent: false;
-    in property <bool> muted-btn: false;
-    callback clicked();
-
-    min-height: 43px;
-    border-radius: 10px;
-    background: ta.pressed ? Palette.surface-hover
-        : accent ? Palette.accent
-        : muted-btn ? Palette.surface-alt
-        : Palette.surface;
-    border-width: 1px;
-    border-color: accent ? Palette.accent : Palette.border;
-
-    Text {
-        text: root.label;
-        font-size: 20px;
-        font-weight: 700;
-        color: accent ? Palette.accent-ink : Palette.ink;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    ta := TouchArea {
-        clicked => { root.clicked(); }
-    }
-}
-
-
 export global Palette {
     in property <bool> day-mode;
     out property <color> bg: day-mode ? #edf3f4 : #0c1320;
@@ -80,6 +50,41 @@ export component Glyph inherits Path {
     stroke-line-join: round;
     fill: transparent;
 }
+
+export component KeyCap inherits Rectangle {
+    in property <string> label;
+    in property <bool> accent: false;
+    in property <bool> muted-btn: false;
+    in property <string> icon;
+    callback clicked();
+
+    min-height: 43px;
+    border-radius: 11px;
+    background: ta.pressed ? Palette.surface-hover
+        : accent ? Palette.accent
+        : muted-btn ? Palette.surface
+        : Palette.surface-alt;
+
+    if root.icon != "": Glyph {
+        commands: root.icon; tint: accent && !ta.pressed ? Palette.accent-ink : Palette.ink;
+        width: 30px;
+        x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+    }
+    Text {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
+        text: root.label;
+        font-size: parent.width > 100px ? 21px : 24px;
+        font-weight: 600;
+        color: accent && !ta.pressed ? Palette.accent-ink : Palette.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 
 export component Label inherits Text {
     font-size: 21px;

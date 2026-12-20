@@ -1,3 +1,4 @@
 menu "Tarmac"
 source "$BR2_EXTERNAL_CARFLUXOID_PATH/package/aa-bulk/Config.in"
+source "$BR2_EXTERNAL_CARFLUXOID_PATH/package/aic8800/Config.in"
 endmenu

@@ -171,19 +171,22 @@ impl Owner {
     }
 
     // The local dashboard has the same network editor as a trusted browser.
-    // Only a configured flag goes back. Never return credentials or accept
-    // update operations on this socket.
-    fn dashboard_network(&self, command: u8, socket: &mut UnixStream) -> Result<&'static str> {
+    // Never return keys or accept update operations on this socket.
+    fn dashboard_network(&self, command: u8, socket: &mut UnixStream) -> Result<String> {
         match command {
+            b'I' => return self.controller.wifi_status(),
+            b'A' => self.controller.scan_wifi()?,
+            b'T' => self.controller.test_wifi(None)?,
             b'N' => {
                 return Ok(if self.controller.status.lock().unwrap().configured {
                     "saved"
                 } else {
                     "empty"
-                });
+                }
+                .into());
             }
             b'D' => self.controller.network(None)?,
-            b'W' => {
+            b'W' | b'J' => {
                 let mut length = [0];
                 socket
                     .read_exact(&mut length)
@@ -193,11 +196,15 @@ impl Owner {
                     .read_exact(&mut body)
                     .map_err(|_| "Missing network")?;
                 let network = serde_json::from_slice(&body).map_err(|_| "Invalid network")?;
-                self.controller.network(Some(network))?;
+                if command == b'J' {
+                    self.controller.test_wifi(Some(network))?;
+                } else {
+                    self.controller.network(Some(network))?;
+                }
             }
             _ => return Err("Unknown dashboard request.".into()),
         }
-        Ok("ok")
+        Ok("ok".into())
     }
 
     pub(super) fn serve_dashboard(&self) -> std::io::Result<()> {
@@ -221,10 +228,10 @@ impl Owner {
             }
             if command[0] == b'P' {
                 let _ = self.start_pairing(client);
-            } else if matches!(command[0], b'N' | b'W' | b'D') {
+            } else if matches!(command[0], b'N' | b'W' | b'D' | b'I' | b'A' | b'T' | b'J') {
                 let reply = self
                     .dashboard_network(command[0], &mut client)
-                    .unwrap_or("error");
+                    .unwrap_or_else(|_| "error".into());
                 let _ = client.write_all(reply.as_bytes());
             } else if let Ok(reply) = self.dashboard(command[0]) {
                 let _ = client.write_all(reply.as_bytes());

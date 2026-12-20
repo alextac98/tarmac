@@ -21,21 +21,21 @@ jobs:
       - name: Apply CatPlay patch
         run: ./scripts/prepare-catplay.sh
 
+      - name: Install native build and SD image test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libdbus-1-dev libopus-dev ffmpeg mtools xz-utils
+
       - name: Shell & Python checks
         run: |
-          for script in scripts/dev scripts/*.sh platforms/raspberrypi/*.sh os/*.sh os/common/*.sh os/board/*/post-*.sh os/board/*/rootfs-overlay/etc/tarmac-board os/common/rootfs-overlay/etc/init.d/S* os/common/rootfs-overlay/usr/sbin/*; do
+          for script in scripts/dev scripts/*.sh platforms/raspberrypi/*.sh os/*.sh os/common/*.sh os/board/*/post-*.sh os/board/*/rootfs-overlay/etc/tarmac-board os/board/*/rootfs-overlay/usr/sbin/* os/common/rootfs-overlay/etc/init.d/S* os/common/rootfs-overlay/usr/sbin/*; do
             case "$(head -n 1 "$script")" in
               *bash) bash -n "$script" ;;
               *) sh -n "$script" ;;
             esac
           done
-          python3 -m py_compile platforms/raspberrypi/dashboard/dashboard.py tooling/waiting_iphone_config.py scripts/*.py os/board/*/check-image.py tests/os_rehearsal.py
+          python3 -m py_compile platforms/raspberrypi/dashboard/dashboard.py tooling/waiting_iphone_config.py scripts/*.py os/common/check-image.py tests/os_rehearsal.py
           python3 -m unittest discover -s tests -v
-
-      - name: Install native build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libdbus-1-dev libopus-dev ffmpeg
 
       - name: Update supervisor and registry
         run: |

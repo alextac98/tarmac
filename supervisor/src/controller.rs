@@ -113,6 +113,7 @@ pub struct Status {
 pub struct Controller {
     pub store: Store,
     pub status: Mutex<Status>,
+    pub wifi: Mutex<crate::wifi::Wifi>,
 }
 
 impl Controller {
@@ -137,6 +138,7 @@ impl Controller {
         let c = Self {
             store,
             status: Mutex::new(s),
+            wifi: Mutex::default(),
         };
         c.refresh();
         c
@@ -181,8 +183,16 @@ impl Controller {
         s.development_trusted = ready && self.store.development_key().is_file();
     }
 
+    pub(crate) fn operation_lock(&self) -> Result<fs::File> {
+        let lock = self.store.lock()?;
+        if self.store.run.join("wifi-setup").exists() {
+            return Err("Wi-Fi cleanup incomplete. Restart Tarmac before continuing.".into());
+        }
+        Ok(lock)
+    }
+
     pub fn network(&self, network: Option<Network>) -> Result<()> {
-        let _lock = self.store.lock()?;
+        let _lock = self.operation_lock()?;
         let path = self.store.data.join("station.conf");
         if let Some(n) = network {
             atomic(&path, n.config()?.as_bytes()).map_err(|_| "Could not save Wi-Fi settings.")?;
@@ -191,6 +201,7 @@ impl Controller {
                 .and_then(|_| fs::File::open(&self.store.data)?.sync_all())
                 .map_err(|_| "Could not forget network.")?;
         }
+        self.wifi.lock().unwrap().reset_test();
         self.refresh();
         Ok(())
     }
@@ -236,7 +247,7 @@ impl Controller {
 
     pub fn start(self: &Arc<Self>, action: Action, time: u64) -> Result<()> {
         let os = matches!(action, Action::System);
-        let lock = self.store.lock()?;
+        let lock = self.operation_lock()?;
         if self.store.marker().exists() {
             return Err("Restart on external power to recover an interrupted session.".into());
         }

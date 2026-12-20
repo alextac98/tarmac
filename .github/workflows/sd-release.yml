@@ -1,0 +1,142 @@
+name: Tarmac SD images
+
+on:
+  workflow_dispatch:
+    inputs:
+      redistribution_reviewed:
+        type: boolean
+        description: I have verified redistribution rights, notices and corresponding source availability
+        default: false
+      app_sequence:
+        type: string
+        description: Factory Pi app sequence (required when the public app key is configured)
+
+permissions:
+  contents: read
+
+concurrency: sd-release-${{ github.ref }}
+
+jobs:
+  apps:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Require a reviewed release tag
+        env:
+          REVIEWED: ${{ inputs.redistribution_reviewed }}
+        run: |
+          version=$(cat VERSION)
+          [[ "$REVIEWED" == true && "$GITHUB_REPOSITORY" == alextac98/tarmac ]]
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$GITHUB_REF" == "refs/tags/tarmac-v$version" ]]
+      - name: Build and test the shared ARM64 programs
+        run: |
+          make image
+          make build
+          make test
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: factory-apps
+          path: |
+            local/raspberrypi/aa-phone
+            local/raspberrypi/catplay-aa-rx
+            local/raspberrypi/tarmac-dashboard
+            local/raspberrypi/tarmac-settings
+            local/raspberrypi/tarmac-supervisor
+            local/raspberrypi/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 2
+
+  images:
+    needs: apps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [rpi02w, radxa-zero3w]
+    env:
+      BOARD: ${{ matrix.board }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: factory-apps
+          path: local/raspberrypi
+      - name: Verify the app transfer and stage optional public update keys
+        env:
+          PI_CA: ${{ vars.TARMAC_PI_OS_CA }}
+          RADXA_CA: ${{ vars.TARMAC_RADXA_OS_CA }}
+          APP_KEY: ${{ vars.TARMAC_PI_APP_PUBLIC_KEY }}
+          SEQUENCE: ${{ inputs.app_sequence }}
+        run: |
+          (cd local/raspberrypi && sha256sum --strict -c SHA256SUMS &&
+            chmod 755 aa-phone catplay-aa-rx tarmac-dashboard tarmac-settings tarmac-supervisor)
+          mkdir -p "local/os/$BOARD"
+          ca=$RADXA_CA
+          if [[ "$BOARD" == rpi02w ]]; then
+            ca=$PI_CA
+            if [[ -n "$APP_KEY" || -n "$SEQUENCE" ]]; then
+              [[ -n "$APP_KEY" && "$SEQUENCE" =~ ^[1-9][0-9]*$ ]]
+              printf '%s\n' "$APP_KEY" > local/raspberrypi/release.pub
+              printf '%s\n' "$SEQUENCE" > local/raspberrypi/release.sequence
+            fi
+          fi
+          if [[ -n "$ca" ]]; then
+            printf '%s\n' "$ca" > "local/os/$BOARD/ca.pem"
+          fi
+      - name: Build and inspect the factory filesystems
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mtools squashfs-tools e2fsprogs
+          make os-image
+          make os-base
+          python3 scripts/package_sd.py "$BOARD" staged
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: sd-${{ matrix.board }}
+          path: |
+            staged/tarmac-${{ matrix.board }}-*.img.xz
+            staged/${{ matrix.board }}.sums
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: tarmac-release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: sd-*
+          merge-multiple: true
+          path: release
+      - name: Verify exact assets and create a draft for human review
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$GITHUB_REF_NAME
+          version=${tag#tarmac-v}
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
+          pi="tarmac-rpi02w-$version.img.xz"
+          radxa="tarmac-radxa-zero3w-$version.img.xz"
+          cat rpi02w.sums radxa-zero3w.sums > SHA256SUMS
+          sha256sum -c --strict --ignore-missing SHA256SUMS
+          for asset in "$pi" "$radxa"; do
+            grep -Fxq "$(sha256sum "$asset")" SHA256SUMS
+          done
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Tarmac $version" \
+            --notes "Factory SD images for Raspberry Pi Zero 2 W and experimental Radxa ZERO 3W (AIC8800D80). See the [installation guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/SD_CARDS.md). Flash the .img.xz directly. First boot generates a hotspot password. Supply your own projection credentials. Built from $GITHUB_SHA. [Build run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)." \
+            "$pi" "$radxa" SHA256SUMS

@@ -35,6 +35,15 @@ device tree, supervisor, recovery page and factory application set.
 
 ### 3. Wireless CarPlay Receiver (`bridge-aa/carplay-rx/`)
 - Built on the pinned `catplay/` stack with `patches/catplay.patch` (4-worker Tokio runtime, RTP reorder recovery, non-blocking iAP2 flush, isolated iAP2 error handling).
+- [Bluetooth setup](../bridge-aa/carplay-rx/src/bluetooth.rs) starts on
+  provisioned devices after the hotspot and DHCP checks. BlueZ starts
+  hidden, even after a power cut. The receiver registers its pairing agent
+  and both iAP2 profiles before enabling discovery. It can accept a new
+  pairing and answer the phone's Wi-Fi request without a USB display.
+  Before display negotiation it also makes at most one five-second iAP2
+  reconnect attempt to the last bonded and trusted phone. The ordinary
+  projection reconnect loop, Bonjour invitations and video session admission
+  still wait for the display. Maintenance suppresses discovery and reconnects.
 - **`main.rs`**: AirPlay/CarPlay RTSP session, video passthrough to `video.sock`, main & guidance (`AltAudio`, 3:1 48 kHz stereo → 16 kHz mono decimation) audio sinks, HID touch/media/telephony/rotary/Siri forwarding, OEM icon + safe-area viewport negotiation.
 - **`gps_iap2.rs`**: iAP2-over-AirPlay session (`GpsIap2Session` + `GpsHub`) converting car GPS & speed into NMEA 0183 (`$GPGGA`, `$GPRMC`, `$PASCD`), syncing UTC clock from `DeviceTimeUpdate`, and subscribing to `NowPlayingUpdate`.
 - [Call controls](../bridge-aa/carplay-rx/src/calls.rs) use iAP2 call
@@ -272,11 +281,17 @@ require a [trusted browser or recovery session](MAINTENANCE.md#radio-and-access-
 Local dashboard OBD requests stay on loopback. A compatible supervisor
 accepts maintenance Wi-Fi operations on the private dashboard socket.
 `N` reads only the configured flag, `W` carries a one-byte length and
-bounded JSON body, and `D` forgets the network. All writes use the same
-controller lock, validation and key derivation as the trusted phone form.
-The screen masks the password before passing it to Slint and discards the
-draft on exit, motion or loss of the display. Update checks and installs
-still require the trusted browser and disconnected USB data.
+bounded JSON body, and `D` forgets the network. `I` returns names, signal
+strength and test state. On the Radxa, `A` starts a scan, `T` tests the
+saved network and `J` tests a candidate using the same packet as `W`.
+The [Wi-Fi worker](../supervisor/src/wifi.rs) holds the maintenance lock
+while the helper uses a temporary client. Network keys stay private and
+scan results stay out of the update journal. All writes use the same
+validation and key derivation as the trusted phone form. Only the phone
+form can reveal a password. The dashboard always masks it before encoding
+frames and discards the draft on exit, motion or loss of the display.
+Update checks and installs still require the trusted browser and
+disconnected USB data.
 
 A [settings worker](../bridge-aa/carplay-rx/settings/src/web/connection.rs)
 reads USB counters, service starts and selected fields from recent traces.

@@ -1,5 +1,13 @@
 # Tarmac OS for Raspberry Pi Zero 2 W
 
+For a release with prebuilt SD images, follow the
+[direct flashing guide](../docs/SD_CARDS.md). The instructions here cover
+building and provisioning a development card from source.
+
+For the experimental Wi-Fi 6 board, follow the [Radxa ZERO 3W build and
+dual-band test](board/radxa-zero3w/README.md). The card layout and radio
+behavior below describe the Raspberry Pi.
+
 The Pi runs ARM64 Linux built with Buildroot 2025.02.20. Docker runs on
 the build host. The Pi uses a native supervisor to fetch and verify signed
 application and OS updates from GitHub Container Registry. Normal boot
@@ -55,43 +63,81 @@ contains no owner, projection or signing private keys. Image checksums
 detect file damage. Obtain the initial image and release key through a trusted
 channel.
 
+## Save a CarPlay identity once
+
+On the computer that builds images or prepares cards, put your
+`certificate.p7b` and `identity.pk8` in one directory and run this once
+from the repository root.
+
+```sh
+python3 scripts/provision.py --save-carplay /path/to/your/directory
+```
+
+OpenSSL checks that the DER PKCS#7 bundle contains a certificate matching
+the unencrypted DER PKCS#8 P-256 key. This checks the pair's format and
+public key. Only a device test can confirm CarPlay authentication.
+The command saves a private copy in `~/.config/tarmac/carplay/` (under
+`XDG_CONFIG_HOME` if set). All checkouts on that computer can reuse it.
+To rotate or remove it, move that directory aside before saving a new pair.
+
+- **Existing card** — Power down and put the card back in the computer.
+  Copy just the two files to the root of `TARMACBOOT`, eject and boot.
+  This keeps the hotspot password, owner code and settings. Future app
+  and OS updates preserve the imported identity on the data partition.
+- **New cards** — `scripts/provision.py` automatically includes the pair
+  in each new boot folder. Use `--no-carplay` for another device.
+  `--wifi-only` always skips it.
+- **Local builds** — With a saved pair, `make os` also produces
+  `local/private/<board>/tarmac-os-carplay.img.xz` and a separate
+  `SHA256SUMS`. Install `mtools` and `xz` on the host for this step.
+  To personalize a verified existing build without recompiling, run
+  `make os-carplay BOARD=radxa-zero3w` (or `BOARD=rpi02w`). This command
+  fails if the identity is missing. A partial or invalid saved pair fails
+  both build commands.
+
+**Keep the private image and boot folders off shared storage and out of Git.**
+The private image contains the CarPlay key in cleartext after decompression.
+The car display also needs an Android Auto pair. The standard SD image,
+SquashFS and signed update bundles remain free of the saved identity.
+
 ## Prepare a card
 
 1. Back up any data you need from the card. Flash
    `local/os/rpi02w/tarmac-os.img.xz` with Raspberry Pi Imager using **Use
    custom**. Skip OS customisation. Flashing replaces all partitions.
-2. **The car needs an Android Auto certificate and key to display even the
-   dashboard.** For development, run the following on a trusted computer.
-   The first command fetches a public reference pair and checks the pinned
-   hashes. For your own Android Auto pair, skip that command and pass its
-   directory to `--aa-tls` instead.
+2. For Wi-Fi and HTTPS, boot the card as it is. To choose the password
+   first, add `wifi-pass.txt` to the root of `TARMACBOOT`. Without a
+   supplied password, [first boot](../docs/SD_CARDS.md#join-the-hotspot)
+   creates a random one and leaves a removable `TARMAC-WIFI.txt` note.
+3. **The car needs an Android Auto certificate and key even for the
+   dashboard.** Copy your `test-cert.pem` and `test-key.pem` to the root
+   of `TARMACBOOT`. For bench development only, `make tls` downloads the
+   pinned public reference pair to `local/tls/`. For wireless CarPlay
+   also add `certificate.p7b` and `identity.pk8` if the image does not
+   already contain them. Add an SSH public key if desired.
+4. Eject the card and boot on stable external power. Keep USB data
+   disconnected during setup. Join **Tarmac** and open
+   [https://tarmac.local](https://tarmac.local) or
+   [https://172.31.0.2](https://172.31.0.2).
 
-   ```sh
-   make tls
-   python3 scripts/provision.py --aa-tls local/tls
-   ```
+### Optional credentials prepared on a computer
 
-   Copy the **contents** of `local/provision/boot/` to the top level of
-   `TARMACBOOT`. Check for `test-cert.pem` and `test-key.pem` alongside
-   `wifi-pass.txt`, `owner-code.txt` and `https.pem` before ejecting.
-   Keep the owner code, hotspot password and public HTTPS certificate in
-   `local/provision/` for this device. Use fresh owner credentials for each Pi.
-   Omit `--aa-tls` only for a maintenance setup or a Pi that already has its pair.
-3. For wireless CarPlay, also supply your own `certificate.p7b` and
-   `identity.pk8`. Add an SSH public key if desired. Eject the card and boot
-   the Pi on external power. Keep the USB data port disconnected during setup.
-4. Join `Tarmac` with the provisioned hotspot password. Go to
-   [https://tarmac.local](https://tarmac.local). If your client cannot
-   resolve the name, open [https://172.31.0.2](https://172.31.0.2). Verify its
-   certificate against `local/provision/https.crt` before changing settings
-   or entering credentials. To display the expected SHA-256 fingerprint,
-   use `openssl x509 -in local/provision/https.crt -noout -fingerprint -sha256`.
+To know the HTTPS fingerprint in advance or keep recovery credentials
+on a computer, run `python3 scripts/provision.py` before boot. Add
+`--aa-tls DIR` to include your Android Auto pair. The tool also includes
+a [saved CarPlay pair](#save-a-carplay-identity-once) when available.
+Copy the desired files from `local/provision/boot/` to `TARMACBOOT`.
+Copying only `https.pem` preserves automatic Wi-Fi and owner setup.
+Keep the corresponding files in `local/provision/` private and use a
+new identity for each board. To verify the certificate before entering
+credentials, compare the phone's fingerprint with the output of
+`openssl x509 -in local/provision/https.crt -noout -fingerprint -sha256`.
 
 The hotspot uses `172.31.0.2/24`. DHCP assigns `172.31.0.10` through
 `172.31.0.50` and leaves the phone's internet route and DNS unchanged.
 The dashboard's **Settings → Phone** page lets you rename Wi-Fi and Bluetooth
 independently. Both default to `Tarmac`. The provisioning tool generates a
-random eight-character Wi-Fi password using lowercase letters and digits.
+random 10-character Wi-Fi password using lowercase letters and digits.
 For easier typing, add `--readable` to generate one four-letter word followed
 by four digits, such as `road4827`. This is easier to guess and affects only
 the hotspot password. You can also scan the **Join Wi-Fi** QR code on the
@@ -104,12 +150,13 @@ the dashboard or use the saved owner code for temporary access.
 | Mode | When it runs | How to connect |
 | --- | --- | --- |
 | Hotspot | Every boot, including at home and while projecting | Join the Pi's Wi-Fi, then use `https://tarmac.local` or `https://172.31.0.2`. |
-| Maintenance client | During an owner-initiated check or install on an update-enabled image | The Pi pauses the hotspot and joins the saved 2.4 GHz WPA2 network for up to two minutes for apps or five for the OS. Rejoin the hotspot when it returns. |
+| Radxa network setup | Open Maintenance Wi-Fi while parked | Select a nearby 2.4 GHz WPA2 network. **Test & save** checks association and an IP lease on the temporary client, then disconnects. The 5 GHz phone hotspot stays up. |
+| Maintenance client | During an owner-initiated check or install on an update-enabled image | Tarmac joins the saved 2.4 GHz WPA2 network for up to two minutes for apps or five for the OS. The Pi pauses its hotspot. Rejoin when it returns. |
 
 The hotspot advertises `tarmac.local` using multicast DNS (Bonjour) on
 `wlan0`. Renaming the hotspot leaves the hostname unchanged. The Pi never
 automatically joins a home network on boot or accepts owner connections on
-the maintenance network. Saving a network does not connect to it.
+the maintenance network. Entering a network manually saves it without a test.
 
 **Upgrading from an IP-only image** requires the new base OS and a
 certificate covering both addresses. Back up the card first. Restoring
@@ -118,8 +165,7 @@ a Pi with its data already restored, run
 `python3 scripts/provision.py --name refresh`, copy **only**
 `local/refresh/boot/https.pem` to `TARMACBOOT`, and reboot. Verify the new
 fingerprint against `local/refresh/https.crt`. This leaves the saved Wi-Fi
-password, owner code and Android Auto files in place. A fresh card needs
-the full [provisioning steps](#prepare-a-card).
+password, owner code and Android Auto files in place. A fresh card can [set itself up](#prepare-a-card).
 
 **Moving from an earlier hotspot address** requires a new OS image because
 the network services and HTTPS listener live on the read-only partition.
@@ -138,8 +184,8 @@ does not securely erase the old bytes. Protect the card and all backups.
 
 | FAT input | Purpose |
 | --- | --- |
-| `owner-code.txt` | Required to start HTTPS and provide recovery access. Use 20–128 printable ASCII characters without spaces. |
-| `wifi-pass.txt` | Hotspot password of 8–63 printable ASCII characters. A missing or inherited shared password triggers generation of a random password. |
+| `owner-code.txt` | Optional recovery code of 20–128 printable ASCII characters without spaces. A missing code is generated privately so HTTPS can start. |
+| `wifi-pass.txt` | Hotspot password of 8–63 printable ASCII characters. A missing or inherited shared password triggers generation of a random 10-character password. Read it in `TARMAC-WIFI.txt` and delete the note. |
 | `https.pem` | Device certificate for `tarmac.local` and `172.31.0.2` with its matching private key. Without this file the supervisor generates a self-signed pair on first use. |
 | `test-cert.pem`, `test-key.pem` | Required for the car display. The bridge uses an RSA certificate and matching unencrypted key for Android Auto TLS. Keep these separate from the HTTPS identity. |
 | `certificate.p7b`, `identity.pk8` | Your iAP2 authentication material. The wireless receiver starts only when both files are present. |
@@ -168,12 +214,12 @@ Use it only for development.
 ## Change the hotspot password
 
 1. Power down the Pi and insert the SD card in your computer.
-2. Run `python3 scripts/provision.py --wifi-only --readable` for a word and
-   four digits, or omit `--readable` for random characters. The tool saves it
-   in `local/wifi-change/wifi-pass.txt`. Use `--name` with a fresh directory
-   name for subsequent changes. Keep the saved copy private.
-3. Copy just `local/wifi-change/boot/wifi-pass.txt` to the top level of
-   `TARMACBOOT`. Eject the card, put it back in the Pi and power it on.
+2. Create a plain text file named `wifi-pass.txt` at the top level of
+   `TARMACBOOT`. Put the new password on one line. Use 8–63 printable
+   ASCII characters. For an automatically generated replacement on your
+   computer, run `python3 scripts/provision.py --wifi-only` and copy
+   `local/wifi-change/boot/wifi-pass.txt` to `TARMACBOOT`.
+3. Eject the card, put it back in the Pi and power it on.
 4. Join the hotspot with the new password. If your phone keeps using the
    old password, forget the network before reconnecting.
 
@@ -188,9 +234,10 @@ On stable external power, disconnect USB data and end projection. Open
 or use the owner code. Save one trusted 2.4 GHz WPA2-Personal network with
 internet access. **Check only** and
 **Update apps** use the application channel. **Update OS and reboot** uses
-the [board-specific RAUC channel](../docs/OS_UPDATES.md). The device has
-one radio. It pauses the hotspot, installs a station firewall before association, obtains a temporary IPv4 lease and
-checks the stable channel. The hotspot returns after the attempt.
+the [board-specific RAUC channel](../docs/OS_UPDATES.md). The Pi pauses its
+hotspot during the network window. The Radxa uses a separate client
+interface. Both install a station firewall before association, obtain
+a temporary IPv4 lease and check the stable channel.
 
 For an install, rejoin the hotspot within two minutes and keep the maintenance
 page open through the trial. The supervisor checks the owner connection,

@@ -1,21 +1,30 @@
 #!/bin/sh
-# Dashboard requests share the supervisor's exclusive maintenance lock.
+# Dashboard requests and delayed boot share the supervisor's maintenance lock.
 set -eu
 case "${1:-}" in
  '') action=ensure ;;
  --restart) action=restart ;;
- *) echo "Usage: $0 [--restart]" >&2; exit 2 ;;
+ --late) action=late ;;
+ *) echo "Usage: $0 [--restart|--late]" >&2; exit 2 ;;
 esac
 
 exec 9>>/run/tarmac/maintenance.lock
 flock -n 9 || exit 1
-[ ! -e /run/tarmac/maintenance ] && [ ! -e /run/tarmac/entered ] || exit 1
+[ ! -e /run/tarmac/maintenance ] && [ ! -e /run/tarmac/entered ] && [ ! -e /run/tarmac/wifi-setup ] || exit 1
 # Keep the lock in this shell only. Inheriting it in a background worker
 # would permanently block the next update.
-if [ "$action" = restart ] || [ ! -s /run/hostapd.pid ] ||
-   ! kill -0 "$(cat /run/hostapd.pid)" 2>/dev/null; then
+if [ -e /run/tarmac/wifi-pending ]; then
+ # Either the dashboard or the deferred boot can be first to bring up
+ # the hotspot. Both need to restore SSH, which binds to the AP address.
+ /etc/init.d/S30wifi restart 9>&-
+ /etc/init.d/S50ssh restart 9>&- || echo 'Optional SSH unavailable' >&2
+ rm -f /run/tarmac/wifi-pending
+elif [ "$action" != late ] && { [ "$action" = restart ] || [ ! -s /run/hostapd.pid ] ||
+   ! kill -0 "$(cat /run/hostapd.pid)" 2>/dev/null; }; then
  /etc/init.d/S30wifi restart 9>&-
 fi
+# The supervised receiver already retries after a deferred boot.
+[ "$action" != late ] || exit 0
 if [ "$action" = restart ] || [ ! -s /run/carfluxoid-svc/carfluxoid-radio.pid ]; then
  /etc/init.d/S45radio restart 9>&-
 fi

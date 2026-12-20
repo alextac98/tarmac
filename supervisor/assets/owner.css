@@ -34,3 +34,11 @@ output:not(:empty){margin:14px 0;padding:12px;background:#431f1c;border-radius:8
 #revision,#selection{overflow-wrap:anywhere;color:#ffd69a;font-family:monospace}
 #testing{margin:12px 0}
 #testing p{margin-bottom:6px}
+#network .badge,#wifi-status,#nearby bdi{overflow-wrap:anywhere;white-space:pre-wrap}
+#wifi-status{color:var(--ink);margin-top:14px}
+#wifi-help{margin-top:18px}
+#nearby{display:grid;gap:7px;max-height:18rem;overflow:auto}
+#nearby button,.secret{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left}
+#nearby small{flex-shrink:0}
+#manual{margin-top:5px}
+.secret input{min-width:0}

@@ -384,6 +384,22 @@ impl Owner {
                     serde_json::to_vec(&*ctl.status.lock().unwrap()).map_err(|e| e.to_string())?;
                 return Ok(Reply::new(200, "application/json", body));
             }
+            ("GET", "/api/update/wifi") => {
+                return Ok(Reply::new(
+                    200,
+                    "application/json",
+                    ctl.wifi_status()?.into_bytes(),
+                ));
+            }
+            ("POST", "/api/update/wifi/scan") => ctl.scan_wifi()?,
+            ("POST", "/api/update/wifi/test") => {
+                let network = if r.body.is_empty() {
+                    None
+                } else {
+                    Some(serde_json::from_slice(&r.body).map_err(|_| "Invalid network details.")?)
+                };
+                ctl.test_wifi(network)?;
+            }
             ("PUT", "/api/update/network") => {
                 let n = serde_json::from_slice::<Network>(&r.body)
                     .map_err(|_| "Invalid network details.")?;

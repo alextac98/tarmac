@@ -151,8 +151,8 @@ fn service_state(name: &str) -> String {
 }
 fn os_slot() -> &'static str {
     match read_trimmed("/proc/cmdline").as_deref() {
-        Some(cmd) if cmd.contains("root=/dev/mmcblk0p2") => "Slot A (p2)",
-        Some(cmd) if cmd.contains("root=/dev/mmcblk0p3") => "Slot B (p3)",
+        Some(cmd) if cmd.split_ascii_whitespace().any(|arg| arg == "rauc.slot=A") => "Slot A (p2)",
+        Some(cmd) if cmd.split_ascii_whitespace().any(|arg| arg == "rauc.slot=B") => "Slot B (p3)",
         _ => "Standard",
     }
 }

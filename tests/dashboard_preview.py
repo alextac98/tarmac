@@ -51,8 +51,8 @@ class BrowserPreviewTest(unittest.TestCase):
         self.assertNotEqual(night, self.frame("settings"))
         self.frame("network", [115, 504])
         self.frame("keyboard", [416, 410])
-        self.frame("keyboard", [75, 300])
-        self.frame("network", [898, 943])
+        self.frame("keyboard", [75, 622])
+        self.frame("network", [898, 996])
         saved = self.server.directory / "wifi-name.txt"
         self.assertEqual(saved.read_text().strip(), "Tarmac1")
 
@@ -315,7 +315,7 @@ class BrowserPreviewTest(unittest.TestCase):
         app.write_text("Updated from phone")
         frame("keyboard", [696, 428])
         self.assertEqual(app.read_text(), "Updated from phone")
-        frame("settings", [89, 430])
+        frame("settings", [54, 45])
         upload = (script.parents[1] / "bridge-aa/carplay-rx/assets/car.png").read_bytes()
         (folder / "logo.png").write_bytes(upload)
         frame("icons", [305, 425])
@@ -347,6 +347,22 @@ class BrowserPreviewTest(unittest.TestCase):
         for name in preserved:
             self.assertEqual((folder / name).read_text(), "fixture")
 
+    def test_subaru_wifi_keyboard_stays_below_network_details(self):
+        self.frame("home", start=True)
+        self.frame("settings", [809, 984])
+        self.frame("system", [115, 689])
+        self.frame("system", scroll=3000)
+        initial = self.frame("station", [439, 823])
+        field = self.frame("keyboard", [251, 434])
+        # On the cropped STARLINK display the old stretched keyboard
+        # put the first digit here. The selected network now occupies it.
+        self.assertEqual(field, self.frame("keyboard", [75, 300]))
+        self.assertNotEqual(field, self.frame("keyboard", [75, 622]))
+        self.assertEqual(field, self.frame("keyboard", [902, 908]))
+        for x in range(75, 810, 95):
+            self.frame("keyboard", [x, 622])
+        self.assertNotEqual(initial, self.frame("station", [856, 1001]))
+
     def test_maintenance_wifi_in_preview(self):
         self.controls.update(display=[800, 480, 0, 0])
         self.frame("home", start=True, size=(800, 480))
@@ -357,27 +373,40 @@ class BrowserPreviewTest(unittest.TestCase):
         frame("settings", [669, 432])
         frame("system", [95, 429])
         self.frame("system", size=(800, 480), scroll=3000)
-        frame("station", [331, 295])
-        frame("keyboard", [401, 428])
-        frame("keyboard", [701, 423])  # A blank SSID is rejected.
-        frame("keyboard", [139, 232])
-        frame("keyboard", [701, 423])
+        top = frame("station", [331, 295])
+        self.assertNotEqual(top, frame("station", [749, 307]))  # More networks
+        self.assertEqual(top, frame("station", [697, 45]))  # Scan again
+        password = frame("keyboard", [254, 247])  # Pick the first SSID
         first = frame("keyboard", [56, 165])
         frame("keyboard", [701, 423])  # A one-character password is rejected.
-        frame("keyboard", [610, 423])  # Clear and compare masked input.
-        self.assertEqual(first, frame("keyboard", [224, 165]))
+        self.assertEqual(password, frame("keyboard", [719, 109]))  # Clear
+        self.assertEqual(first, frame("keyboard", [224, 165]))  # Different digit, same mask
+        self.assertEqual(first, frame("keyboard", [610, 105]))  # No plaintext in cached frames
         second = frame("keyboard", [55, 165])
         self.assertNotEqual(first, second)
-        symbols = frame("keyboard", [156, 430])
+        self.assertEqual(first, frame("keyboard", [724, 370]))  # Backspace
+        shifted = frame("keyboard", [80, 367])
+        self.assertNotEqual(shifted, first)
+        self.assertEqual(second, frame("keyboard", [59, 242]))  # Shift released
+        symbols = frame("keyboard", [77, 430])
         self.assertNotEqual(symbols, second)
         for x in [64, 157, 259, 348, 450, 531]:
             frame("keyboard", [x, 169])
-        frame("station", [700, 430])
-        frame("forget-station", [213, 432])
+        saved = frame("station", [700, 430])
+        self.assertNotEqual(saved, top)
+        frame("station", [560, 117])  # Retest the saved network
+        frame("forget-station", [719, 117])
         frame("station", [204, 426])
-        frame("forget-station", [213, 432])
-        frame("station", [604, 429])
-        frame("keyboard", [223, 426])  # Add network fills the row again.
+        frame("forget-station", [719, 117])
+        self.assertEqual(top, frame("station", [604, 429]))
+        frame("keyboard", [691, 188])  # Manual entry still works
+        frame("keyboard", [701, 423])  # A blank SSID is rejected.
+        frame("keyboard", [139, 232])
+        frame("keyboard", [701, 423])
+        for x in range(56, 650, 75):
+            frame("keyboard", [x, 165])
+        frame("station", [700, 430])
+        frame("keyboard", [255, 248])
         frame("station", [54, 45])
         for name in ["trust.sock", "station.conf", "ssid-name.txt", "password-name.txt"]:
             self.assertFalse((self.server.directory / name).exists())

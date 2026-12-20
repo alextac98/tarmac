@@ -4,6 +4,7 @@ mod https;
 mod os;
 mod store;
 mod update;
+mod wifi;
 
 use controller::Controller;
 use std::sync::Arc;

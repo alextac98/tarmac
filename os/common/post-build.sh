@@ -51,8 +51,10 @@ fi
 for option in CONFIG_DM_VERITY CONFIG_BLK_DEV_LOOP CONFIG_SQUASHFS_ZLIB; do
  grep -qx "$option=y" "$BUILD_DIR"/linux-*/.config || { echo "Missing $option" >&2; exit 1; }
 done
+# Stable and development app manifests currently target rpi02w only.
+# Sharing the factory binaries must not enroll other boards in either channel.
 for key in release.pub development.pub; do
- [ -e "$BINS/$key" ] || continue
+ [ "$BOARD" = rpi02w ] && [ -e "$BINS/$key" ] || continue
  # Some OpenSSL versions silently derive a public key from a private input.
  # Refuse that mistake and re-encode only the verified public component.
  if grep -q 'PRIVATE KEY' "$BINS/$key" ||
@@ -67,7 +69,7 @@ if [ -e "$CONF/release.pub" ] && [ -e "$CONF/development.pub" ] &&
  echo 'Use distinct stable and development signing keys' >&2
  exit 1
 fi
-if [ -e "$BINS/release.sequence" ]; then
+if [ "$BOARD" = rpi02w ] && [ -e "$BINS/release.sequence" ]; then
  sequence=$(cat "$BINS/release.sequence")
  case "$sequence" in
   ''|*[!0-9]*) echo 'Expected a decimal release.sequence' >&2; exit 1 ;;
@@ -100,7 +102,7 @@ chmod 755 etc/init.d/S* usr/sbin/carfluxoid-* usr/sbin/tarmac-*
 for tool in usr/bin/rauc usr/sbin/fw_printenv usr/sbin/fw_setenv usr/bin/curl usr/bin/ffmpeg usr/bin/flock usr/bin/setsid \
             usr/sbin/hostapd usr/sbin/dnsmasq usr/sbin/avahi-daemon usr/sbin/iw usr/sbin/nft \
             usr/sbin/wpa_supplicant usr/sbin/wpa_cli sbin/ip sbin/udhcpc \
-            sbin/e2fsck sbin/sysctl; do
+            bin/base32 sbin/e2fsck sbin/sysctl; do
  [ -x "$tool" ] || { echo "Missing required device tool: $tool" >&2; exit 1; }
 done
 [ -s etc/ssl/certs/ca-certificates.crt ] || { echo 'Missing HTTPS trust store' >&2; exit 1; }

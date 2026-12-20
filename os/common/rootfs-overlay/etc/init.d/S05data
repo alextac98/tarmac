@@ -12,6 +12,41 @@ move_input() {
  rm -f "/mnt/boot/$1"
 }
 
+first_boot_credentials() {
+ # HTTPS generates its own keypair once the supervisor has an owner code.
+ # Keep this fallback private. Owners can trust a phone from the dashboard
+ # or import their own recovery code later.
+ if [ ! -s /data/tarmac/owner-code ]; then
+  code=$(head -c 16 /dev/random | od -An -tx1 | tr -d ' \n')
+  [ "${#code}" -eq 32 ] || return 1
+  printf '%s\n' "$code" > /data/tarmac/owner-code.new
+  mv -f /data/tarmac/owner-code.new /data/tarmac/owner-code
+  sync
+ fi
+
+ pass=
+ if [ -r /data/radio.env ]; then
+  pass=$(sed -n 's/^AA_WIFI_PASSWORD=//p' /data/radio.env | head -n 1 | tr -d '\r')
+ fi
+ if [ "$pass" != 'c@rfluxoid' ] && printf '%s\n' "$pass" | grep -Eq '^[ -~]{8,63}$'; then
+  return 0
+ fi
+ # Ten independent base32 characters. Never copy an existing or supplied
+ # password back to FAT. Deleting the note must not rotate the password.
+ pass=$(head -c 7 /dev/random | base32 | head -c 10 | tr 'A-Z' 'a-z')
+ printf '%s\n' "$pass" | grep -Eq '^[a-z2-7]{10}$' || return 1
+ printf 'AA_WIFI_PASSWORD=%s\n' "$pass" > /data/radio.env.new
+ mv -f /data/radio.env.new /data/radio.env
+ sync
+ if [ "$boot_mounted" = yes ]; then
+  if ! (printf '%s\n' "$pass" > /mnt/boot/TARMAC-WIFI.tmp &&
+        mv -f /mnt/boot/TARMAC-WIFI.tmp /mnt/boot/TARMAC-WIFI.txt); then
+   echo "Could not save the Wi-Fi note. Use the dashboard QR or supply wifi-pass.txt." >&2
+  fi
+  sync
+ fi
+}
+
 case "${1:-start}" in
  start)
   for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
@@ -30,8 +65,10 @@ case "${1:-start}" in
   mount -t ext4 -o nosuid,nodev,noatime,commit=5 "$data_device" /data
   install -d -m 700 /data/settings /data/dropbear /data/bluetooth /data/identity /data/pairing /data/tls /data/tarmac
 
+  boot_mounted=no
   if mount -t vfat -o nosuid,nodev,noexec,umask=077 "$boot_device" /mnt/boot; then
    trap 'umount /mnt/boot' EXIT
+   boot_mounted=yes
    for f in certificate.p7b identity.pk8; do
     move_input "$f" "/data/identity/$f"
    done
@@ -71,12 +108,24 @@ case "${1:-start}" in
      printf 'AA_WIFI_PASSWORD=%s\n' "$pass" > /data/radio.env.new
      mv -f /data/radio.env.new /data/radio.env
      sync
-     rm -f /mnt/boot/wifi-pass.txt
+     rm -f /mnt/boot/TARMAC-WIFI.txt /mnt/boot/TARMAC-WIFI.tmp /mnt/boot/wifi-pass.txt
     else
      echo "Invalid wifi-pass.txt, expected 8–63 printable ASCII bytes" >&2
     fi
    fi
    sync
+  fi
+  first_boot_credentials
+  # Start dim, even on cards without a CarPlay identity. The receiver
+  # gets the pattern trigger unless the owner left a led-off marker.
+  rm -f /run/tarmac/status-led-pattern
+  if [ -n "${status_led:-}" ] && [ -w "$status_led" ]; then
+   if [ "$boot_mounted" = yes ] && [ ! -e /mnt/boot/led-off ]; then
+    printf '2 60000 2 60000\n' > "$status_led" || true
+    ln -sf "$status_led" /run/tarmac/status-led-pattern || true
+   else
+    printf '0 60000 0 60000\n' > "$status_led" || true
+   fi
   fi
   ;;
  stop)

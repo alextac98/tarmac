@@ -1,7 +1,7 @@
 BOARD ?= rpi02w
 export BOARD OS_VERSION
 OS_BOARDS := $(patsubst os/configs/tarmac_%_defconfig,%,$(wildcard os/configs/tarmac_*_defconfig))
-ifneq ($(filter os os-bundle,$(MAKECMDGOALS)),)
+ifneq ($(filter os os-base os-carplay os-bundle,$(MAKECMDGOALS)),)
 ifneq ($(words $(BOARD)),1)
 $(error Specify one BOARD from $(OS_BOARDS))
 endif
@@ -21,7 +21,7 @@ DOCKER_RUN = docker run --rm --platform linux/arm64 \
 	-e OPENSSL_NO_VENDOR=1 \
 	$(IMAGE)
 
-.PHONY: help prepare image build test tls os-image os os-bundle deploy backup restore logs obd-sim
+.PHONY: help prepare image build test tls os-image os os-base os-carplay os-bundle deploy backup restore logs obd-sim
 
 help:
 	@echo "Tarmac — Raspberry Pi Zero 2 W Wireless CarPlay-to-Android-Auto Bridge"
@@ -33,7 +33,8 @@ help:
 	@echo "  make test                     Run Rust, C, web, MTP, and dashboard test suites"
 	@echo "  make tls                      Download & verify reference Android Auto TLS certificate/key"
 	@echo "  make os-image                 Build the Tarmac OS Buildroot Docker image"
-	@echo "  make os                       Build Tarmac OS SD image for BOARD=$(BOARD)"
+	@echo "  make os                       Build SD image for BOARD=$(BOARD) ($(OS_BOARDS))"
+	@echo "  make os-carplay               Add saved CarPlay identity to a private copy of the current image"
 	@echo "  make os-bundle CERT=... KEY=...  Sign an OS update offline"
 	@echo "  make deploy    [HOST=u@ip]    Pi OS only, local developer install over SSH"
 	@echo "  make backup    [HOST=u@ip]    Back up device credentials, pairings and settings to local/os/data-backup.tar.gz"
@@ -58,7 +59,11 @@ tls:
 os-image:
 	docker build -t $(OS_IMAGE) - < os/Dockerfile
 
-os:
+os: os-base
+	python3 scripts/carplay-image.py --if-configured "$(BOARD)"
+
+# CI only needs the generic image. Never consult the builder's owner profile.
+os-base:
 	@mkdir -p "local/os/$(BOARD)"
 	@test -z "$(BENCH_BUNDLE)" || test -f "$(BENCH_BUNDLE)" || { echo "Missing BENCH_BUNDLE" >&2; exit 1; }
 	docker run --rm \
@@ -66,6 +71,9 @@ os:
 		$(if $(BENCH_BUNDLE),-v "$(abspath $(BENCH_BUNDLE)):/bench.raucb:ro") \
 		-v tarmac-br-$(BOARD):/br -e BOARD -e OS_VERSION \
 		$(OS_IMAGE) sh /input/os/build.sh
+
+os-carplay:
+	python3 scripts/carplay-image.py "$(BOARD)"
 
 os-bundle:
 	@test -f "$(CERT)" && test -f "$(KEY)" || { echo "Specify CERT and KEY for offline signing" >&2; exit 1; }

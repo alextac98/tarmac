@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT
+/dts-v1/;
+/plugin/;
+
+&{/} {
+	// post-build.sh moves the stock LED's GPIO specifier here.
+	status_pwm: pwm-status {
+		compatible = "pwm-gpio";
+		#pwm-cells = <3>;
+	};
+};
+
+&{/leds} {
+	compatible = "pwm-leds";
+
+	led-green {
+		function = "status";
+		default-state = "off";
+		linux,default-trigger = "pattern";
+		max-brightness = <255>;
+		pwms = <&status_pwm 0 4000000 0>; // 250 Hz
+	};
+};

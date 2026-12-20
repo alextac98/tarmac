@@ -250,8 +250,11 @@ pub struct DashboardController {
     pub diag_feedback: String,
     pub edit_target: String,
     original_name: String,
-    pub station_saved: Option<bool>,
-    station_ssid: String,
+    pub station: Option<station::Station>,
+    pub station_ssid: String,
+    pub test_on_save: bool,
+    pub caps_lock: bool,
+    pub last_shift: Option<Instant>,
     pub symbols: bool,
     pub draft: String,
     pub shift: bool,
@@ -289,7 +292,10 @@ impl DashboardController {
             diag_feedback: String::new(),
             edit_target: "wifi".into(),
             original_name: String::new(),
-            station_saved: dry_run.then_some(false),
+            station: dry_run.then(station::Station::preview),
+            test_on_save: false,
+            caps_lock: false,
+            last_shift: None,
             station_ssid: String::new(),
             symbols: false,
             draft: String::new(),
@@ -328,6 +334,9 @@ impl DashboardController {
         if self.active_page == "keyboard" {
             self.draft = String::new();
             self.station_ssid = String::new();
+            self.test_on_save = false;
+            self.caps_lock = false;
+            self.last_shift = None;
             self.symbols = false;
             self.edit_target = "wifi".into();
         }
@@ -357,6 +366,9 @@ impl DashboardController {
         }
         self.leave_disconnected_obd();
         self.refresh_station();
+        if destination == "station" && self.station.as_ref().is_some_and(|s| s.concurrent && !s.busy()) {
+            self.station_action(b'A');
+        }
     }
 
     pub fn phone_section(&self) -> &'static str {

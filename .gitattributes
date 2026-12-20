@@ -1,2 +1,4 @@
 # Kernel Module.symvers uses an empty final TSV namespace column.
 configs/beta-exports.symvers -whitespace
+# Unified diff context adds one space before upstream C indentation.
+os/board/**/patches/**/*.patch whitespace=-space-before-tab

@@ -176,6 +176,24 @@ every 15 seconds after the first two minutes. Sudden power loss can miss
 the last events. Raw snapshots are separate and can contain location,
 device addresses and packet data. Review them before sharing.
 
+The **Bluetooth setup** line in the connection report records up to 24
+recent steps. `BT_PAIR_ACCEPTED` means the adapter accepted confirmation.
+`BT_PAIRED` means BlueZ observed pairing. `BT_IAP2_CONNECTED` marks the
+accessory connection. `BT_WIFI_REQUEST` and `BT_WIFI_REPLY_QUEUED` indicate
+the iPhone asked for Wi-Fi details and the receiver queued its reply.
+Check `Hotspot stations` and `with_dhcp_lease` separately. These count all
+current clients and how many match a DHCP lease, so test with one phone
+to distinguish a successful join from a stalled handoff.
+
+On the Radxa, **Bluetooth Classic (BlueZ)** lists up to 12 recent link
+events, including failed attempts that never reached the pairing agent.
+`CONNECT_FAILED` and `AUTH_FAILED` report Linux Bluetooth management
+status bytes. `DISCONNECTED` uses the management disconnect reason codes.
+The trace covers all Classic peers and is separate from the receiver log.
+The [green LED](../os/board/radxa-zero3w/README.md#green-status-led)
+breathes every five seconds while waiting for a phone. It glows dimly
+during a connection, startup or maintenance.
+
 1. Check `USB online`, `accessory`, the recent discovery steps and the
    byte counters. `MTP_SWITCHED_TO_ACCESSORY` can also follow the timed
    fallback. If both counters stay at zero, check the raw boot snapshot
