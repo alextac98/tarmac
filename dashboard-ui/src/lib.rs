@@ -1145,10 +1145,15 @@ fn init_headless_window() -> Result<Rc<MinimalSoftwareWindow>, String> {
 
 /// Run headless Tarmac projected dashboard daemon on Raspberry Pi.
 pub fn run_daemon(paths: Paths) -> Result<(), String> {
+    serve_dashboard(DashboardController::new(paths, false))
+}
+
+fn serve_dashboard(controller: DashboardController) -> Result<(), String> {
     let window = init_headless_window()?;
+    let paths = controller.paths.clone();
     fs::create_dir_all(&paths.runtime).map_err(|e| format!("mkdir runtime: {e}"))?;
 
-    let ctrl = Rc::new(RefCell::new(DashboardController::new(paths.clone(), false)));
+    let ctrl = Rc::new(RefCell::new(controller));
     let dirty = Rc::new(RefCell::new(true));
 
     let ui = DashboardWindow::new().map_err(|e| format!("DashboardWindow::new: {e}"))?;

@@ -247,8 +247,16 @@ Reload to rebuild after editing. Follow the
 [T3 Code walkthrough](docs/DEVELOPMENT.md#interactive-dashboard) to check
 touch input and layout changes.
 
+**Use a computer as the head unit.** Run `./scripts/dev head-unit` for a
+local H.264 demo, or connect a provisioned Tarmac board by USB and run
+`./scripts/dev head-unit --usb /path/to/test-cert.pem`. Open the printed
+URL in a browser with H.264 WebCodecs support. In USB mode you can tap
+**Open CarPlay** and pair an iPhone with the board to see its projection
+without a car. This experimental [bench setup](docs/DEVELOPMENT.md#browser-head-unit)
+supports video and touch. The demo stops at the pairing screen.
+
 Use `./scripts/dev test` for host tests or `./scripts/dev screenshots`
-to render PNGs under `local/dev/screenshots/`. All three commands work
+to render PNGs under `local/dev/screenshots/`. These commands work
 without Docker or the CatPlay submodule. For `./scripts/dev all`, including
 the receiver and update rehearsal, follow [First run](docs/DEVELOPMENT.md#first-run).
 No local check needs a Pi, car, SD card or Apple credentials.

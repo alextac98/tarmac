@@ -1,5 +1,5 @@
-//! Single-threaded Slint worker for scripts/dev-preview.py. The HTTP server
-//! owns the disposable settings directory and supplies radio and OBD fixtures.
+//! Local Slint workers for the PNG dashboard preview and H.264 head unit.
+//! The host supplies a disposable settings and runtime directory.
 use super::*;
 use image::ImageEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
@@ -40,16 +40,23 @@ fn preview_display(dir: &Path) -> Result<DisplayGeometry, Box<dyn std::error::Er
     })
 }
 
-pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let window = init_headless_window()?;
+pub fn run(dir: &Path, head_unit: bool) -> Result<(), Box<dyn std::error::Error>> {
     let paths = Paths {
         settings: dir.into(),
-        assets: dir.into(),
+        assets: "assets/waiting".into(),
         runtime: dir.into(),
         bridge: dir.into(),
         supervisor: dir.into(),
     };
-    let ctrl = Rc::new(RefCell::new(DashboardController::new(paths, true)));
+    let mut controller = DashboardController::new(paths, true);
+    if head_unit {
+        // Only shell events reach the disposable bridge. Keep credentials,
+        // hotspot changes and maintenance simulated in both previews.
+        controller.control_sock = Some(UnixDatagram::unbound()?);
+        return serve_dashboard(controller).map_err(Into::into);
+    }
+    let window = init_headless_window()?;
+    let ctrl = Rc::new(RefCell::new(controller));
     let ui = DashboardWindow::new().map_err(|e| e.to_string())?;
     wire_callbacks(&ui, ctrl.clone(), Rc::new(RefCell::new(false)));
     refresh_qr_codes(&ui, &ctrl.borrow());

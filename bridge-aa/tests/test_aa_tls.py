@@ -19,6 +19,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tooling"))
+from head_unit import Radio, Terminal
 from waiting_iphone_config import Reader, Writer, escape, nals, unescape
 
 # Native POC type 0, before the bridge's rewrite. 480p is the captured iPhone
@@ -64,7 +65,7 @@ class AndroidAutoTLS(unittest.TestCase):
         tty.setraw(slave)
         self.device = os.ttyname(slave)
 
-    def start(self, directory, subaru=False, preroll=0, diagnostic=False):
+    def launch(self, directory, subaru=False, preroll=0, diagnostic=False):
         (self.root / "usb_online").write_text("Y")
         mire = ROOT / "assets/mire.h264"
         args = shlex.split(os.environ["AA_PHONE_TEST_COMMAND"])
@@ -85,6 +86,9 @@ class AndroidAutoTLS(unittest.TestCase):
         self.child = subprocess.Popen(args, stderr=subprocess.PIPE, env=env,
                                       cwd=self.root if diagnostic else None)
         self.addCleanup(self.stop)
+
+    def start(self, directory, subaru=False, preroll=0, diagnostic=False):
+        self.launch(directory, subaru, preroll, diagnostic)
         self.send(bytes.fromhex("0001 0001 0007"))
         self.assertEqual(self.receive(0, 3), bytes.fromhex("0002 0001 0007 0000"))
 
@@ -117,8 +121,7 @@ class AndroidAutoTLS(unittest.TestCase):
         self.assertNotEqual(self.child.wait(timeout=5), 0)
         self.assertIn(b"Certificate:", self.child.stderr.read())
 
-    def discover(self, subaru=False, with_input=False, with_night=False, with_audio=False,
-                 with_mic=False, preroll=0, with_phone=False, diagnostic=False, with_gps=False):
+    def credentials(self):
         if "AA_TEST_TLS_DIR" in os.environ:
             directory = Path(os.environ["AA_TEST_TLS_DIR"]).resolve()
         else:
@@ -128,6 +131,11 @@ class AndroidAutoTLS(unittest.TestCase):
                 "-days", "1", "-subj", "/CN=AA fixture",
                 "-keyout", directory / "test-key.pem", "-out", directory / "test-cert.pem",
             ], check=True, capture_output=True)
+        return directory
+
+    def discover(self, subaru=False, with_input=False, with_night=False, with_audio=False,
+                 with_mic=False, preroll=0, with_phone=False, diagnostic=False, with_gps=False):
+        directory = self.credentials()
         self.start(directory, subaru, preroll, diagnostic)
 
         # The mock display trusts only the test certificate, with no DNS name on USB.
@@ -896,6 +904,62 @@ class AndroidAutoTLS(unittest.TestCase):
             self.assertEqual(self.child.wait(timeout=5), 0)
             self.assertFalse(status.exists())
             self.assertFalse(mapping.exists())
+
+    def test_browser_head_unit(self):
+        """Use the website's radio implementation to drive the real bridge."""
+        directory = self.credentials()
+        fixture = (ROOT / "assets/waiting/attente-1920x1080.h264").read_bytes()
+        (self.root / "dashboard-1920x1080.h264").write_bytes(fixture)
+        idrs = [nal for nal in nals(fixture) if nal[0] & 31 == 5]
+        self.launch(directory)
+        radio = Radio(Terminal(self.master), directory / "test-cert.pem")
+        radio.connect([1920, 1080, 926, 0], [800, 450], True)
+        self.assertEqual((self.root / "video.sock.display").read_text(), "1920 1080 926 0 800 450\n")
+
+        def picture():
+            packets = []
+            deadline = time.monotonic() + 4
+            while not packets or packets[-1][:2] != bytes(2):
+                self.assertLess(time.monotonic(), deadline, "no complete picture")
+                radio.poll(packets.append)
+            return packets
+
+        config, home = picture()
+        self.assertEqual(config[:2], b"\0\x01")
+        self.assertEqual(home[10:], START + idrs[0])
+        self.assertEqual((self.root / "video.sock.night").read_text(), "1\n")
+        radio.light(False)
+        self.wait_for_event("AA_NIGHT_MODE night=0")
+        for report in [(0, 994, 50), (0, 10, -1), (2, 0, 0), (False, 0, 0)]:
+            with self.assertRaises(ValueError):
+                radio.touch(*report)
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as phone, \
+             socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as video:
+            phone.sendto(b"\x05", str(self.root / "video.sock.control"))
+            self.wait_for_event("CARPLAY_WAITING")
+            video.connect(str(self.root / "video.sock"))
+            # More than a full window of fragmented frames requires working
+            # acknowledgments. Use the receiver wire format and iPhone SPS.
+            for index in range(6):
+                idr = idrs[index % 2]
+                data = phone_frame("1920x1080", idr)
+                video.sendall(struct.pack(">IQ", len(data), index * 33333) + data)
+                packets = picture()
+                if not index:
+                    self.assertEqual(packets[0], config)
+                self.assertEqual(packets[-1][10:], START + idr)
+            self.wait_for_event("CARPLAY_FIRST_FRAME")
+            phone.bind(str(self.root / "video.sock.touch"))
+            phone.settimeout(2)
+            for action, x, y in [(0, 0, 0), (2, 500, 300), (1, 993, 1079)]:
+                radio.touch(action, x, y)
+                self.assertEqual(phone.recv(16), struct.pack("<BHH", action != 1, x + 463, y))
+        self.wait_for_event("CARPLAY_DISCONNECTED screen=menu")
+        self.assertEqual(picture()[-1][10:], START + idrs[1])
+        radio.disconnect()
+        self.assertEqual(self.child.wait(timeout=5), 0)
+        self.assertFalse((self.root / "video.sock.display").exists())
 
     def test_subaru_waiting_retries_home_touch_and_recovery(self):
         self.check_handoff("1920x1080", 0, retry_setup=True)

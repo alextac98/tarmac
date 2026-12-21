@@ -264,7 +264,7 @@ pub struct DashboardController {
     carplay_job: Option<Child>,
     auto_started_key: Option<(u64, i64, i64)>,
     auto_start_pending: Option<((u64, i64, i64), Instant)>,
-    control_sock: Option<UnixDatagram>,
+    pub(crate) control_sock: Option<UnixDatagram>,
     preview_touch: recovery::PreviewTouch,
     pub(crate) pairing_socket: Option<UnixStream>,
     last_obd_sample: Cell<Option<(u64, i64, i64)>>,
@@ -1534,7 +1534,7 @@ impl DashboardController {
     }
 
     pub fn shell_action(&mut self, value: u8) {
-        if self.dry_run {
+        if self.dry_run && self.control_sock.is_none() {
             self.notice = match value {
                 5 => "CarPlay started (preview).".into(),
                 6 => "Back to radio (preview).".into(),

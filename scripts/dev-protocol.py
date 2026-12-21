@@ -74,10 +74,13 @@ def main():
         raise SystemExit("The USB bridge uses Linux AIO headers. Run this on Linux.")
     BUILD.mkdir(exist_ok=True, parents=True)
     tls = prepare_mbedtls()
+    phone = BUILD / "aa-phone"
+    if sys.argv[1:] == ["--build-phone"]:
+        compile_c(BRIDGE / "src/aa_phone.c", phone, tls)
+        return
     tests = sorted((BRIDGE / "tests").glob("*.c"))
     if not tests:
         raise SystemExit("No C tests found")
-    phone = BUILD / "aa-phone"
     targets = [(source, BUILD / ("test-" + source.stem)) for source in tests]
     print(f"Building {len(tests)} tests and aa-phone (compiler logs in {BUILD})", flush=True)
     with ThreadPoolExecutor(max_workers=JOBS) as pool:

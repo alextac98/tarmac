@@ -24,7 +24,7 @@ jobs:
       - name: Install native build and SD image test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libdbus-1-dev libopus-dev ffmpeg mtools xz-utils
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libdbus-1-dev libopus-dev ffmpeg mtools xz-utils python3-venv
 
       - name: Shell & Python checks
         run: |
@@ -81,6 +81,14 @@ jobs:
           OPENSSL_NO_VENDOR: "1"
         run: |
           cargo test --locked --manifest-path bridge-aa/carplay-rx/Cargo.toml
+          export CARGO_TARGET_DIR="$PWD/local/dev/target"
           cargo test --locked --manifest-path dashboard-ui/Cargo.toml
           python3 tests/dashboard_preview.py
           node --test tests/dashboard_displays.mjs
+
+      - name: Head unit video, touch and simulated USB
+        run: |
+          cp /tmp/aa-phone local/dev/aa-phone
+          python3 -m venv local/dev/head-unit
+          local/dev/head-unit/bin/python -m pip install -r tooling/head-unit-requirements.txt
+          local/dev/head-unit/bin/python tests/head_unit.py -v
