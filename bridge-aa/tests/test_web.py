@@ -233,7 +233,7 @@ try:
    assert bridge.recv(128)==bytes([15,100+trim])
  control.unlink()
  assert 'Tarmac · Live OBD-II Simulator'.encode() in req('GET','/sim')[1]
- defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','dashboard_solar':False,'assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False,'pcm_calls':False,'phone_play_pause':True}
+ defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','dashboard_solar':False,'dashboard_season':'auto','assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False,'pcm_calls':False,'phone_play_pause':True}
  assert json.loads(req('GET','/options')[1])==defaults
  # Separate layouts must not leak into global defaults or a different touch grid.
  layout=Path(folder,'layout-v1-800-480-0-32-800-450.txt')
@@ -311,6 +311,20 @@ try:
  assert req('PUT',calls_path,'yes')[0]==400
  assert req('PUT','/options','pcm_calls=true')[0]==400
  assert not Path(folder,'pcm-calls.txt').exists()
+ season_path='/options?field=dashboard_season'
+ assert b'id="dashboard_season"' in page and season_path.encode() in page
+ for bad in ('yes','true','autumn','winter\n','spring\nfoo=bar'):
+  assert req('PUT',season_path,bad)[0]==400
+ assert req('PUT','/options','dashboard_season=winter')[0]==400
+ season_file=Path(folder,'dashboard-season.txt')
+ assert not season_file.exists()
+ season_file.write_text('invalid')
+ assert json.loads(req('GET','/options')[1])['dashboard_season']=='auto'
+ for season in ('winter','spring','summer','auto','fall'):
+  assert req('PUT',season_path,season)[0]==200
+  assert season_file.read_text()==season
+  assert Path(folder,'options.txt').read_bytes()==profile.read_bytes()
+  assert json.loads(req('GET','/options')[1])['dashboard_season']==season
  for enabled in ('true','false','true'):
   assert req('PUT','/dashboard-solar',enabled)[0]==200
   assert req('PUT',calls_path,enabled)[0]==200
@@ -325,7 +339,7 @@ try:
   assert Path(folder,'phone-play-pause.txt').read_text()==enabled
   assert json.loads(req('GET','/options')[1])['phone_play_pause']==(enabled=='true')
  assert req('PUT','/options','sidebar=right\nreturn_button=false\ntouch=false\nfps=15\ntheme=night\nassist_buttons=false\nmax_resolution=480\nscale_percent=125\ninset_top=0\ninset_bottom=40\nh264_poc2=0\nauto_start=false\npcm_music=true')[0]==200
- chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','dashboard_solar':True,'assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True,'pcm_calls':True,'phone_play_pause':False}
+ chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','dashboard_solar':True,'dashboard_season':'fall','assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True,'pcm_calls':True,'phone_play_pause':False}
  assert json.loads(req('GET','/options')[1])==chosen
  assert b'id="phone_play_pause"' in page and b'/options?field=phone_play_pause' in page
  assert b'phone_play_pause=' not in page
@@ -345,13 +359,14 @@ try:
  assert diag['display']=='800x480 (margins 0x32)'
  assert diag['night_mode']=='night'
  assert diag['solar']=='waiting' and diag['dashboard_mode']=='night'
+ assert diag['dashboard_season']=='fall'
  assert diag['theme']=='night' and diag['requested_mode']=='night'
  assert diag['bt_mac']=='02:11:22:33:44:55'
  assert diag['gps']=='48.85660,2.35220 36 km/h'
  assert diag['guidance']=='16000 Hz mono'
  public=json.loads(req('GET','/api/display')[1])
  assert public.keys()==diag.keys()-{'gps','gps_carplay','bt_mac'}
- for key in ('display','night_mode','theme','requested_mode','dashboard_mode','solar','guidance'):
+ for key in ('display','night_mode','theme','requested_mode','dashboard_mode','dashboard_season','solar','guidance'):
   assert public[key]==diag[key]
  assert b'CarPlay setup' in page and b'Streaming CarPlay video' in page
  def projection():
@@ -456,6 +471,7 @@ try:
  assert other.read_text()=='sidebar=bottom\n'
  assert Path(folder,'wifi-name.txt').read_text().strip()=='Travel 2'
  assert not Path(folder,'dashboard-solar.txt').exists()
+ assert not Path(folder,'dashboard-season.txt').exists()
  assert not Path(folder,'pcm-calls.txt').exists()
  assert not Path(folder,'phone-play-pause.txt').exists()
  assert req('GET','/name')==(200,b'Tarmac')

@@ -1,3 +1,4 @@
+import { Landscapes } from "landscapes.slint";
 import {Palette, Symbols, Label, Hint, Glyph} from "controls.slint";
 
 export component Scenery inherits Rectangle {
@@ -11,7 +12,7 @@ export component Scenery inherits Rectangle {
         width: parent.width - self.x;
         y: root.tall ? parent.height * 0.21 : 0px;
         height: parent.height - self.y;
-        source: root.day ? @image-url("day.png") : @image-url("night.png");
+        source: Landscapes.scene(Palette.season, root.day);
         image-fit: root.trip ? cover : fill;
         horizontal-alignment: root.trip ? right : center;
         vertical-alignment: top;
@@ -29,7 +30,10 @@ export component Scenery inherits Rectangle {
             : @linear-gradient(180deg, self.sky 0%, #111d33 22%, #111c3277 37%, #111c3200 53%, Palette.bg.with-alpha(0) 75%, Palette.bg 100%);
     }
     if !root.tall: Rectangle {
-        background: root.day ? @linear-gradient(180deg, #e2f7ffee, #e2f7ff00 32%)
+        background: Palette.season == "fall"
+            ? (root.day ? @linear-gradient(180deg, #fff0dfff, #fff0dfcf 14%, #fff0df00 34%)
+                : @linear-gradient(180deg, #08101fe6, #08101fa6 14%, #08101f00 34%))
+            : root.day ? @linear-gradient(180deg, #e2f7ffee, #e2f7ff00 32%)
             : @linear-gradient(180deg, #08101f99, #08101f00 25%);
     }
     if root.trip && !root.tall: Rectangle {
@@ -162,7 +166,7 @@ export component Home inherits Rectangle {
         height: root.dock-height;
         DockButton { icon: Symbols.route; title: "This trip"; detail: root.trip; clicked => { root.open("trip"); } }
         DockButton {
-            icon: root.obd-connected ? Symbols.gauge : root.day ? Symbols.sun : Symbols.moon;
+            icon: root.obd-connected ? Symbols.gauge : Palette.winter-mode ? Symbols.snowflake : root.day ? Symbols.sun : Symbols.moon;
             title: root.obd-connected ? "Gauges" : "Display";
             detail: root.obd-connected ? "OBD-II connected" : root.appearance;
             locked: root.moving && !root.obd-connected;

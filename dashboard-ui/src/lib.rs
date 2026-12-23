@@ -151,6 +151,8 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     ui.set_reminder(trip.reminder.into());
     let (theme, lighting) = ctrl.lighting();
     ui.set_day_mode(lighting.dashboard == Some(false));
+    ui.set_auto_season(lighting.auto_season);
+    ui.set_season(lighting.season.into());
     ui.set_requested_mode(tarmac_config::mode_label(lighting.requested).into());
     ui.set_theme(theme.into());
     ui.set_solar_status(lighting.solar.into());
@@ -611,6 +613,10 @@ fn wire_callbacks(
             refresh(&c, false);
             *dirty.borrow_mut() = true;
         });
+    }
+    {
+        let change = change.clone();
+        ui.on_set_dashboard_season(move |season| change(&|c| c.set_dashboard_season(season.as_str())));
     }
     {
         let change = change.clone();
@@ -1217,7 +1223,7 @@ fn serve_dashboard(controller: DashboardController) -> Result<(), String> {
 
         // Use the same appearance snapshot for both pictures, even if the
         // radio changes mode while the first frame is encoding.
-        let wait_key = (ctrl.display, ui.get_bluetooth_name().to_string(), ui.get_day_mode());
+        let wait_key = (ctrl.display, ui.get_bluetooth_name().to_string(), ui.get_day_mode(), ui.get_season().to_string());
         let wait_path = ctrl.paths.runtime.join(format!("dashboard-wait-{w}x{h}.h264"));
         if ctrl.waiting_key.as_ref() != Some(&wait_key) || !wait_path.is_file() {
             ui.set_waiting_mode(true);
@@ -1402,6 +1408,8 @@ fn serve_dashboard(controller: DashboardController) -> Result<(), String> {
                 || tarmac_config::mode_label(lighting.requested) != ui.get_requested_mode().as_str()
                 || theme != ui.get_theme().as_str()
                 || lighting.solar != ui.get_solar_status().as_str()
+                || lighting.auto_season != ui.get_auto_season()
+                || lighting.season != ui.get_season().as_str()
                 || night_status(lighting.dashboard, c.dry_run) != ui.get_night_status().as_str()
                 || active != ui.get_maintenance_active()
                 || ((active || c.active_page == "system")
@@ -1518,6 +1526,17 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         ("57_station_tall.png", "station", false, "1920 1080 926 0"),
         ("58_password_tall.png", "keyboard", false, "1920 1080 926 0"),
         ("59_password.png", "keyboard", false, "800 480 0 0"),
+        ("60_winter_night.png", "home", false, "800 480 0 0"),
+        ("61_winter_day.png", "home", false, "800 480 0 0"),
+        ("62_winter_tall.png", "home", false, "1920 1080 926 0"),
+        ("63_winter_display.png", "display", false, "800 480 0 0"),
+        ("64_winter_trip_day.png", "trip", false, "800 480 184 0"),
+        ("65_spring_day.png", "home", false, "800 480 0 0"),
+        ("66_spring_night.png", "home", false, "800 480 0 0"),
+        ("67_fall_day.png", "home", false, "800 480 0 0"),
+        ("68_fall_night.png", "home", false, "800 480 0 0"),
+        ("69_winter_picker.png", "background", false, "800 480 0 0"),
+        ("70_spring_picker_day.png", "background", false, "1920 1080 926 0"),
         ("attente-800x480.png", "home", true, "800 480 0 0"),
         ("attente-1280x720.png", "home", true, "1280 720 0 0"),
         ("attente-1920x1080.png", "home", true, "1920 1080 0 0"),
@@ -1589,6 +1608,17 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
             }
         }
         ui.set_day_mode(filename.ends_with("_day.png"));
+        let (season, date) = if filename.contains("_winter_") {
+            ("winter", "Thursday, December 17")
+        } else if filename.contains("_spring_") {
+            ("spring", "Friday, April 17")
+        } else if filename.contains("_fall_") {
+            ("fall", "Saturday, October 17")
+        } else {
+            ("summer", "Friday, July 17")
+        };
+        ui.set_season(season.into());
+        ui.set_calendar_date(date.into());
         if matches!(page, "home" | "trip") && !waiting {
             ui.set_private_drive(filename == "33_privacy.png");
             ui.set_perf_trip_active(!ui.get_private_drive());
@@ -1604,7 +1634,7 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
         }
 
         let offset = match filename {
-            "36_video.png" => 286.,
+            "36_video.png" => 360.,
             "29_device_day.png" | "37_edges.png" | "38_app.png" => 4096.,
             _ => 0.,
         };

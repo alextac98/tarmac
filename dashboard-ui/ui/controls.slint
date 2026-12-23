@@ -4,6 +4,7 @@ export global Symbols {
     out property <string> route: "M8 18a2.65 2.65 0 1 1-5.3 0 2.65 2.65 0 1 1 5.3 0Zm13.3-12a2.65 2.65 0 1 1-5.3 0 2.65 2.65 0 1 1 5.3 0ZM8 18h9.5a3 3 0 0 0 0-6h-11a3 3 0 0 1 0-6h9.45";
     out property <string> moon: "M21.1 14.1A9.3 9.3 0 0 1 9.9 2.9a9.3 9.3 0 1 0 11.2 11.2ZM17.4 3v5.4M14.7 5.7h5.4";
     out property <string> sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2.5M12 20.5V23M1 12h2.5M20.5 12H23M4 4l2 2M18 18l2 2M4 20l2-2M18 6l2-2";
+    out property <string> snowflake: "M12 1v22M8.8 3.1 12 6.3l3.2-3.2M8.8 20.9l3.2-3.2 3.2 3.2M2.5 6.5l19 11M2.7 10.3l4.4-1.2-1.2-4.4M18.1 19.3l-1.2-4.4 4.4-1.2M2.5 17.5l19-11M2.7 13.7l4.4 1.2-1.2 4.4M18.1 4.7l-1.2 4.4 4.4 1.2";
     out property <string> gear: "M9.6 3.6 10.2 2h3.6l.65 2.1 2.45 1.42 2.15-.53 1.8 3.09-1.55 1.65v3.8l1.55 1.69-1.8 3.12-2.16-.56-2.44 1.42-.65 2.17h-3.6L9.53 19.2l-2.44-1.42-2.16.56-1.8-3.12 1.56-1.69v-3.8L3.13 8.08l1.8-3.09 2.15.53L9.53 4.1Z M15.35 11.68a3.35 3.35 0 1 1-6.7 0 3.35 3.35 0 1 1 6.7 0Z";
     out property <string> launch: "M5 19 19 5M6 5h13v13";
     out property <string> next: "m9 5 7 7-7 7";
@@ -23,18 +24,26 @@ export global Symbols {
 
 export global Palette {
     in property <bool> day-mode;
-    out property <color> bg: day-mode ? #edf3f4 : #0c1320;
-    out property <color> bg-deep: day-mode ? #dee8eb : #08101b;
-    out property <color> surface: day-mode ? #ffffff : #172231;
-    out property <color> surface-alt: day-mode ? #dfe9ec : #202f42;
-    out property <color> surface-hover: day-mode ? #c5d6dd : #314358;
-    out property <color> border: day-mode ? #c3d1d7 : #2d3949;
+    in property <string> season: "summer";
+    out property <bool> winter-mode: season == "winter";
+    pure function shade(day: color, night: color, winter-day: color, winter-night: color) -> color {
+        if winter-mode { return day-mode ? winter-day : winter-night; }
+        return day-mode ? day : night;
+    }
+    out property <color> bg: shade(#edf3f4, #0c1320, #eef7ff, #071829);
+    out property <color> bg-deep: shade(#dee8eb, #08101b, #dcebf7, #06101e);
+    out property <color> surface: shade(#ffffff, #172231, #ffffff, #102c41);
+    out property <color> surface-alt: shade(#dfe9ec, #202f42, #d8eaf6, #183c52);
+    out property <color> surface-hover: shade(#c5d6dd, #314358, #bed9ed, #295169);
+    out property <color> border: shade(#c3d1d7, #2d3949, #bbd3e3, #29465b);
     out property <color> ink: day-mode ? #0c2231 : #f6fafc;
     out property <color> muted: day-mode ? #405969 : #b1bfd0;
     out property <color> subtle: muted;
-    out property <color> accent: day-mode ? #006450 : #79efce;
+    out property <color> accent: season == "spring" ? (day-mode ? #95365f : #ffb5d2)
+        : season == "fall" ? (day-mode ? #8e3916 : #ffbc82)
+        : shade(#006450, #79efce, #09553e, #ffda91);
     out property <color> accent-border: accent;
-    out property <color> accent-ink: day-mode ? #ffffff : #082b28;
+    out property <color> accent-ink: shade(#ffffff, #082b28, #ffffff, #10263b);
     out property <color> red: day-mode ? #a82820 : #ffafa5;
 }
 

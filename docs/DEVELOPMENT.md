@@ -383,8 +383,11 @@ quota-limited temporary filesystem ran out of space during the receiver build.
 Host checks exercise the Python helpers, Rust dashboard, supervisor,
 registry, ten C programs and two live MTP integrations. The receiver tests
 cover radio admission, configuration, loopback HTTP and OEM icons.
-The screenshot command renders Home in both themes, the Impreza layouts,
-phone access, recovery, trip controls, gauges and the static waiting frames.
+The screenshot command renders all four seasonal backgrounds by day and
+night, plus the background picker on wide and tall displays. The interactive
+preview starts on December 17, so it opens in winter. The screenshots
+also cover Impreza layouts, phone access, recovery, trip controls, gauges
+and static waiting frames.
 The Wi-Fi QR in the dry-run preview encodes sample text only.
 The command also renders three static pairing frames without touch controls.
 To update the USB fallback artwork, install Pillow and run the following

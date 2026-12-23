@@ -169,6 +169,17 @@ dashboard and pairing screen independently of the CarPlay request.
 While waiting for a fix, Tarmac uses the selected theme. The radio
 controls backlight brightness.
 
+**Seasonal background** in **Settings → Display** changes Home and This trip
+automatically. The same road winds up to a cabin through snow and Christmas
+lights in December, spring blossoms in March, a green meadow in June and
+fall colors in September. A recent GPS fix south of the equator shifts
+the schedule by six months. Without a fix, Tarmac uses the northern schedule.
+
+Tap a scene to keep it all year, or turn on **Follow the seasons** to
+restore automatic changes. You can also choose a background from your
+phone. Each scene follows your existing day and night settings. CarPlay
+keeps its own appearance.
+
 **Recover while parked.** On the dashboard, open **Settings → Touch**
 and try **Calibrate touch** if taps miss. **Manual mapping** lets
 you test a different coordinate system or shift taps left or right. If you

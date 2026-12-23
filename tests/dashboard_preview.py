@@ -269,13 +269,13 @@ class BrowserPreviewTest(unittest.TestCase):
         profile = folder / "layout-v1-800-480-0-0-0-0.txt"
         # Read the current phone settings, including non-preset pixel values.
         profile.write_text("inset_top=17\ninset_bottom=197\nsidebar=right\nscale_percent=75\n")
-        initial = frame("display", [94, 173])
+        frame("display", [94, 173])
+        initial = frame("display", [748, 432])
         options.write_text("fps=10\nmax_resolution=480\nassist_buttons=false\n")
         self.assertNotEqual(initial, frame("display"))
-        frame("display", [523, 419])
-        frame("display", [748, 432])
-        frame("display", [380, 251])
-        frame("display", [665, 319])
+        frame("display", [523, 176])
+        frame("display", [380, 317])
+        frame("display", [665, 385])
         for key in ["max_resolution=720", "fps=15", "h264_poc2=0", "assist_buttons=false"]:
             self.assertIn(key, options.read_text())
         frame("display", scroll=800)
@@ -337,12 +337,12 @@ class BrowserPreviewTest(unittest.TestCase):
         self.assertTrue(options.exists() and profile.exists())
         preserved = ["wifi-name.txt", "bluetooth-name.txt", "layout-v1-800-480-0-32-0-0.txt",
                      "touch-v1-800x480-0x0-0x0.txt"]
-        for name in preserved + ["logo.png", "dashboard-solar.txt", "name.txt"]:
+        for name in preserved + ["logo.png", "dashboard-solar.txt", "dashboard-season.txt", "name.txt"]:
             (folder / name).write_text("fixture")
         frame("reset", [314, 412])
         frame("system", [592, 431])
         for path in [options, profile, app, wheel, calls, folder / "app-icon.txt", folder / "logo.png",
-                     folder / "dashboard-solar.txt", folder / "name.txt"]:
+                     folder / "dashboard-solar.txt", folder / "dashboard-season.txt", folder / "name.txt"]:
             self.assertFalse(path.exists(), path.name)
         for name in preserved:
             self.assertEqual((folder / name).read_text(), "fixture")
@@ -504,6 +504,71 @@ class BrowserPreviewTest(unittest.TestCase):
         self.assertEqual(post("localhost:9001", "http://localhost:9002"), 403)
         self.assertEqual(post("localhost.example:9001", "http://localhost.example:9001"), 403)
         self.assertIsNone(self.server.session)
+
+    def test_seasonal_backgrounds_follow_calendar_and_preserve_carplay(self):
+        self.controls.update(display=[800, 480, 0, 0])
+
+        def frame(page, tap=None):
+            return self.frame(page, tap, size=(800, 480))
+
+        # The preview starts on December 17.
+        winter = self.frame("home", start=True, size=(800, 480))
+        folder = self.server.directory
+        options = folder / "options.txt"
+        saved = options.read_bytes()
+        choice = folder / "dashboard-season.txt"
+        self.assertFalse(choice.exists())
+        pairing = frame("pairing", [144, 306])
+        frame("home", [170, 414])
+        frame("display", [400, 430])
+        frame("background", [660, 294])
+        # Switching Automatic off pins today's scene across a season change.
+        clock = folder / "video.sock.clock"
+        pinned = frame("background", [730, 115])
+        self.assertEqual(choice.read_text(), "winter")
+        uptime = Path("/proc/uptime").read_text().split(".")[0]
+        clock.write_text(f"1773572880 {uptime}")  # March
+        self.assertEqual(frame("background"), pinned)
+        frame("background", [730, 115])
+        self.assertEqual(choice.read_text(), "auto")
+        frame("background", [730, 115])
+        self.assertEqual(choice.read_text(), "spring")
+        clock.unlink()
+        for season, point in [("winter", [150, 230]), ("spring", [550, 230]),
+                              ("fall", [550, 390]), ("summer", [150, 390])]:
+            frame("background", point)
+            self.assertEqual(choice.read_text(), season)
+        frame("display", [52, 43])
+        summer = frame("home", [52, 43])
+        self.assertNotEqual(summer, winter)
+        self.assertNotEqual(frame("pairing", [144, 306]), pairing)
+        frame("home", [170, 414])
+        frame("display", [400, 430])
+        frame("background", [300, 294])
+        frame("background", [730, 115])
+        self.assertEqual(choice.read_text(), "auto")
+        frame("display", [52, 43])
+        restored = frame("home", [52, 43])
+        self.assertNotEqual(restored, summer)
+        self.assertEqual(frame("pairing", [144, 306]), pairing)
+        frame("home", [170, 414])
+        self.controls["night"] = False
+        self.assertNotEqual(frame("home"), restored)
+
+        # Phone edits take effect immediately. Compare auto and pinned scenes
+        # with the same clock/date so a text change can't mask the wrong art.
+        for season, epoch in [("spring", 1773572880), ("summer", 1782043920),
+                              ("fall", 1792266120), ("winter", 1797536520)]:
+            uptime = Path("/proc/uptime").read_text().split(".")[0]
+            clock.write_text(f"{epoch} {uptime}")
+            expected = frame("home")
+            choice.write_text(season)
+            self.assertEqual(frame("home"), expected, season)
+            choice.write_text("winter" if season != "winter" else "summer")
+            self.assertNotEqual(frame("home"), expected, season)
+            choice.write_text("auto")
+        self.assertEqual(options.read_bytes(), saved)
+        self.assertFalse((folder / "dashboard-solar.txt").exists())
 
     def test_sunset_switch_preserves_carplay_and_updates_pairing(self):
         self.frame("home", start=True)

@@ -185,6 +185,24 @@ minutes restores the regular theme until
 the next valid sample. The receiver continues to use `theme` and the radio
 reading for CarPlay.
 
+**Seasonal background** uses a separate `dashboard-season.txt` preference
+so older receivers can still read `options.txt`. Missing or invalid values
+and a settings reset select `auto`. The phone and dashboard can pin
+`winter`, `spring`, `summer` or `fall`. The options API returns the
+preference, and display diagnostics report the active season.
+
+Automatic mode takes the month from the phone's local clock, then GPS UTC,
+then the Pi's UTC clock. A plausible but unsynchronized Pi clock can show
+the wrong season until a better time source arrives. Without a date in
+range, Tarmac shows the summer landscape. Seasons start on
+December 1, March 1, June 1 and September 1 respectively. Fresh coordinates
+south of the equator shift this calendar by six months. The same five-minute
+freshness limit applies as for sunset mode, but the phone date and coordinates
+are enough to choose the season even without UTC.
+The season selects static day and night artwork and accents
+independently of the CarPlay request. A season change refreshes the current
+page and cached pairing frame.
+
 Home has one CarPlay action with **This trip** and **Settings** on either
 side of the center shortcut. The center shows **Gauges** while a fresh OBD
 snapshot reports a connection and **Display** otherwise. A GPS-only trip

@@ -1,0 +1,67 @@
+import { Palette, Symbols, Label, Glyph } from "controls.slint";
+import { Setting } from "settings.slint";
+
+export global Landscapes {
+    public pure function name(season: string) -> string {
+        if season == "winter" { return "Winter"; }
+        if season == "spring" { return "Spring"; }
+        if season == "fall" { return "Fall"; }
+        return "Summer";
+    }
+
+    public pure function scene(season: string, day: bool) -> image {
+        if season == "winter" { return day ? @image-url("winter-day.png") : @image-url("winter-night.png"); }
+        if season == "spring" { return day ? @image-url("spring-day.png") : @image-url("spring-night.png"); }
+        if season == "fall" { return day ? @image-url("fall-day.png") : @image-url("fall-night.png"); }
+        return day ? @image-url("day.png") : @image-url("night.png");
+    }
+}
+
+export component BackgroundPicker inherits VerticalLayout {
+    in property <bool> automatic;
+    in property <string> notice;
+    callback choose(string);
+    spacing: 12px;
+
+    Setting {
+        title: "Follow the seasons";
+        detail: root.notice != "" ? root.notice : "Tap a scene to keep it all year.";
+        toggle: true; checked: root.automatic;
+        clicked => { root.choose(self.checked ? Palette.season : "auto"); }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        for season[i] in ["winter", "spring", "summer", "fall"]: Rectangle {
+            private property <bool> selected: Palette.season == season;
+            width: (parent.width - 12px) / 2; height: (parent.height - 12px) / 2;
+            x: mod(i, 2) * (self.width + 12px);
+            y: floor(i / 2) * (self.height + 12px);
+            border-radius: 16px;
+            background: self.selected ? Palette.accent : Palette.border;
+            Rectangle {
+                x: 4px; y: 4px;
+                width: parent.width - 8px; height: parent.height - 8px;
+                border-radius: 12px; clip: true;
+                Image {
+                    width: parent.width; height: parent.height; image-fit: cover;
+                    horizontal-alignment: right;
+                    source: Landscapes.scene(season, Palette.day-mode);
+                }
+                Rectangle {
+                    background: @linear-gradient(90deg, #06111ee0, #06111e00 70%);
+                }
+                Label {
+                    x: 18px; text: Landscapes.name(season); font-size: 23px;
+                    color: #fff; height: parent.height;
+                }
+                if parent.selected: Rectangle {
+                    x: parent.width - 48px; y: 12px; width: 36px; height: 36px;
+                    border-radius: 18px; background: Palette.accent;
+                    Glyph { width: 24px; commands: Symbols.check; tint: Palette.accent-ink; }
+                }
+                if press.pressed: Rectangle { background: #ffffff29; }
+                press := TouchArea { clicked => { root.choose(season); } }
+            }
+        }
+    }
+}

@@ -1,4 +1,5 @@
 //! Dashboard appearance and the corresponding diagnostics snapshot.
+use chrono::{DateTime, Datelike, Utc};
 use std::{
     f64::consts::{PI, TAU},
     fs,
@@ -9,9 +10,76 @@ use std::{
 // A rollback to 0.1.0 must still parse options.txt. Its reader rejects
 // the entire file if it contains an unknown key.
 pub const SOLAR_FILE: &str = "dashboard-solar.txt";
+pub const SEASON_FILE: &str = "dashboard-season.txt";
 
 pub fn solar_enabled(settings: &Path) -> bool {
     fs::read_to_string(settings.join(SOLAR_FILE)).is_ok_and(|s| s.trim() == "true")
+}
+
+pub fn valid_season(value: &str) -> bool {
+    matches!(value, "auto" | "winter" | "spring" | "summer" | "fall")
+}
+
+pub fn season_setting(settings: &Path) -> String {
+    fs::read_to_string(settings.join(SEASON_FILE))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| valid_season(s))
+        .unwrap_or_else(|| "auto".into())
+}
+
+// iAP2 supplies local wall time as an epoch already adjusted by the phone's
+// UTC offset. Treat it as UTC to read the same calendar fields as the clock.
+pub fn phone_time(bridge: &Path) -> Option<DateTime<Utc>> {
+    let text = fs::read_to_string(bridge.join("video.sock.clock")).ok()?;
+    let (local, received) = text.trim().split_once(' ')?;
+    let epoch = local.parse::<i64>().ok()?;
+    let age = crate::uptime_secs()?.checked_sub(received.parse().ok()?)?;
+    if age >= 86400 || !(1_700_000_000..4_102_444_800).contains(&epoch) {
+        return None;
+    }
+    DateTime::from_timestamp(epoch + age as i64, 0)
+}
+
+struct Fix {
+    utc: Option<u64>,
+    lat: f64,
+    lon: f64,
+}
+
+impl Fix {
+    fn night(&self) -> Option<bool> {
+        self.utc.map(|utc| is_night(utc, self.lat, self.lon))
+    }
+}
+
+// Same valid epoch range as the bridge's GPS clock synchronization.
+fn valid_utc(utc: u64) -> Option<u64> {
+    (1_700_000_000..=4_102_444_800)
+        .contains(&utc)
+        .then_some(utc)
+}
+
+fn automatic_season(local: Option<DateTime<Utc>>, fix: Option<&Fix>, now: u64) -> &'static str {
+    let date = local.or_else(|| {
+        let utc = fix.and_then(|fix| fix.utc).or_else(|| valid_utc(now))?;
+        DateTime::from_timestamp(utc as i64, 0)
+    });
+    // Use summer until the Pi has a usable date.
+    let Some(date) = date else {
+        return "summer";
+    };
+    let offset = if fix.is_some_and(|f| f.lat < 0.0) {
+        6
+    } else {
+        0
+    };
+    match (date.month() + offset) % 12 {
+        0..=2 => "winter",
+        3..=5 => "spring",
+        6..=8 => "summer",
+        _ => "fall",
+    }
 }
 
 pub struct Lighting {
@@ -19,15 +87,43 @@ pub struct Lighting {
     pub requested: Option<bool>,
     pub dashboard: Option<bool>,
     pub solar: &'static str,
+    pub auto_season: bool,
+    pub season: String,
 }
 
 impl Lighting {
     pub fn read(bridge: &Path, settings: &Path, theme: &str) -> Self {
+        Self::read_at(bridge, settings, theme, phone_time(bridge))
+    }
+
+    pub fn read_at(
+        bridge: &Path,
+        settings: &Path,
+        theme: &str,
+        local: Option<DateTime<Utc>>,
+    ) -> Self {
         let radio = crate::radio_night(bridge.join("video.sock.night"));
         let requested = crate::effective_night_mode(theme, radio);
-        let (dashboard, solar) = if !solar_enabled(settings) {
+        let mut season = season_setting(settings);
+        let auto_season = season == "auto";
+        let use_solar = solar_enabled(settings);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let fix = if auto_season || use_solar {
+            fs::read(bridge.join("video.sock.gps.json"))
+                .ok()
+                .and_then(|data| from_fix(&data, now))
+        } else {
+            None
+        };
+        if auto_season {
+            season = automatic_season(local, fix.as_ref(), now).into();
+        }
+        let (dashboard, solar) = if !use_solar {
             (requested, "off")
-        } else if let Some(night) = solar_night(bridge) {
+        } else if let Some(night) = fix.as_ref().and_then(Fix::night) {
             (Some(night), "active")
         } else {
             (requested, "waiting")
@@ -37,17 +133,13 @@ impl Lighting {
             requested,
             dashboard,
             solar,
+            auto_season,
+            season,
         }
     }
 }
 
-fn solar_night(bridge: &Path) -> Option<bool> {
-    let data = fs::read(bridge.join("video.sock.gps.json")).ok()?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    from_fix(&data, now)
-}
-
-fn from_fix(data: &[u8], now: u64) -> Option<bool> {
+fn from_fix(data: &[u8], now: u64) -> Option<Fix> {
     let fix: serde_json::Value = serde_json::from_slice(data).ok()?;
     let lat = fix["lat"].as_f64()?;
     let lon = fix["lon"].as_f64()?;
@@ -66,14 +158,13 @@ fn from_fix(data: &[u8], now: u64) -> Option<bool> {
     if age > 300 {
         return None;
     }
-    let utc = match fix.get("gps_utc") {
+    // The phone can provide the calendar date before either the radio or
+    // Pi supplies UTC. Fresh coordinates still identify the hemisphere.
+    let utc = valid_utc(match fix.get("gps_utc") {
         Some(epoch) => epoch.as_u64()?.checked_add(age)?,
         None => now,
-    };
-    // Same valid epoch range as the bridge's GPS clock synchronization.
-    (1_700_000_000..=4_102_444_800)
-        .contains(&utc)
-        .then(|| is_night(utc, lat, lon))
+    });
+    Some(Fix { utc, lat, lon })
 }
 
 // US Naval Observatory, https://aa.usno.navy.mil/faq/sun_approx
@@ -102,6 +193,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn automatic_seasons_follow_the_local_calendar_and_hemisphere() {
+        let south = Fix {
+            utc: Some(1_797_536_520),
+            lat: -34.0,
+            lon: 151.0,
+        };
+        let seasons = ["winter", "spring", "summer", "fall"];
+        for month in 1..=12 {
+            let date = format!("2026-{month:02}-01T00:00:00Z").parse().unwrap();
+            let index = month % 12 / 3;
+            assert_eq!(automatic_season(Some(date), None, 0), seasons[index]);
+            assert_eq!(
+                automatic_season(Some(date), Some(&south), 0),
+                seasons[(index + 2) % 4]
+            );
+        }
+        // Without the phone, use GPS before system time. A clockless Pi
+        // shows summer, even on January 1, 1970.
+        let june = 1_782_043_920;
+        assert_eq!(automatic_season(None, Some(&south), june), "summer");
+        assert_eq!(automatic_season(None, None, 1_797_536_520), "winter");
+        assert_eq!(automatic_season(None, None, 0), "summer");
+    }
+
+    #[test]
+    fn phone_date_uses_fresh_coordinates_even_without_utc() {
+        let december = DateTime::from_timestamp(1_797_536_520, 0);
+        let sydney = br#"{"lat":-33.87,"lon":151.21,"ts":40}"#;
+        let fix = from_fix(sydney, 40);
+        assert_eq!(automatic_season(december, fix.as_ref(), 40), "summer");
+        assert_eq!(fix.as_ref().and_then(Fix::night), None);
+        let stale = from_fix(sydney, 341);
+        assert_eq!(automatic_season(december, stale.as_ref(), 341), "winter");
+    }
+
+    #[test]
     fn switches_around_usno_rise_and_set_times() {
         // USNO one-day tables, rounded to the minute. Includes UTC date rollovers.
         for (lat, lon, rise, set) in [
@@ -121,22 +248,20 @@ mod tests {
 
     #[test]
     fn gps_time_advances_during_short_gaps_and_invalid_fixes_fall_back() {
+        let night = |data: &[u8], now| from_fix(data, now).and_then(|f| f.night());
         let fix = br#"{"lat":47.61,"lon":-122.33,"ts":40,"gps_utc":1797553080}"#;
-        assert_eq!(from_fix(fix, 40), Some(false));
-        assert_eq!(from_fix(fix, 160), Some(true));
-        assert_eq!(from_fix(fix, 341), None);
-        assert_eq!(from_fix(fix, 39), None);
+        assert_eq!(night(fix, 40), Some(false));
+        assert_eq!(night(fix, 160), Some(true));
+        assert_eq!(night(fix, 341), None);
+        assert_eq!(night(fix, 39), None);
         let repeat =
             br#"{"lat":47.61,"lon":-122.33,"ts":160,"gps_utc":1797553080,"gps_age_s":120}"#;
-        assert_eq!(from_fix(repeat, 160), Some(true));
-        assert_eq!(from_fix(repeat, 341), None);
-        assert_eq!(
-            from_fix(br#"{"lat":47.61,"lon":-122.33,"ts":40}"#, 40),
-            None
-        );
+        assert_eq!(night(repeat, 160), Some(true));
+        assert_eq!(night(repeat, 341), None);
+        assert_eq!(night(br#"{"lat":47.61,"lon":-122.33,"ts":40}"#, 40), None);
         let now = 1_797_553_200;
         assert_eq!(
-            from_fix(br#"{"lat":47.61,"lon":-122.33,"ts":1797553200}"#, now),
+            night(br#"{"lat":47.61,"lon":-122.33,"ts":1797553200}"#, now),
             Some(true)
         );
         for bad in [
@@ -148,7 +273,7 @@ mod tests {
             r#"{"lat":1,"lon":-181,"ts":1797553200}"#,
             r#"{"lat":1,"lon":1,"ts":1797553200,"gps_utc":0}"#,
         ] {
-            assert_eq!(from_fix(bad.as_bytes(), now), None);
+            assert_eq!(night(bad.as_bytes(), now), None);
         }
     }
 }
