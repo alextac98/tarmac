@@ -16,7 +16,7 @@ test("phone settings, recovery and trusted controls", async (t) => {
   const base = "https://tarmac.local/";
   const options = {
     sidebar: "left", return_button: true, touch: true, fps: 30, theme: "auto",
-    dashboard_solar: false, dashboard_winter: false, assist_buttons: true, max_resolution: 0, scale_percent: 100,
+    dashboard_solar: false, dashboard_season: "auto", assist_buttons: true, max_resolution: 0, scale_percent: 100,
     inset_top: "17", inset_bottom: "auto", h264_poc2: true, auto_start: true, pcm_music: false,
     pcm_calls: false, phone_play_pause: true,
   };
@@ -24,7 +24,7 @@ test("phone settings, recovery and trusted controls", async (t) => {
     "/name": "Tarmac",
     "/options": options,
     "/api/display": { night_mode: "night", theme: "auto", dashboard_mode: "night",
-      solar: "off", requested_mode: "night", services: {} },
+      solar: "off", dashboard_season: "spring", requested_mode: "night", services: {} },
     "/api/media": null,
     "/api/calibration": { state: "ready" },
     "/api/update/status": { trusted: true },
@@ -92,13 +92,15 @@ test("phone settings, recovery and trusted controls", async (t) => {
   await page.waitForSelector('#status:has-text("Reconnect CarPlay")');
   assert.deepEqual(writes.slice(1), [["/options?field=pcm_calls", "true"], ["/options?field=phone_play_pause", "false"]]);
   await go("display");
-  await click("#dashboard_winter");
-  data["/api/display"].dashboard_winter = true;
+  assert.equal(await page.inputValue("#dashboard_season"), "auto");
+  await page.waitForSelector('#display_grid:has-text("Night · Spring")');
+  await page.selectOption("#dashboard_season", "winter");
+  data["/api/display"].dashboard_season = "winter";
   await click("#save");
   await page.waitForSelector('#status:has-text("Theme applies now.")');
   await page.waitForSelector('#display_grid:has-text("Night · Winter")');
   assert.equal(await page.textContent("#status"), "Saved. Theme applies now.");
-  assert.deepEqual(writes.slice(3), [["/options?field=dashboard_winter", "true"]]);
+  assert.deepEqual(writes.slice(3), [["/options?field=dashboard_season", "winter"]]);
   await page.goto(base + "?guest#picture");
   await click("#restart_video");
   await click("#still_black");

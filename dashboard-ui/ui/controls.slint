@@ -24,7 +24,8 @@ export global Symbols {
 
 export global Palette {
     in property <bool> day-mode;
-    in property <bool> winter-mode;
+    in property <string> season: "summer";
+    out property <bool> winter-mode: season == "winter";
     pure function shade(day: color, night: color, winter-day: color, winter-night: color) -> color {
         if winter-mode { return day-mode ? winter-day : winter-night; }
         return day-mode ? day : night;
@@ -38,7 +39,9 @@ export global Palette {
     out property <color> ink: day-mode ? #0c2231 : #f6fafc;
     out property <color> muted: day-mode ? #405969 : #b1bfd0;
     out property <color> subtle: muted;
-    out property <color> accent: shade(#006450, #79efce, #09553e, #ffda91);
+    out property <color> accent: season == "spring" ? (day-mode ? #95365f : #ffb5d2)
+        : season == "fall" ? (day-mode ? #8e3916 : #ffbc82)
+        : shade(#006450, #79efce, #09553e, #ffda91);
     out property <color> accent-border: accent;
     out property <color> accent-ink: shade(#ffffff, #082b28, #ffffff, #10263b);
     out property <color> red: day-mode ? #a82820 : #ffafa5;

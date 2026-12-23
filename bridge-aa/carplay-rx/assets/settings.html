@@ -355,11 +355,15 @@
             Sunset to sunrise on the Tarmac dashboard
           </label>
           <small>Use dark colors after sunset on the dashboard and pairing screen only. Tarmac uses the theme above while waiting for vehicle GPS and time.</small>
-          <label class="check">
-            <input type="checkbox" id="dashboard_winter" />
-            Winter mode
-          </label>
-          <small>Show snowy scenery and Christmas lights in Tarmac by day and night. CarPlay stays the same.</small>
+          <label for="dashboard_season">Seasonal background</label>
+          <select id="dashboard_season">
+            <option value="auto">Automatic (follow the seasons)</option>
+            <option value="winter">Winter</option>
+            <option value="spring">Spring</option>
+            <option value="summer">Summer</option>
+            <option value="fall">Fall</option>
+          </select>
+          <small>Follow the calendar or keep one scene all year. This only changes Tarmac. Each scene has day and night artwork.</small>
         </section>
         <section>
           <h2>Current display</h2>
@@ -656,15 +660,15 @@
           el("owner_error").textContent = e.message;
         }
       };
-      const switches = {
+      const separateFields = {
         dashboard_solar: "/dashboard-solar",
-        dashboard_winter: "/options?field=dashboard_winter",
+        dashboard_season: "/options?field=dashboard_season",
         pcm_calls: "/options?field=pcm_calls",
         phone_play_pause: "/options?field=phone_play_pause",
       };
       const optionKeys = ["sidebar", "theme", "fps", "max_resolution", "scale_percent", "inset_top",
         "inset_bottom", "return_button", "assist_buttons", "h264_poc2", "auto_start", "pcm_music"];
-      const fieldsToTrack = [...optionKeys, ...Object.keys(switches)];
+      const fieldsToTrack = [...optionKeys, ...Object.keys(separateFields)];
       let baseline, originalName, saving = false;
       function readField(key) {
         return el(key).type === "checkbox" ? el(key).checked : el(key).value;
@@ -794,13 +798,13 @@
             const layout = encodeURIComponent(baseline.layout_id ?? "shared");
             await request("/options?layout=" + layout, { method: "PUT", body });
           }
-          for (const [key, path] of Object.entries(switches)) {
+          for (const [key, path] of Object.entries(separateFields)) {
             if (edits.includes(key))
               await request(path, { method: "PUT", body: String(fresh[key]) });
           }
           fillOptions(fresh);
           const feedback = ["Saved."];
-          const appearance = ["theme", "dashboard_solar", "dashboard_winter"];
+          const appearance = ["theme", "dashboard_solar", "dashboard_season"];
           if (edits.some(key => appearance.includes(key))) feedback.push("Theme applies now.");
           if (edits.includes("auto_start")) feedback.push("Startup changes on the next radio connection.");
           if (edits.some(key => ["max_resolution", "h264_poc2"].includes(key))) feedback.push("Restart the adapter.");
@@ -896,10 +900,10 @@
           const d = await (await request(authorized && page === "updates" ? "/diag" : "/api/display")).json();
           if (epoch !== accessEpoch) return;
           const mode = v => v === "day" ? "Day" : v === "night" ? "Night" : "Waiting for radio";
-          const winter = d.dashboard_winter ? " · Winter" : "";
+          const season = d.dashboard_season ? " · " + d.dashboard_season[0].toUpperCase() + d.dashboard_season.slice(1) : "";
           showCards(el("display_grid"), [
             ["Radio", mode(d.night_mode)], ["CarPlay request", mode(d.requested_mode)],
-            ["Tarmac dashboard", (d.dashboard_mode === "unknown" ? "Night · waiting for radio" : mode(d.dashboard_mode)) + winter],
+            ["Tarmac dashboard", (d.dashboard_mode === "unknown" ? "Night · waiting for radio" : mode(d.dashboard_mode)) + season],
             ["Source", d.solar === "active" ? "Sunset to sunrise" : d.solar === "waiting" ?
               "Theme until GPS and time arrive" : d.theme === "auto" ? "Radio" : "Manual"],
           ]);
@@ -928,7 +932,7 @@
             ["Radio display", d.display],
             ["Radio day/night", d.night_mode],
             ["CarPlay theme request", d.requested_mode + " (" + d.theme + ")"],
-            ["Dashboard theme", d.dashboard_mode + winter + (d.solar === "active" ? " (sunset to sunrise)" :
+            ["Dashboard theme", d.dashboard_mode + season + (d.solar === "active" ? " (sunset to sunrise)" :
               d.solar === "waiting" ? " (waiting for GPS and time)" : "")],
             ...(d.gps !== undefined ? [
               ["Vehicle GPS", d.gps.replace(/([\d.]+) km\/h/, (_, k) => Math.round(k / 1.609344) + " mph")],

@@ -16,7 +16,7 @@ mod recovery;
 mod station;
 
 pub use tarmac_config::display::DisplayGeometry;
-use tarmac_config::lighting::{Lighting, SOLAR_FILE, WINTER_FILE};
+use tarmac_config::lighting::{Lighting, SOLAR_FILE, SEASON_FILE};
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -260,7 +260,7 @@ pub struct DashboardController {
     pub shift: bool,
     pub notice: String,
     pub display: DisplayGeometry,
-    pub waiting_key: Option<(DisplayGeometry, String, bool, bool)>,
+    pub waiting_key: Option<(DisplayGeometry, String, bool, String)>,
     carplay_job: Option<Child>,
     auto_started_key: Option<(u64, i64, i64)>,
     auto_start_pending: Option<((u64, i64, i64), Instant)>,
@@ -389,6 +389,7 @@ impl DashboardController {
             "profile" => "Forget layout",
             "hide-app" => "CarPlay app",
             "icons" => "App icon",
+            "background" => "Background",
             "reset" => "Reset settings",
             "station" | "forget-station" => "Maintenance Wi-Fi",
             "keyboard" if self.edit_target == "ssid" => "Network name",
@@ -1065,20 +1066,14 @@ impl DashboardController {
 
     // A Pi can boot without a valid clock or local time zone. The receiver
     // supplies local wall time, refreshed on each iAP2 device time update.
+    fn local_time(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        tarmac_config::lighting::phone_time(&self.paths.bridge).or_else(|| {
+            if self.dry_run { chrono::DateTime::from_timestamp(1_797_536_520, 0) } else { None }
+        })
+    }
+
     pub fn clock(&self) -> (String, String, String) {
-        let local = if self.dry_run {
-            Some(1_797_536_520)
-        } else {
-            let path = self.paths.bridge.join("video.sock.clock");
-            fs::read_to_string(&path).ok().and_then(|text| {
-                let (local, received) = text.trim().split_once(' ')?;
-                let epoch = local.parse::<i64>().ok()?;
-                let age = tarmac_config::uptime_secs()?.checked_sub(received.parse().ok()?)?;
-                (age < 86400 && (1_700_000_000..4_102_444_800).contains(&epoch))
-                    .then(|| epoch + age as i64)
-            })
-        };
-        let Some(time) = local.and_then(|s| chrono::DateTime::from_timestamp(s, 0)) else {
+        let Some(time) = self.local_time() else {
             return (String::new(), String::new(), "Ready for CarPlay".into());
         };
         (
@@ -1417,18 +1412,19 @@ impl DashboardController {
     }
 
     pub fn set_dashboard_solar(&mut self, enabled: bool) {
-        self.save_switch(SOLAR_FILE, enabled, "Dashboard theme saved.");
+        self.save_preference(SOLAR_FILE, if enabled { "true" } else { "false" }, "Dashboard theme saved.");
     }
 
-    pub fn set_dashboard_winter(&mut self, enabled: bool) {
-        self.save_switch(WINTER_FILE, enabled, "Dashboard theme saved.");
+    pub fn set_dashboard_season(&mut self, season: &str) {
+        if tarmac_config::lighting::valid_season(season) {
+            self.save_preference(SEASON_FILE, season, "Background saved.");
+        }
     }
 
     // These preferences live outside options.txt so older receivers can still parse it.
-    fn save_switch(&mut self, file: &str, enabled: bool, message: &str) {
+    fn save_preference(&mut self, file: &str, value: &str, message: &str) {
         if !self.can_edit() { return; }
         self.cancel_pending_auto_start();
-        let value = if enabled { "true" } else { "false" };
         let path = self.paths.settings.join(file);
         self.notice = match atomic_write(&path, value.as_bytes(), true) {
             Ok(()) => message.into(),
@@ -1440,7 +1436,7 @@ impl DashboardController {
         if matches!(key, "pcm_calls" | "phone_play_pause") && matches!(value, "true" | "false") {
             let file = if key == "pcm_calls" { tarmac_config::PCM_CALLS_FILE }
                 else { tarmac_config::PHONE_PLAY_PAUSE_FILE };
-            return self.save_switch(file, value == "true", "Saved. Reconnect CarPlay to apply.");
+            return self.save_preference(file, value, "Saved. Reconnect CarPlay to apply.");
         }
         if !self.can_edit() { return; }
         if !matches!(key, "sidebar" | "scale_percent" | "theme" | "auto_start" | "pcm_music"
@@ -1527,7 +1523,7 @@ impl DashboardController {
 
     pub fn lighting(&self) -> (String, Lighting) {
         let theme = self.options().theme;
-        let lighting = Lighting::read(&self.paths.bridge, &self.paths.settings, &theme);
+        let lighting = Lighting::read_at(&self.paths.bridge, &self.paths.settings, &theme, self.local_time());
         (theme, lighting)
     }
 

@@ -9,7 +9,7 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use tarmac_config::lighting::{Lighting, SOLAR_FILE, WINTER_FILE};
+use tarmac_config::lighting::{Lighting, SOLAR_FILE, SEASON_FILE};
 use tarmac_config::{
     PHONE_PLAY_PAUSE_FILE, decode_logo, dir, logo, oem_name, options_json, valid_name, valid_options,
 };
@@ -261,7 +261,7 @@ fn diag_json(private: bool) -> String {
         "display": display, "night_mode": tarmac_config::mode_label(lighting.radio),
         "theme": theme, "requested_mode": tarmac_config::mode_label(lighting.requested),
         "dashboard_mode": tarmac_config::mode_label(lighting.dashboard), "solar": lighting.solar,
-        "dashboard_winter": lighting.winter,
+        "dashboard_season": lighting.season,
         "guidance": guidance, "carplay_active": carplay && streaming,
         "airplay_active": airplay && streaming, "carplay_connecting": carplay && !streaming,
         "airplay_connecting": airplay && !streaming, "usb_online": usb_online,
@@ -582,7 +582,10 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
             let boolean = matches!(body, b"true" | b"false");
             let (file, valid) = match (path, query) {
                 ("/dashboard-solar", _) => (SOLAR_FILE, boolean),
-                ("/options", "field=dashboard_winter") => (WINTER_FILE, boolean),
+                ("/options", "field=dashboard_season") => (
+                    SEASON_FILE,
+                    std::str::from_utf8(body).is_ok_and(tarmac_config::lighting::valid_season),
+                ),
                 ("/options", "field=pcm_calls") => (tarmac_config::PCM_CALLS_FILE, boolean),
                 ("/options", "field=phone_play_pause") => (PHONE_PLAY_PAUSE_FILE, boolean),
                 _ => (

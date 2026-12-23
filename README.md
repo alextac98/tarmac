@@ -169,11 +169,16 @@ dashboard and pairing screen independently of the CarPlay request.
 While waiting for a fix, Tarmac uses the selected theme. The radio
 controls backlight brightness.
 
-**Winter mode** in **Settings → Display** adds a snowy road and Christmas
-lights to Home and This trip. It uses evergreen accents by day and warm
-gold at night. You can turn it on from the dashboard or phone. It stays
-on until you turn it off or reset settings. Your CarPlay theme and
-day/night schedule stay the same.
+**Seasonal background** in **Settings → Display** changes Home and This trip
+automatically. The same road winds up to a cabin through snow and Christmas
+lights in December, spring blossoms in March, a green meadow in June and
+fall colors in September. A recent GPS fix south of the equator shifts
+the schedule by six months. Without a fix, Tarmac uses the northern schedule.
+
+Tap a scene to keep it all year, or turn on **Follow the seasons** to
+restore automatic changes. You can also choose a background from your
+phone. Each scene follows your existing day and night settings. CarPlay
+keeps its own appearance.
 
 **Recover while parked.** On the dashboard, open **Settings → Touch**
 and try **Calibrate touch** if taps miss. **Manual mapping** lets

@@ -6,6 +6,7 @@ import { Palette, Symbols, Glyph, Label, Hint, Item, Feature, Metric, Action } f
 import { Keyboard } from "keyboard.slint";
 import { StationPanel, NetworkRow } from "station.slint";
 import { Instruments } from "gauges.slint";
+import { Landscapes, BackgroundPicker } from "landscapes.slint";
 import { Home, Scenery } from "home.slint";
 import { CarSettings, Icons, IconPicker, Edge } from "advanced.slint";
 import { SettingsList, Setting, Section, Group, Reading, MusicQuality } from "settings.slint";
@@ -29,7 +30,8 @@ export component DashboardWindow inherits Window {
     in property <bool> static-wait: false;
     in-out property <string> active-page: "home";
     in-out property <bool> day-mode: false;
-    in-out property <bool> winter-mode: false;
+    in-out property <string> season: "summer";
+    in-out property <bool> auto-season: true;
     // Safe-area insets matching CarPlay CP_VIEW_AREA margins (e.g. Uconnect 7": y=16px top/bottom)
     in property <length> safe-inset-x: 0px;
     in property <length> safe-inset-y: 0px;
@@ -173,7 +175,7 @@ export component DashboardWindow inherits Window {
     callback set-sidebar(string);
     callback set-theme(string);
     callback set-dashboard-solar(bool);
-    callback set-dashboard-winter(bool);
+    callback set-dashboard-season(string);
     callback save-option(string, string);
     callback choose-icon(string);
     callback reset-settings();
@@ -208,7 +210,7 @@ export component DashboardWindow inherits Window {
 
     // Sync theme global
     changed day-mode => { Palette.day-mode = root.day-mode; }
-    changed winter-mode => { Palette.winter-mode = root.winter-mode; }
+    changed season => { Palette.season = root.season; }
 
     in property <string> clock-period;
     in property <string> calendar-date;
@@ -409,8 +411,9 @@ export component DashboardWindow inherits Window {
                         toggle: true; checked: root.solar-status != "off"; clicked => { root.set-dashboard-solar(!self.checked); }
                     }
                     Setting {
-                        title: "Winter mode"; detail: "Snow and Christmas lights in Tarmac";
-                        toggle: true; checked: root.winter-mode; clicked => { root.set-dashboard-winter(!self.checked); }
+                        title: "Seasonal background";
+                        detail: (root.auto-season ? "Automatic · " : "") + Landscapes.name(root.season);
+                        clicked => { root.navigate("background"); }
                     }
                     Group {
                         Reading { label: "Tarmac"; value: root.display-mode + (root.solar-status == "active" ? " · Solar" : root.solar-status == "waiting" ? " · Waiting for GPS" : ""); }
@@ -503,7 +506,7 @@ export component DashboardWindow inherits Window {
                     DisplaySummary {
                         car: root.car; touch: root.touch-status; visible-size: root.display-status;
                         theme: root.theme; solar: root.solar-status;
-                        current-mode: root.display-mode + (root.winter-mode ? " · Winter" : "");
+                        current-mode: root.display-mode + " · " + Landscapes.name(root.season);
                         requested: root.requested; remembered: root.remembered; icon-name: root.icon-name;
                         wifi-name: root.wifi-name; bluetooth-name: root.bluetooth-name;
                         private-drive: root.private-drive; break-minutes: root.break-minutes;
@@ -551,6 +554,10 @@ export component DashboardWindow inherits Window {
                     Action { label: "Cancel"; clicked => { root.navigate("back"); } }
                     Action { label: "Hide app"; danger: true; clicked => { root.save-option("return_button", "false"); } }
                 }
+            }
+            if root.active-page == "background": BackgroundPicker {
+                automatic: root.auto-season; notice: root.notice;
+                choose(season) => { root.set-dashboard-season(season); }
             }
             if root.active-page == "icons": IconPicker {
                 current: root.car.icon; upload: root.car-logo; has-upload: root.has-car-logo; notice: root.notice;

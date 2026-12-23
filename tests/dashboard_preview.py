@@ -337,12 +337,12 @@ class BrowserPreviewTest(unittest.TestCase):
         self.assertTrue(options.exists() and profile.exists())
         preserved = ["wifi-name.txt", "bluetooth-name.txt", "layout-v1-800-480-0-32-0-0.txt",
                      "touch-v1-800x480-0x0-0x0.txt"]
-        for name in preserved + ["logo.png", "dashboard-solar.txt", "dashboard-winter.txt", "name.txt"]:
+        for name in preserved + ["logo.png", "dashboard-solar.txt", "dashboard-season.txt", "name.txt"]:
             (folder / name).write_text("fixture")
         frame("reset", [314, 412])
         frame("system", [592, 431])
         for path in [options, profile, app, wheel, calls, folder / "app-icon.txt", folder / "logo.png",
-                     folder / "dashboard-solar.txt", folder / "dashboard-winter.txt", folder / "name.txt"]:
+                     folder / "dashboard-solar.txt", folder / "dashboard-season.txt", folder / "name.txt"]:
             self.assertFalse(path.exists(), path.name)
         for name in preserved:
             self.assertEqual((folder / name).read_text(), "fixture")
@@ -505,40 +505,68 @@ class BrowserPreviewTest(unittest.TestCase):
         self.assertEqual(post("localhost.example:9001", "http://localhost.example:9001"), 403)
         self.assertIsNone(self.server.session)
 
-    def test_winter_mode_follows_lighting_and_preserves_carplay(self):
+    def test_seasonal_backgrounds_follow_calendar_and_preserve_carplay(self):
         self.controls.update(display=[800, 480, 0, 0])
 
         def frame(page, tap=None):
             return self.frame(page, tap, size=(800, 480))
 
-        night = self.frame("home", start=True, size=(800, 480))
+        # The preview starts on December 17.
+        winter = self.frame("home", start=True, size=(800, 480))
         folder = self.server.directory
         options = folder / "options.txt"
         saved = options.read_bytes()
-        winter = folder / "dashboard-winter.txt"
-        self.assertFalse(winter.exists())
+        choice = folder / "dashboard-season.txt"
+        self.assertFalse(choice.exists())
         pairing = frame("pairing", [144, 306])
         frame("home", [170, 414])
         frame("display", [400, 430])
-        frame("display", [660, 294])
-        self.assertEqual(winter.read_text(), "true")
-        winter_night = frame("home", [52, 43])
-        self.assertNotEqual(winter_night, night)
+        frame("background", [660, 294])
+        # Switching Automatic off pins today's scene across a season change.
+        clock = folder / "video.sock.clock"
+        pinned = frame("background", [730, 115])
+        self.assertEqual(choice.read_text(), "winter")
+        uptime = Path("/proc/uptime").read_text().split(".")[0]
+        clock.write_text(f"1773572880 {uptime}")  # March
+        self.assertEqual(frame("background"), pinned)
+        frame("background", [730, 115])
+        self.assertEqual(choice.read_text(), "auto")
+        frame("background", [730, 115])
+        self.assertEqual(choice.read_text(), "spring")
+        clock.unlink()
+        for season, point in [("winter", [150, 230]), ("spring", [550, 230]),
+                              ("fall", [550, 390]), ("summer", [150, 390])]:
+            frame("background", point)
+            self.assertEqual(choice.read_text(), season)
+        frame("display", [52, 43])
+        summer = frame("home", [52, 43])
+        self.assertNotEqual(summer, winter)
         self.assertNotEqual(frame("pairing", [144, 306]), pairing)
         frame("home", [170, 414])
-        self.controls["night"] = False
-        winter_day = frame("home")
-        self.assertNotEqual(winter_day, winter_night)
-        # A phone edit updates the current page without a navigation event.
-        winter.write_text("false")
-        self.assertNotEqual(frame("home"), winter_day)
-        winter.write_text("true")
-        self.assertEqual(frame("home"), winter_day)
         frame("display", [400, 430])
-        frame("display", [300, 294])
-        self.assertEqual(winter.read_text(), "false")
-        self.controls["night"] = True
-        self.assertEqual(frame("home", [52, 43]), night)
+        frame("background", [300, 294])
+        frame("background", [730, 115])
+        self.assertEqual(choice.read_text(), "auto")
+        frame("display", [52, 43])
+        restored = frame("home", [52, 43])
+        self.assertNotEqual(restored, summer)
+        self.assertEqual(frame("pairing", [144, 306]), pairing)
+        frame("home", [170, 414])
+        self.controls["night"] = False
+        self.assertNotEqual(frame("home"), restored)
+
+        # Phone edits take effect immediately. Compare auto and pinned scenes
+        # with the same clock/date so a text change can't mask the wrong art.
+        for season, epoch in [("spring", 1773572880), ("summer", 1782043920),
+                              ("fall", 1792266120), ("winter", 1797536520)]:
+            uptime = Path("/proc/uptime").read_text().split(".")[0]
+            clock.write_text(f"{epoch} {uptime}")
+            expected = frame("home")
+            choice.write_text(season)
+            self.assertEqual(frame("home"), expected, season)
+            choice.write_text("winter" if season != "winter" else "summer")
+            self.assertNotEqual(frame("home"), expected, season)
+            choice.write_text("auto")
         self.assertEqual(options.read_bytes(), saved)
         self.assertFalse((folder / "dashboard-solar.txt").exists())
 

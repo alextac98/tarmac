@@ -326,7 +326,7 @@ pub fn reset_in(folder: &Path, geometry: Option<display::DisplayGeometry>) -> st
         return Ok(());
     }
     let preferences = ["logo.png", ICON_CHOICE, "name.txt", "app-name.txt", "options.txt",
-        lighting::SOLAR_FILE, lighting::WINTER_FILE, PCM_CALLS_FILE, PHONE_PLAY_PAUSE_FILE];
+        lighting::SOLAR_FILE, lighting::SEASON_FILE, PCM_CALLS_FILE, PHONE_PLAY_PAUSE_FILE];
     let profile = geometry.map(layout_name);
     for name in preferences.into_iter().chain(profile.as_deref()) {
         match fs::remove_file(folder.join(name)) {
@@ -346,13 +346,13 @@ pub fn options_json(geometry: Option<display::DisplayGeometry>) -> String {
         .map(|name| format!(r#","layout_id":"{name}""#))
         .unwrap_or_default();
     format!(
-        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"dashboard_winter":{},"assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{},"pcm_calls":{},"phone_play_pause":{}{}}}"#,
+        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"dashboard_season":"{}","assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{},"pcm_calls":{},"phone_play_pause":{}{}}}"#,
         o.sidebar.as_str(),
         o.return_button,
         o.fps,
         o.theme,
         lighting::solar_enabled(&dir()),
-        lighting::winter_enabled(&dir()),
+        lighting::season_setting(&dir()),
         o.assist_buttons,
         o.max_resolution,
         o.scale_percent,
