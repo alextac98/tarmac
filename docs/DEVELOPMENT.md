@@ -1,13 +1,14 @@
 # Tarmac development
 
 Use a Linux checkout of Tarmac. All commands below run from its root.
-They are independent of the Pi image build, SD card, Apple
-credentials, USB gadget and Android Auto certificate. No hardware setup is needed.
+The local checks and demos work without hardware or projection credentials.
+Only the optional [head unit USB mode](#browser-head-unit) uses a real board.
 
 | Command | T3 action | What runs |
 | --- | --- | --- |
 | `./scripts/dev doctor` | Check dependencies | Linux headers, PTY, compilers, FFmpeg/libx264, Docker/Buildx and a disposable patch check |
 | `./scripts/dev preview` | Dashboard preview | Interactive Slint dashboard in the browser with temporary settings and optional OBD data |
+| `./scripts/dev head-unit` | Terminal | H.264 video and touch through the Android Auto bridge, with a simulated USB link |
 | `./scripts/dev test` | Host tests | Dashboard and preview, supervisor, registry, maintenance helpers, C protocol suite, MTP and Android Auto TLS over PTYs |
 | `./scripts/dev updates` | Terminal | Locked Rust supervisor and registry tests with disposable signatures |
 | `./scripts/dev rehearsal` | Terminal | Isolated HTTPS owner session, simulated registry, signed install, failed startup, supervisor restart and offline boot |
@@ -19,6 +20,74 @@ T3 Code actions are manual project settings. If a new project has no actions,
 run the commands in its terminal or add the ones you use from the table.
 Run them in the worktree containing your edits. [AGENTS.md](../AGENTS.md)
 lists the checks to start with for each part of Tarmac.
+
+## Browser head unit
+
+Use a Linux computer in place of the car radio. The computer acts as an
+Android Auto head unit. It offers a display, receives the same H.264 video
+the radio would receive and forwards the video over a local WebSocket.
+The browser decodes it with WebCodecs and sends presses, drags, releases
+and the day/night signal back through the bridge. The board still handles
+Bluetooth, Wi-Fi and CarPlay with your iPhone. No firmware change or
+network connection between the computer and board is needed.
+
+### Try it without hardware
+
+Run `./scripts/dev head-unit` and open the printed loopback URL in a
+Chromium browser with H.264 support. The first run needs internet, the
+[host build tools](#first-run) and Python with `venv` and pip. It installs
+the pinned WebSocket and USB packages under `local/dev/head-unit/`.
+Use `PORT=0 ./scripts/dev head-unit` for an available port.
+
+The demo runs the C bridge and Slint dashboard on the computer with a
+temporary certificate, settings directory and pseudo-terminal. Try
+**Settings**, change **Night** to **Day**, then tap **Open CarPlay** and
+**Back to menu**. The demo cannot pair a phone. **Disconnect** discards
+the session and lets you pick another display. For the 11.6-inch Subaru,
+choose **994 × 1080** to see the centered crop of a 1920 × 1080 frame.
+Use **Full screen** to hide the controls and Esc to return.
+
+### Connect a board and iPhone
+
+1. On the bench, use a [provisioned board](SD_CARDS.md#enable-projection).
+   The board needs its Android Auto certificate and key for dashboard
+   video, plus its CarPlay identity for the iPhone. Keep a copy of the
+   **public** Android Auto certificate on the computer. The web server
+   never needs any private key from the board.
+2. Connect the board’s USB data port to the Linux computer with a data
+   cable. Install libusb 1.0 and give your user access to the Tarmac USB
+   device. The default accessory ID is `18d1:2d00`. The Subaru profile
+   starts at `18d1:4ee1` and needs access to both IDs. The server checks
+   the Tarmac descriptors before requesting accessory mode. These IDs
+   are shared with Android phones, so scope any USB permissions to Tarmac.
+3. Run `./scripts/dev head-unit --usb /path/to/test-cert.pem`. This mode
+   only needs Python, the two Python packages installed by the command
+   and libusb. Open the complete URL from the terminal, select a radio
+   and click **Connect over USB**. One tab can control the device at a time.
+4. Tap **Open CarPlay**. On the iPhone enable Bluetooth and Wi-Fi, select
+   Tarmac in Bluetooth settings and allow CarPlay. Tap the Tarmac app in
+   CarPlay to return to the dashboard. Disconnect before changing layouts.
+   If the server exits unexpectedly and the board stops responding,
+   reconnect the data cable and try again.
+   Stop the server with Ctrl+C when finished.
+
+Keep the USB URL private. Its fragment contains a random access token valid
+for this server run. The server binds to loopback, checks the browser origin
+and keeps video in memory. The real display can show notifications and
+trust codes. Touches can change the phone and saved board settings. USB
+mode reports the visible pixel dimensions as its touch grid. For example,
+the Subaru browser uses 994 × 1080 so it won't load the physical radio's
+800 × 450 calibration or layout profile. A radio with the same frame,
+crop and touch grid as the browser will share those settings. Avoid
+calibrating touch in the browser.
+
+This is an experimental video and touch bench. There is no audio,
+microphone or vehicle telemetry channel. The host suite checks encrypted
+video handoff and phone touch reports on a simulated link. After building
+the demo, run `local/dev/head-unit/bin/python tests/head_unit.py -v` for
+WebSocket and simulated USB discovery checks. USB enumeration on the board,
+wireless pairing, physical radio behavior and [parked checks](IMPREZA.md#parked-test)
+still need hardware.
 
 ## Interactive dashboard
 

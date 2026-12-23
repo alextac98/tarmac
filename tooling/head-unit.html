@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tarmac · Head unit</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; --mint: #7decd2; --muted: #a3b3c6; --line: #283343;
+    background: #080c12; color: #f0f5fa; font: 14px system-ui, sans-serif }
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  body { display: flex; flex-direction: column; height: 100dvh; margin: 0 }
+  header, footer, .group, button, .brand { display: flex; align-items: center; gap: 10px }
+  header, footer { flex-wrap: wrap; padding: 12px 20px }
+  header { border-bottom: 1px solid var(--line); background: #101720 }
+  .brand { font-size: 17px; font-weight: 630; letter-spacing: -.3px }
+  .brand small { font-size: 14px; color: var(--muted); font-weight: 450; letter-spacing: 0 }
+  .group { flex-wrap: wrap; margin-left: auto; gap: 8px }
+  #source { color: var(--mint); background: #14312f; border-radius: 5px; padding: 4px 8px;
+    font-weight: 560; font-size: 12px }
+  button, select { font: inherit; height: 38px; background: #17212e; color: inherit;
+    border: 1px solid #324054; border-radius: 9px; min-width: 0; padding: 0 12px; cursor: pointer }
+  button { justify-content: center; gap: 8px }
+  select { padding-right: 4px }
+  button:enabled:hover, select:enabled:hover { border-color: var(--mint); background: #1b2a39 }
+  select:disabled { opacity: 1; color: #c0cddd; background: transparent; cursor: default }
+  :focus-visible { outline: 2px solid var(--mint); outline-offset: 2px }
+  .icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round }
+  #expand { padding: 0 9px }
+  main { display: grid; place-items: center; flex: 1; min-height: 0; margin: 18px; container-type: size }
+  main:fullscreen { margin: 0; background: #000 }
+  canvas { width: min(100cqw, 100cqh * var(--ratio)); height: auto; touch-action: none;
+    cursor: pointer; box-shadow: 0 0 0 1px #3a4452, 0 0 0 7px #05080d, 0 12px 42px #0008; user-select: none }
+  main:fullscreen canvas { box-shadow: none }
+  section { width: min(100%, 450px); max-height: 100%; overflow: auto; padding: 6px; text-align: center }
+  h1 { font-size: 22px; letter-spacing: -.4px; margin: 0 0 10px }
+  p { color: var(--muted); line-height: 1.6; margin: 0 }
+  #connect { margin: 20px auto 0; padding: 0 24px; height: 44px; background: var(--mint);
+    color: #062222; border: 0; font-weight: 640 }
+  #connect:hover { background: #a0f7e1 }
+  footer { font-size: 12px; padding-top: 0; color: var(--muted); font-variant-numeric: tabular-nums }
+  #state { display: flex; align-items: center; gap: 7px }
+  #state::before { content: ""; width: 7px; height: 7px; background: currentColor; border-radius: 50% }
+  #state.live { color: var(--mint) }
+  #hint { margin-left: auto }
+  @media (max-width: 940px) {
+    header, footer { padding: 8px 10px; justify-content: center; gap: 8px }
+    .group { justify-content: center; margin: auto }
+    #hint { margin: auto; text-align: center }
+  }
+  @media (max-width: 640px) {
+    header { flex-direction: column }
+    .brand { flex-wrap: wrap; justify-content: center; font-size: 15px }
+    .group { width: 100% }
+    #layout { width: 100% }
+    main { margin: 10px }
+  }
+  @media (max-height: 500px) {
+    header { padding: 5px; flex-direction: row }
+    .brand, footer { display: none }
+    .group { flex-wrap: nowrap }
+    main { margin: 8px }
+    select { width: auto; flex: 1 }
+  }
+</style>
+<header>
+  <div class="brand">
+    <svg width="25" height="24" viewBox="0 0 28 26" fill="var(--mint)" aria-hidden="true">
+      <path d="M0 0h28v6H0zM11 6h6l5 19h-6l-1-6h-2l-1 6H6z" fill-rule="evenodd"/>
+      <path stroke="#101720" stroke-width="1.4" stroke-dasharray="3 2" d="M14 6v13"/>
+    </svg>
+    Tarmac <small>Head unit</small>
+    <span id="source"></span>
+  </div>
+  <div class="group">
+    <select id="layout" aria-label="Radio display"></select>
+    <select id="lighting" aria-label="Radio light signal">
+      <option value="night">Night</option><option value="day">Day</option>
+    </select>
+    <button id="expand" aria-label="Full screen" title="Full screen" hidden>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></svg>
+    </button>
+    <button id="stop" hidden>Disconnect</button>
+  </div>
+</header>
+<main>
+  <canvas id="screen" hidden aria-label="Tarmac touchscreen"></canvas>
+  <section role="status">
+    <h1 id="title">Loading head unit…</h1>
+    <p id="message"></p>
+    <button id="connect" hidden>Connect</button>
+  </section>
+</main>
+<footer>
+  <span id="state">Offline</span>
+  <span id="geometry"></span>
+  <span id="hint"></span>
+</footer>
+<script type="module" src="head-unit.js"></script>
+</html>

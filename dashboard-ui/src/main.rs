@@ -6,9 +6,11 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(feature = "browser-preview")]
     if let [mode, directory] = args.as_slice()
-        && mode == "--browser-preview"
+        && matches!(mode.as_str(), "--browser-preview" | "--head-unit-preview")
     {
-        if let Err(error) = tarmac_dashboard_ui::browser_preview::run(directory.as_ref()) {
+        let head_unit = mode == "--head-unit-preview";
+        if let Err(error) = tarmac_dashboard_ui::browser_preview::run(directory.as_ref(), head_unit)
+        {
             eprintln!("Browser preview failed · {error}");
             std::process::exit(1);
         }

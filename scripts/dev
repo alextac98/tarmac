@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Local Linux development only. No release build, credentials or device access.
+# Local Linux development. Only head-unit --usb opens an attached board.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="$PWD/local/dev/target"
@@ -62,7 +62,8 @@ host_tests() {
 
 screenshots() {
     check_dashboard
-    cargo run --locked --manifest-path "$manifest" -- --screenshot local/dev/screenshots
+    # A running head unit reuses this binary when the browser reconnects.
+    cargo run --locked --manifest-path "$manifest" --features browser-preview -- --screenshot local/dev/screenshots
 }
 
 case "${1:-help}" in
@@ -80,9 +81,22 @@ case "${1:-help}" in
         require_tools python3
         exec python3 scripts/dev-preview.py
         ;;
+    head-unit)
+        shift
+        require_tools python3
+        if [[ $# == 0 ]]; then
+            check_host
+            python3 scripts/dev-protocol.py --build-phone
+            cargo build --locked --manifest-path "$manifest" --features browser-preview
+        fi
+        venv=local/dev/head-unit
+        if [[ ! -x $venv/bin/python ]]; then python3 -m venv "$venv"; fi
+        "$venv/bin/python" -m pip install --disable-pip-version-check -q -r tooling/head-unit-requirements.txt
+        exec "$venv/bin/python" scripts/dev-head-unit.py "$@"
+        ;;
     screenshots) screenshots ;;
     receiver) scripts/dev-receiver.sh ;;
     rehearsal) scripts/dev-receiver.sh; scripts/dev-update-rehearsal.sh ;;
     all) host_tests; screenshots; scripts/dev-receiver.sh; scripts/dev-update-rehearsal.sh ;;
-    *) echo "Usage: ./scripts/dev {doctor|test|updates|preview|screenshots|receiver|rehearsal|all}" >&2; exit 2 ;;
+    *) echo "Usage: ./scripts/dev {doctor|test|updates|preview|head-unit [--usb CERT]|screenshots|receiver|rehearsal|all}" >&2; exit 2 ;;
 esac
