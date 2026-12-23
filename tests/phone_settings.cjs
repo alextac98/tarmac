@@ -16,7 +16,7 @@ test("phone settings, recovery and trusted controls", async (t) => {
   const base = "https://tarmac.local/";
   const options = {
     sidebar: "left", return_button: true, touch: true, fps: 30, theme: "auto",
-    dashboard_solar: false, assist_buttons: true, max_resolution: 0, scale_percent: 100,
+    dashboard_solar: false, dashboard_winter: false, assist_buttons: true, max_resolution: 0, scale_percent: 100,
     inset_top: "17", inset_bottom: "auto", h264_poc2: true, auto_start: true, pcm_music: false,
     pcm_calls: false, phone_play_pause: true,
   };
@@ -91,6 +91,14 @@ test("phone settings, recovery and trusted controls", async (t) => {
   await click("#save");
   await page.waitForSelector('#status:has-text("Reconnect CarPlay")');
   assert.deepEqual(writes.slice(1), [["/options?field=pcm_calls", "true"], ["/options?field=phone_play_pause", "false"]]);
+  await go("display");
+  await click("#dashboard_winter");
+  data["/api/display"].dashboard_winter = true;
+  await click("#save");
+  await page.waitForSelector('#status:has-text("Theme applies now.")');
+  await page.waitForSelector('#display_grid:has-text("Night · Winter")');
+  assert.equal(await page.textContent("#status"), "Saved. Theme applies now.");
+  assert.deepEqual(writes.slice(3), [["/options?field=dashboard_winter", "true"]]);
   await page.goto(base + "?guest#picture");
   await click("#restart_video");
   await click("#still_black");
@@ -156,6 +164,7 @@ test("parked development opt-in, exact revision and offline return", async (t) =
     if (path === "/maintenance") return route.fulfill({ path: "supervisor/assets/maintenance.html" });
     if (path === "/owner.css") return route.fulfill({ path: "supervisor/assets/owner.css" });
     if (path === "/api/update/status") return route.fulfill({ json: status });
+    if (path === "/api/update/wifi") return route.fulfill({ json: { configured: status.configured } });
     if (req.method() !== "POST") return route.fulfill({ status: 404 });
     writes.push([path, JSON.parse(req.postData())]);
     if (path === "/api/update/development") {

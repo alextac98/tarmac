@@ -17,7 +17,7 @@ export component SettingsList inherits Rectangle {
         spacing: 4px;
         for tab in [
             { page: "settings", title: "CarPlay", icon: Symbols.cast },
-            { page: "display", title: "Display", icon: Symbols.sun },
+            { page: "display", title: "Display", icon: Palette.winter-mode ? Symbols.snowflake : Symbols.sun },
             { page: "touch", title: "Touch", icon: Symbols.sliders },
             { page: "network", title: "Phone", icon: Symbols.phone },
             { page: "help", title: "Help", icon: Symbols.help },

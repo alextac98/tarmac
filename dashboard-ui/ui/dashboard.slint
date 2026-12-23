@@ -29,6 +29,7 @@ export component DashboardWindow inherits Window {
     in property <bool> static-wait: false;
     in-out property <string> active-page: "home";
     in-out property <bool> day-mode: false;
+    in-out property <bool> winter-mode: false;
     // Safe-area insets matching CarPlay CP_VIEW_AREA margins (e.g. Uconnect 7": y=16px top/bottom)
     in property <length> safe-inset-x: 0px;
     in property <length> safe-inset-y: 0px;
@@ -172,6 +173,7 @@ export component DashboardWindow inherits Window {
     callback set-sidebar(string);
     callback set-theme(string);
     callback set-dashboard-solar(bool);
+    callback set-dashboard-winter(bool);
     callback save-option(string, string);
     callback choose-icon(string);
     callback reset-settings();
@@ -206,6 +208,7 @@ export component DashboardWindow inherits Window {
 
     // Sync theme global
     changed day-mode => { Palette.day-mode = root.day-mode; }
+    changed winter-mode => { Palette.winter-mode = root.winter-mode; }
 
     in property <string> clock-period;
     in property <string> calendar-date;
@@ -405,6 +408,10 @@ export component DashboardWindow inherits Window {
                         title: "Sunset to sunrise"; detail: "Use local daylight for Tarmac only";
                         toggle: true; checked: root.solar-status != "off"; clicked => { root.set-dashboard-solar(!self.checked); }
                     }
+                    Setting {
+                        title: "Winter mode"; detail: "Snow and Christmas lights in Tarmac";
+                        toggle: true; checked: root.winter-mode; clicked => { root.set-dashboard-winter(!self.checked); }
+                    }
                     Group {
                         Reading { label: "Tarmac"; value: root.display-mode + (root.solar-status == "active" ? " · Solar" : root.solar-status == "waiting" ? " · Waiting for GPS" : ""); }
                         Reading { label: "CarPlay request"; value: root.requested; }
@@ -495,7 +502,8 @@ export component DashboardWindow inherits Window {
                     spacing: 6px;
                     DisplaySummary {
                         car: root.car; touch: root.touch-status; visible-size: root.display-status;
-                        theme: root.theme; solar: root.solar-status; current-mode: root.display-mode;
+                        theme: root.theme; solar: root.solar-status;
+                        current-mode: root.display-mode + (root.winter-mode ? " · Winter" : "");
                         requested: root.requested; remembered: root.remembered; icon-name: root.icon-name;
                         wifi-name: root.wifi-name; bluetooth-name: root.bluetooth-name;
                         private-drive: root.private-drive; break-minutes: root.break-minutes;

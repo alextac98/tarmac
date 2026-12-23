@@ -9,9 +9,14 @@ use std::{
 // A rollback to 0.1.0 must still parse options.txt. Its reader rejects
 // the entire file if it contains an unknown key.
 pub const SOLAR_FILE: &str = "dashboard-solar.txt";
+pub const WINTER_FILE: &str = "dashboard-winter.txt";
 
 pub fn solar_enabled(settings: &Path) -> bool {
     fs::read_to_string(settings.join(SOLAR_FILE)).is_ok_and(|s| s.trim() == "true")
+}
+
+pub fn winter_enabled(settings: &Path) -> bool {
+    fs::read_to_string(settings.join(WINTER_FILE)).is_ok_and(|s| s.trim() == "true")
 }
 
 pub struct Lighting {
@@ -19,6 +24,7 @@ pub struct Lighting {
     pub requested: Option<bool>,
     pub dashboard: Option<bool>,
     pub solar: &'static str,
+    pub winter: bool,
 }
 
 impl Lighting {
@@ -37,6 +43,7 @@ impl Lighting {
             requested,
             dashboard,
             solar,
+            winter: winter_enabled(settings),
         }
     }
 }

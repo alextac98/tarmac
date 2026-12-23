@@ -185,6 +185,11 @@ minutes restores the regular theme until
 the next valid sample. The receiver continues to use `theme` and the radio
 reading for CarPlay.
 
+**Winter mode** is an optional dashboard preference in `dashboard-winter.txt`.
+It selects a static landscape and palette for the current dashboard lighting.
+Changing it from either settings screen refreshes the menu and cached pairing
+frame. It defaults to off and has no effect on the CarPlay request.
+
 Home has one CarPlay action with **This trip** and **Settings** on either
 side of the center shortcut. The center shows **Gauges** while a fresh OBD
 snapshot reports a connection and **Display** otherwise. A GPS-only trip

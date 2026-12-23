@@ -269,13 +269,13 @@ class BrowserPreviewTest(unittest.TestCase):
         profile = folder / "layout-v1-800-480-0-0-0-0.txt"
         # Read the current phone settings, including non-preset pixel values.
         profile.write_text("inset_top=17\ninset_bottom=197\nsidebar=right\nscale_percent=75\n")
-        initial = frame("display", [94, 173])
+        frame("display", [94, 173])
+        initial = frame("display", [748, 432])
         options.write_text("fps=10\nmax_resolution=480\nassist_buttons=false\n")
         self.assertNotEqual(initial, frame("display"))
-        frame("display", [523, 419])
-        frame("display", [748, 432])
-        frame("display", [380, 251])
-        frame("display", [665, 319])
+        frame("display", [523, 176])
+        frame("display", [380, 317])
+        frame("display", [665, 385])
         for key in ["max_resolution=720", "fps=15", "h264_poc2=0", "assist_buttons=false"]:
             self.assertIn(key, options.read_text())
         frame("display", scroll=800)
@@ -337,12 +337,12 @@ class BrowserPreviewTest(unittest.TestCase):
         self.assertTrue(options.exists() and profile.exists())
         preserved = ["wifi-name.txt", "bluetooth-name.txt", "layout-v1-800-480-0-32-0-0.txt",
                      "touch-v1-800x480-0x0-0x0.txt"]
-        for name in preserved + ["logo.png", "dashboard-solar.txt", "name.txt"]:
+        for name in preserved + ["logo.png", "dashboard-solar.txt", "dashboard-winter.txt", "name.txt"]:
             (folder / name).write_text("fixture")
         frame("reset", [314, 412])
         frame("system", [592, 431])
         for path in [options, profile, app, wheel, calls, folder / "app-icon.txt", folder / "logo.png",
-                     folder / "dashboard-solar.txt", folder / "name.txt"]:
+                     folder / "dashboard-solar.txt", folder / "dashboard-winter.txt", folder / "name.txt"]:
             self.assertFalse(path.exists(), path.name)
         for name in preserved:
             self.assertEqual((folder / name).read_text(), "fixture")
@@ -504,6 +504,43 @@ class BrowserPreviewTest(unittest.TestCase):
         self.assertEqual(post("localhost:9001", "http://localhost:9002"), 403)
         self.assertEqual(post("localhost.example:9001", "http://localhost.example:9001"), 403)
         self.assertIsNone(self.server.session)
+
+    def test_winter_mode_follows_lighting_and_preserves_carplay(self):
+        self.controls.update(display=[800, 480, 0, 0])
+
+        def frame(page, tap=None):
+            return self.frame(page, tap, size=(800, 480))
+
+        night = self.frame("home", start=True, size=(800, 480))
+        folder = self.server.directory
+        options = folder / "options.txt"
+        saved = options.read_bytes()
+        winter = folder / "dashboard-winter.txt"
+        self.assertFalse(winter.exists())
+        pairing = frame("pairing", [144, 306])
+        frame("home", [170, 414])
+        frame("display", [400, 430])
+        frame("display", [660, 294])
+        self.assertEqual(winter.read_text(), "true")
+        winter_night = frame("home", [52, 43])
+        self.assertNotEqual(winter_night, night)
+        self.assertNotEqual(frame("pairing", [144, 306]), pairing)
+        frame("home", [170, 414])
+        self.controls["night"] = False
+        winter_day = frame("home")
+        self.assertNotEqual(winter_day, winter_night)
+        # A phone edit updates the current page without a navigation event.
+        winter.write_text("false")
+        self.assertNotEqual(frame("home"), winter_day)
+        winter.write_text("true")
+        self.assertEqual(frame("home"), winter_day)
+        frame("display", [400, 430])
+        frame("display", [300, 294])
+        self.assertEqual(winter.read_text(), "false")
+        self.controls["night"] = True
+        self.assertEqual(frame("home", [52, 43]), night)
+        self.assertEqual(options.read_bytes(), saved)
+        self.assertFalse((folder / "dashboard-solar.txt").exists())
 
     def test_sunset_switch_preserves_carplay_and_updates_pairing(self):
         self.frame("home", start=True)

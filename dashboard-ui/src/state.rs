@@ -16,7 +16,7 @@ mod recovery;
 mod station;
 
 pub use tarmac_config::display::DisplayGeometry;
-use tarmac_config::lighting::{Lighting, SOLAR_FILE};
+use tarmac_config::lighting::{Lighting, SOLAR_FILE, WINTER_FILE};
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -260,7 +260,7 @@ pub struct DashboardController {
     pub shift: bool,
     pub notice: String,
     pub display: DisplayGeometry,
-    pub waiting_key: Option<(DisplayGeometry, String, bool)>,
+    pub waiting_key: Option<(DisplayGeometry, String, bool, bool)>,
     carplay_job: Option<Child>,
     auto_started_key: Option<(u64, i64, i64)>,
     auto_start_pending: Option<((u64, i64, i64), Instant)>,
@@ -1418,6 +1418,10 @@ impl DashboardController {
 
     pub fn set_dashboard_solar(&mut self, enabled: bool) {
         self.save_switch(SOLAR_FILE, enabled, "Dashboard theme saved.");
+    }
+
+    pub fn set_dashboard_winter(&mut self, enabled: bool) {
+        self.save_switch(WINTER_FILE, enabled, "Dashboard theme saved.");
     }
 
     // These preferences live outside options.txt so older receivers can still parse it.

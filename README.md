@@ -169,6 +169,12 @@ dashboard and pairing screen independently of the CarPlay request.
 While waiting for a fix, Tarmac uses the selected theme. The radio
 controls backlight brightness.
 
+**Winter mode** in **Settings → Display** adds a snowy road and Christmas
+lights to Home and This trip. It uses evergreen accents by day and warm
+gold at night. You can turn it on from the dashboard or phone. It stays
+on until you turn it off or reset settings. Your CarPlay theme and
+day/night schedule stay the same.
+
 **Recover while parked.** On the dashboard, open **Settings → Touch**
 and try **Calibrate touch** if taps miss. **Manual mapping** lets
 you test a different coordinate system or shift taps left or right. If you
