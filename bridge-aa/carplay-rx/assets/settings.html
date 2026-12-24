@@ -243,6 +243,11 @@
           </label>
           <small>Tap the shared wheel button to pause or resume when the iPhone reports no calls. Reconnect CarPlay after saving.</small>
           <label class="check">
+            <input id="voice_calls" type="checkbox" />
+            Use voice volume for calls
+          </label>
+          <small>Try this if the volume bar moves but the caller stays at the same level. Starting with the next call, Tarmac uses the radio’s voice channel when available. This pauses spoken directions during calls and may reduce sound quality. Start at low volume.</small>
+          <label class="check">
             <input id="pcm_calls" type="checkbox" />
             Offer only uncompressed call audio (PCM)
           </label>
@@ -664,6 +669,7 @@
         dashboard_solar: "/dashboard-solar",
         dashboard_season: "/options?field=dashboard_season",
         pcm_calls: "/options?field=pcm_calls",
+        voice_calls: "/options?field=voice_calls",
         phone_play_pause: "/options?field=phone_play_pause",
       };
       const optionKeys = ["sidebar", "theme", "fps", "max_resolution", "scale_percent", "inset_top",
@@ -807,8 +813,9 @@
           const appearance = ["theme", "dashboard_solar", "dashboard_season"];
           if (edits.some(key => appearance.includes(key))) feedback.push("Theme applies now.");
           if (edits.includes("auto_start")) feedback.push("Startup changes on the next radio connection.");
+          if (edits.includes("voice_calls")) feedback.push("Voice volume applies to the next call.");
           if (edits.some(key => ["max_resolution", "h264_poc2"].includes(key))) feedback.push("Restart the adapter.");
-          else if (appChanged || edits.some(key => !appearance.includes(key) && key !== "auto_start"))
+          else if (appChanged || edits.some(key => !appearance.includes(key) && !["auto_start", "voice_calls"].includes(key)))
             feedback.push("Reconnect CarPlay to apply.");
           status.textContent = feedback.join(" ");
           if (page === "display") loadDiag();

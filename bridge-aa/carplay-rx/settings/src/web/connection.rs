@@ -74,6 +74,9 @@ fn event(line: &str, phone: bool) -> Option<String> {
         (false, "AA_INPUT_BINDING_STATUS") => &["status"],
         (false, "AA_CALL_OFFER") => &["answer", "end", "hook", "tel", "cluster"],
         (false, "AA_CALL_CHANNEL") => &["ready"],
+        (false, "AA_CALL_AUDIO") => &["sink", "hz", "channels", "blocks", "peak", "clipped", "underflows", "stalls", "fallback", "late", "max_wait_ms"],
+        (false, "AUDIO_FOCUS") => &["state"],
+        (false, "AA_CALL_VOICE_UNAVAILABLE") => &[],
         (false, "AA_CALL_KEY") => &["key", "long", "forwarded"],
         (true, "CP_CALL_SUBSCRIBE") => &["sent"],
         (true, "CP_CALL_HID") => &["button", "tracked"],
@@ -127,7 +130,7 @@ fn event(line: &str, phone: bool) -> Option<String> {
     };
     out.push_str(name);
     // At most one value per field. Never forward a free-form error or label.
-    let args: Vec<_> = words.take(10).filter_map(|w| w.split_once('=')).collect();
+    let args: Vec<_> = words.take(11).filter_map(|w| w.split_once('=')).collect();
     for key in fields {
         let Some((_, value)) = args.iter().find(|(k, _)| k == key) else {
             continue;
@@ -148,8 +151,10 @@ fn event(line: &str, phone: bool) -> Option<String> {
                     | "Pause"
             ),
             "route" => matches!(*value, "music" | "alternate" | "main" | "call"),
+            "sink" => matches!(*value, "media" | "voice"),
             "codec" => matches!(*value, "aac" | "pcm" | "opus" | "other"),
             "timed" => matches!(*value, "0" | "1"),
+            "state" if name == "AUDIO_FOCUS" => matches!(*value, "1" | "2" | "3" | "4" | "5" | "6" | "7"),
             "state" => super::is_calibration_state(value),
             "reason" if name == "AUDIO_STOP" => matches!(
                 *value,
@@ -280,6 +285,7 @@ fn summarize(log: &str, phone: bool) -> String {
     let mut first_rate = None;
     let mut audio = std::collections::VecDeque::new();
     let mut microphone = std::collections::VecDeque::new();
+    let mut call_audio = std::collections::VecDeque::new();
     let mut volume = std::collections::VecDeque::new();
     let mut calls = std::collections::VecDeque::new();
     let mut slow = std::collections::VecDeque::new();
@@ -308,6 +314,14 @@ fn summarize(log: &str, phone: bool) -> String {
             continue;
         };
         let name = row.split_ascii_whitespace().nth(usize::from(!phone)).unwrap_or_default();
+        // Keep the most recent call formats even after music has resumed.
+        if name == "AA_CALL_AUDIO" || row.starts_with("CP_AUDIO route=call ") {
+            if call_audio.len() == 3 {
+                call_audio.pop_front();
+            }
+            call_audio.push_back(row);
+            continue;
+        }
         let audio_event = name.starts_with("AUDIO_") || name.starts_with("CP_AUDIO");
         if audio_event && name != "AUDIO_STATS" && !first_audio.iter().any(|(key, _)| key == name) {
             first_audio.push((name.to_owned(), row.clone()));
@@ -367,7 +381,7 @@ fn summarize(log: &str, phone: bool) -> String {
     if !setup.is_empty() {
         let _ = writeln!(out, "Bluetooth setup: {}", setup.make_contiguous().join(" -> "));
     }
-    if recent.is_empty() && setup.is_empty() {
+    if recent.is_empty() && setup.is_empty() && call_audio.is_empty() {
         out.push_str("No events yet\n");
     }
     first_audio.retain(|(_, row)| !recent.contains(row));
@@ -391,7 +405,7 @@ fn summarize(log: &str, phone: bool) -> String {
             let _ = writeln!(out, "{row}");
         }
     }
-    for row in calls.into_iter().chain(audio).chain(microphone).chain(volume).chain(slow) {
+    for row in calls.into_iter().chain(audio).chain(call_audio).chain(microphone).chain(volume).chain(slow) {
         let _ = writeln!(out, "{row}");
     }
     if !rates.is_empty() {
@@ -468,10 +482,11 @@ fn capture() -> Snapshot {
     let theme = options.theme;
     let _ = writeln!(
         details,
-        "Saved preferences max_fps={} pcm_music={} pcm_calls={} phone_play_pause={}",
+        "Saved preferences max_fps={} pcm_music={} pcm_calls={} voice_calls={} phone_play_pause={}",
         options.fps,
         options.pcm_music,
         options.pcm_calls,
+        tarmac_config::voice_calls_in(&tarmac_config::dir()),
         tarmac_config::phone_play_pause()
     );
     let lighting = tarmac_config::lighting::Lighting::read(&bridge, &tarmac_config::dir(), &theme);
@@ -807,16 +822,23 @@ mod tests {
     #[test]
     fn voice_report_keeps_only_bounded_levels_and_control_events() {
         let mut log = "1 AA_VOLUME_KEYS up=0 down=1 name=PRIVATE\n2 AUDIO_START session=4 discarded=0 call=1 preroll_ms=40\n".to_string();
+        log.push_str("2 AUDIO_FOCUS state=6 name=PRIVATE\n2 AUDIO_FOCUS state=PRIVATE\n");
+        log.push_str(&"2 AA_CALL_AUDIO sink=voice hz=16000 channels=1 blocks=100 peak=32767 clipped=2 underflows=1 stalls=0 fallback=0 late=5 max_wait_ms=200 data=PRIVATE\n".repeat(10));
+        log.push_str("2 AA_CALL_AUDIO sink=PRIVATE hz=PRIVATE\n");
         log.push_str(&"3 AA_MIC_STATS rate=16000 voice=0 frames=188 dropped=1 peak=2345 clipped=0 max_gap_ms=48 pcm=PRIVATE\n4 AA_VOLUME_PRESS up=1 forwarded=1 call=1 text=PRIVATE\n".repeat(20));
         log.push_str("5 AUDIO_STATS sent=1 acks=1 unacked=0 window=4 session=4 streaming=1 discarded=0 underflows=0 peak=8000 focus=2");
         let aa = summarize(&log, false);
         assert!(aa.contains("up=0 down=1") && aa.contains("call=1 preroll_ms=40"));
         assert_eq!(aa.matches("AA_MIC_STATS").count(), 3);
+        assert_eq!(aa.matches("AA_CALL_AUDIO").count(), 3);
+        assert!(aa.contains("AUDIO_FOCUS state=6") && aa.contains("fallback=0 late=5 max_wait_ms=200"));
+        assert!(aa.contains("sink=voice hz=16000 channels=1 blocks=100 peak=32767 clipped=2 underflows=1 stalls=0"));
         assert_eq!(aa.matches("AA_VOLUME_PRESS").count(), 4);
         assert!(aa.contains("dropped=1 peak=2345 clipped=0 max_gap_ms=48"));
         assert!(aa.contains("peak=8000"));
         let cp = summarize("CP_MIC_READY rate=24000 channels=1 name=PRIVATE\nCP_AUDIO route=call codec=opus hz=24000 channels=1", true);
         assert!(cp.contains("rate=24000 channels=1") && cp.contains("route=call codec=opus"));
+        assert_eq!(cp.matches("route=call").count(), 1);
         assert!(!aa.contains("PRIVATE") && !cp.contains("PRIVATE"));
     }
 

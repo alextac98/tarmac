@@ -10,6 +10,12 @@ static void capture(int ch,int id,const void *data,size_t n){
  assert(out_n<64);out_ch[out_n]=ch;out_id[out_n]=id;out_len[out_n]=n;memcpy(out_body[out_n],data,n<16?n:16);out_n++;
 }
 static void play(int blocks){for(int i=0;i<blocks;i++)assert(send(pcm_peer,pcm,sizeof pcm,0)==(ssize_t)sizeof pcm);}
+static void speech_packet(int peer,uint64_t now){
+ unsigned char packet[8+sizeof pcm];
+ for(int i=7;i>=0;i--){packet[i]=(unsigned char)now;now>>=8;}
+ memcpy(packet+8,pcm,sizeof pcm);
+ assert(send(peer,packet,sizeof packet,0)==sizeof packet);
+}
 static int media_peer;
 static void media_packet(unsigned kind,unsigned stream,uint64_t due){
  unsigned char packet[MEDIA_HEADER+sizeof pcm]={0};
@@ -34,6 +40,8 @@ int main(void){
  const uint64_t start=0,t=10000000;
  /* Uconnect VP2 media sink CONFIG from the car: HEADUNIT, max_unacked 4096, index 0. */
  unsigned char uconnect[]={0x08,0x02,0x10,0x80,0x20,0x18,0x00};
+ audio_on_config((unsigned char[]){8,2,16,4,24,1},6);
+ assert(!audio_ready);
  audio_on_config(uconnect,sizeof uconnect);
  assert(audio_ready&&audio_max_unacked==4096&&out_n==0); /* no START before audio focus */
  /* CarPlay PCM without focus: request GAIN once, stream nothing. */
@@ -276,6 +284,103 @@ int main(void){
  audio_pump(boot+7860000,origin);
  assert(audio_streaming&&!media_clock.stream&&!audio_prime_until);
  stop_live_audio();assert(!media_clock.stream&&!media_clock.wait_until);
+ /* Never advertise a speech format the radio declined. */
+ guidance_on_config((unsigned char[]){8,2,16,1,24,1},6);
+ assert(!guidance_ready&&voice_fd<0);
+ assert(accepts_config_zero((unsigned char[]){8,2},2));
+ assert(accepts_config_zero((unsigned char[]){8,2,24,1,24,0},6));
+ assert(accepts_config_zero((unsigned char[]){8,2,26,2,1,0},6));
+ assert(!accepts_config_zero((unsigned char[]){8,2,26,1,1},5));
+ assert(!accepts_config_zero((unsigned char[]){8,2,26,1,128},5));
+ const unsigned char voice[]={0x35,1,1,0,0,0x5d,0xc0};
+ source_format(voice);assert(!audio_call);
+ int speech[2];assert(!socketpair(AF_UNIX,SOCK_DGRAM,0,speech));
+ voice_fd=speech[0];guidance_channel=5;guidance_ready=1;guidance_max_unacked=2;
+ guidance_rate=48000;guidance_channels=2;out_n=0;
+ speech_packet(speech[1],now_us());
+ source_format(voice);
+ assert(audio_call==CALL_VOICE&&out_n==1&&out_id[0]==0x12&&out_body[0][1]==2);
+ now=now_us();
+ audio_pump(now,start);assert(audio_prime_until==now+40000);
+ audio_pump(now+40000,start);
+ assert(!audio_streaming&&out_n==1);
+ audio_on_focus_at(2,now+50000);
+ for(int i=0;i<4;i++)speech_packet(speech[1],now+50000);
+ audio_pump(now+50000,start);audio_pump(now+90000,start);
+ assert(out_n==4&&out_id[1]==0x8001&&out_ch[1]==5);
+ assert(out_ch[2]==5&&out_ch[3]==5&&audio_samples==3840&&audio_unacked==2);
+ assert(call_levels.blocks==2&&call_levels.peak==10000&&!call_levels.clipped);
+ speech_packet(speech[1],now+90000);
+ media_packet(MEDIA_PREPARE,6,now+140000);media_packet(MEDIA_DATA,6,now+140000);
+ playback_role(PRIMARY);
+ assert(out_n==6&&out_ch[4]==5&&out_id[4]==0x8002&&out_id[5]==0x12&&out_body[5][1]==4);
+ assert(recv(voice_fd,hid,sizeof hid,MSG_DONTWAIT)==-1&&errno==EAGAIN);
+ audio_pump(now+100000,start);assert(audio_focus==1&&!audio_streaming);
+ audio_on_focus_at(3,now+110000); /* delayed reply to speech RELEASE */
+ audio_pump(now+120000,start);assert(audio_focus==1&&!audio_streaming);
+ audio_on_focus_at(1,now+130000);audio_pump(now+140000,start);
+ assert(audio_streaming&&out_ch[out_n-1]==4&&timestamp(out_n-1)==now+140000);
+ /* A call can end before its transient grant. Neither kind of late
+  * speech reply may launch or discard the opening of the next song. */
+ for(unsigned grant=2;grant<=7;grant+=5)for(int release_first=0;release_first<2;release_first++){
+  out_n=0;
+  source_format(voice);now=now_us();
+  playback_role(PRIMARY);
+  media_packet(MEDIA_PREPARE,grant,now+40000);media_packet(MEDIA_DATA,grant,now+40000);
+  audio_pump(now,start);
+  audio_on_focus_at(release_first?3:grant,now+10000);audio_pump(now+10000,start);
+  assert(audio_focus==1&&!audio_streaming);
+  audio_on_focus_at(release_first?grant:3,now+20000);audio_pump(now+20000,start);
+  assert(audio_focus==1&&!audio_streaming);
+  audio_on_focus_at(1,now+30000);audio_pump(now+40000,start);
+  assert(audio_streaming&&timestamp(out_n-1)==now+40000);
+ }
+ /* A full GAIN before a fresh media request can be the old speech
+  * reply, even if the radio already acknowledged RELEASE. */
+ for(int release_first=0;release_first<2;release_first++){
+  out_n=0;
+  source_format(voice);playback_role(PRIMARY);now=now_us();
+  audio_on_focus_at(release_first?3:1,now+10000);
+  audio_on_focus_at(release_first?1:3,now+20000);
+  assert(!audio_focus&&!voice_release_until);
+  media_packet(MEDIA_PREPARE,8,now+50000);media_packet(MEDIA_DATA,8,now+50000);
+  audio_pump(now+30000,start);
+  assert(audio_focus==1&&out_id[out_n-1]==0x12&&out_body[out_n-1][1]==1);
+  audio_on_focus_at(1,now+40000);audio_pump(now+50000,start);
+  assert(audio_streaming&&timestamp(out_n-1)==now+50000);
+ }
+ /* A lost RELEASE reply must not mask a later, unrelated loss. */
+ source_format(voice);playback_role(PRIMARY);
+ audio_on_focus_at(1,now_us());assert(!audio_focus&&voice_release_until);
+ audio_on_focus_at(3,now_us()+1100000);assert(audio_focus_at&&!voice_release_until);
+ /* Silence or a denial must lead to media GAIN, not an endless
+  * sequence of transient requests. Ignore stale queued speech. */
+ for(int denied=0;denied<2;denied++){
+  source_format(voice);now=now_us();
+  if(denied)audio_on_focus_at(3,now);
+  speech_packet(speech[1],now);
+  audio_pump(now+510000,start);
+  assert(audio_call==CALL_FALLBACK&&audio_focus==1&&out_body[out_n-1][1]==1);
+  if(denied)audio_on_focus_at(7,now+520000);
+  assert(audio_focus==1);
+  audio_on_focus_at(1,now+530000);
+  speech_packet(speech[1],now+540000);
+  audio_pump(now+550000,start);
+  assert(audio_streaming&&out_ch[out_n-1]==4&&call_levels.late==1);
+  assert(call_levels.max_wait_ms==550);
+  if(!denied)audio_on_focus_at(7,now+560000);
+  assert(audio_streaming&&audio_focus==2);
+  playback_role(PRIMARY);
+ }
+ /* The old session's counters stay with speech when the radio changes
+  * its grant mid-call. */
+ source_format(voice);now=now_us();audio_on_focus_at(2,now);
+ speech_packet(speech[1],now);audio_pump(now,start);audio_pump(now+40000,start);
+ assert(call_levels.blocks==1&&call_levels.peak==10000);
+ audio_on_focus_at(6,now+50000);
+ assert(audio_call==CALL_FALLBACK&&!call_levels.blocks&&!call_levels.peak);
+ playback_role(PRIMARY);
+ close(voice_fd);close(speech[1]);
  close(media_fd);close(media_peer);
  puts("Audio flow: CONFIG window 4096, focus before START, new session per stream, STOP on silence and focus loss, release after 15 s: PASS");
 }

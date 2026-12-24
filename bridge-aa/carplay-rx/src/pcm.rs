@@ -24,7 +24,7 @@ const CLOCK_TOLERANCE_US: u64 = 1_000;
 const BLOCK_FRAMES: usize = 960; // 20 ms at the fixed 48 kHz stereo output
 const MAX_BLOCKS: usize = 512;
 
-fn now_us() -> u64 {
+pub(super) fn now_us() -> u64 {
     let mut ts = std::mem::MaybeUninit::uninit();
     // SAFETY: clock_gettime initializes the timespec on success. Instant
     // does not expose an epoch that can be sent to the other process.

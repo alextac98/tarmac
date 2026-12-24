@@ -1433,6 +1433,9 @@ impl DashboardController {
     }
 
     pub fn set_option(&mut self, key: &str, value: &str) {
+        if key == "voice_calls" && matches!(value, "true" | "false") {
+            return self.save_preference(tarmac_config::VOICE_CALLS_FILE, value, "Saved. Applies to the next call.");
+        }
         if matches!(key, "pcm_calls" | "phone_play_pause") && matches!(value, "true" | "false") {
             let file = if key == "pcm_calls" { tarmac_config::PCM_CALLS_FILE }
                 else { tarmac_config::PHONE_PLAY_PAUSE_FILE };
