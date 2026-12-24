@@ -1076,6 +1076,21 @@ mod audio_gap_tests {
  use super::*;
  use catplay_carplay::audio::{AudioPlayer,AudioPlayerEvent,RingBuffer};
 
+ // Seed the same queue as a WouldBlock send. Filling a different socket
+ // can exhaust its own send buffer before the receiver's queue is full.
+ fn blocked_prompt(receiver:&Receiver,dedicated:bool)->Audio {
+  let socket=std::os::unix::net::UnixDatagram::unbound().unwrap();
+  let (suffix,out_rate,out_channels)=if dedicated {("guidance",16000,1)}else{("audio",48000,2)};
+  socket.connect(format!("{}.{suffix}",receiver.socket)).unwrap();
+  socket.set_nonblocking(true).unwrap();
+  let route=AudioRoute::Guidance{state:receiver.call_state.clone(),generation:0,dedicated};
+  let mut prompt=Audio{socket,ring:None,rate:48000,channels:2,out_rate,out_channels,phase:0,
+   previous:[0,0],voice:None,route,pending:Default::default(),pcm_buf:Vec::new(),dropped:0,gaps:0,last_pcm:None};
+  prompt.on_event(AudioPlayerEvent::AddedDataToRing); // observe the current generation
+  prompt.enqueue(&789i16.to_le_bytes().repeat(out_rate as usize*out_channels/100));
+  prompt
+ }
+
  #[tokio::test]
  async fn rapid_volume_steps_have_distinct_hid_presses() {
   let mut key=MediaKey::default();
@@ -1112,16 +1127,7 @@ mod audio_gap_tests {
    (AudioType::SpeechRecognition,AudioFormat::OPUS_24000_MONO,0x31,3),
   ] {
    let format=AudioStreamBasicDescription::fill_pcm(24000,16,16,1,false);
-   if tag==0x33 && id==1 {
-    // Block a prompt just before a call. No more guidance arrives until hangup.
-    let fill=std::os::unix::net::UnixDatagram::unbound().unwrap();
-    fill.connect(format!("{base}.audio")).unwrap();
-    fill.set_nonblocking(true).unwrap();
-    while fill.send(&[0;1920]).is_ok(){}
-    nav.write(&[789;960]);
-    prompt.on_event(AudioPlayerEvent::AddedDataToRing);
-    while peer.recv(&mut [0;8192]).is_ok(){}
-   }
+   let mut blocked=(tag==0x33).then(||blocked_prompt(&receiver,false));
    let mut audio=receiver.open_audio(Duration::from_millis(60),StreamType::MainAudio,kind,codec,format,true).await.unwrap();
    let mut report=[0;8];
    assert_eq!(control.recv(&mut report).unwrap(),7);
@@ -1141,6 +1147,9 @@ mod audio_gap_tests {
    assert_eq!(idle.recv(&mut bytes).unwrap_err().kind(),ErrorKind::WouldBlock);
    drop(audio);
    if tag==0x33 {
+    // No callback between setup and hangup. Drop any queued shared prompt.
+    blocked.as_mut().unwrap().on_event(AudioPlayerEvent::AddedDataToRing);
+    assert_eq!(peer.recv(&mut bytes).unwrap_err().kind(),ErrorKind::WouldBlock);
     assert_eq!(control.recv(&mut report).unwrap(),1);
     assert_eq!(report[0],0x34);
     nav.write(&[456;960]);
@@ -1190,13 +1199,7 @@ mod audio_gap_tests {
    std::fs::write(dir.join(config::VOICE_CALLS_FILE),enabled.to_string()).unwrap();
    // Leave a blocked prompt in the receiver. Only calls taking the
    // dedicated sink should invalidate it, even without a prompt callback.
-   let fill=UnixDatagram::unbound().unwrap();
-   fill.connect(format!("{base}.guidance")).unwrap();
-   fill.set_nonblocking(true).unwrap();
-   while fill.send(&[0;1920]).is_ok(){}
-   nav.write(&[789;960]);
-   prompt.on_event(AudioPlayerEvent::AddedDataToRing);
-   while prompts.recv(&mut [0;8192]).is_ok(){}
+   let mut blocked=blocked_prompt(&receiver,true);
    let mono=Pcm::fill_pcm(24000,16,16,1,false);
    let mut call=open(StreamType::MainAudio,AudioType::Telephony,AudioFormat::OPUS_24000_MONO,mono);
    let mut buf=[0;8192];
@@ -1219,12 +1222,14 @@ mod audio_gap_tests {
    nav.write(&[123;960]);
    prompt.on_event(AudioPlayerEvent::AddedDataToRing);
    if tag==0x35 {assert_eq!(prompts.recv(&mut buf).unwrap_err().kind(),ErrorKind::WouldBlock);}
+   else {assert_eq!(prompts.recv(&mut buf).unwrap(),320);}
+   drop(call);
+   blocked.on_event(AudioPlayerEvent::AddedDataToRing);
+   if tag==0x35 {assert_eq!(prompts.recv(&mut buf).unwrap_err().kind(),ErrorKind::WouldBlock);}
    else {
     assert_eq!(prompts.recv(&mut buf).unwrap(),320);
     assert!(buf[..320].chunks_exact(2).all(|s|s==789i16.to_le_bytes()));
-    assert_eq!(prompts.recv(&mut buf).unwrap(),320);
    }
-   drop(call);
    assert_eq!(control.recv(&mut buf).unwrap(),1);
    assert_eq!(buf[0],0x34);
    nav.write(&[456;960]);
