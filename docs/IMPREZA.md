@@ -72,8 +72,11 @@ observations have no matching codec or motion samples yet.
 
 The owner and the other caller both heard a substantial improvement with
 direct CarPlay compared with Tarmac. The car's volume controls had little
-effect during the Tarmac call. We have no trace of the microphone mode or
-audio format for that call. Which volume indicator appeared is unknown.
+effect during the Tarmac call. A later photo showed a speaking face and
+level 24 while the owner adjusted the knob. The owner heard compressed
+speech. The icon suggests the radio was adjusting voice volume while
+Tarmac sent the caller over media. We have no matching trace of the
+radio channels, microphone mode or iPhone codec.
 
 ## Earlier upstream test
 
@@ -307,15 +310,27 @@ the connection report soon after testing and note which button you tried.
 
 ### Checking call audio and volume
 
-While parked, leave **Offer only uncompressed call audio (PCM)** off for
-the first Tarmac call. Use direct CarPlay as a reference if needed. Keep
+While parked, start with **Use voice volume for calls** and **Offer only
+uncompressed call audio (PCM)** off under **Settings → CarPlay → Phone
+calls**. Use direct CarPlay as a reference if needed. Keep
 the caller, phone, fan speed and seating position the same. Take turns
 speaking, then talk over each other briefly. Check for echo, missing
 syllables, delay or distortion on each end. While the other person
 speaks, start low and turn the radio knob up a few steps and back down.
 Try the steering-wheel buttons separately. Note whether the radio shows
 phone, assistant or media volume. Return the knob to a low level before
-hanging up and check the level when music resumes.
+hanging up and check the level when music resumes. Note any brief
+switch to the radio's own audio source.
+
+If the speaking face appears and the caller's level barely changes,
+turn on **Use voice volume for calls**. Save and repeat the call without
+changing the PCM setting. Start low because the radio may remember a
+different level for voice. Listen for an actual change in the caller's
+volume, even if the icon stays the same. On radios with a separate speech
+channel, Tarmac skips spoken directions during these calls. A 16 kHz
+speech channel may sound less clear than the media channel. Turn the
+option off for the next call if you lose audio or prefer the original
+sound. Check that directions and music work again after hangup.
 
 On a trusted phone, use **Diagnostics → Download report** soon after
 hanging up. The connection report includes counters and levels without
@@ -324,10 +339,23 @@ voice samples or caller details.
 - Look for `CP_AUDIO route=call` and read `codec` and `hz` on that line.
   `AUDIO_START` with `call=1 preroll_ms=40` shows the bridge's startup buffer.
   Other parts of the connection add delay too.
+- `AA_CALL_AUDIO` describes the caller's audio going **to the speakers**.
+  Check this first. `sink=voice` with a nonzero block count confirms
+  speech playback. `sink=media` means the option was off, the speech
+  channel wasn't ready or the radio didn't grant speech focus. In that
+  last case the report also shows `fallback=1`. Check `hz` and
+  `channels` for the radio format. `blocks` counts packets sent, `peak`
+  is the highest sample magnitude and `clipped` counts samples at the
+  16-bit limits. `underflows` counts radio reports of running out of
+  audio and `stalls` counts acknowledgment timeouts. On the speech path,
+  `max_wait_ms` measures the longest queue delay and `late` counts
+  blocks discarded after 150 ms. Counters reset for each call stream
+  and when switching from speech to media.
 - In `AA_MIC_STATS`, `rate` is the radio's microphone sample rate.
   `voice=0` means direct capture. With `voice=1` the bridge also
-  requested a voice session. Check `frames`
-  for incoming microphone blocks and `dropped` for failures forwarding
+  requested a voice session for capture. This is independent of the
+  caller's playback route. Check `frames` for incoming microphone
+  blocks and `dropped` for failures forwarding
   them to the receiver. `max_gap_ms` is the longest interval between
   blocks. `clipped` counts samples at either limit of 16-bit PCM.
 - `AA_VOLUME_KEYS` reports which keys the radio offered. The recorded

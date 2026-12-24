@@ -18,7 +18,7 @@ test("phone settings, recovery and trusted controls", async (t) => {
     sidebar: "left", return_button: true, touch: true, fps: 30, theme: "auto",
     dashboard_solar: false, dashboard_season: "auto", assist_buttons: true, max_resolution: 0, scale_percent: 100,
     inset_top: "17", inset_bottom: "auto", h264_poc2: true, auto_start: true, pcm_music: false,
-    pcm_calls: false, phone_play_pause: true,
+    pcm_calls: false, voice_calls: false, phone_play_pause: true,
   };
   const data = {
     "/name": "Tarmac",
@@ -91,6 +91,11 @@ test("phone settings, recovery and trusted controls", async (t) => {
   await click("#save");
   await page.waitForSelector('#status:has-text("Reconnect CarPlay")');
   assert.deepEqual(writes.slice(1), [["/options?field=pcm_calls", "true"], ["/options?field=phone_play_pause", "false"]]);
+  await click("#voice_calls");
+  await click("#save");
+  await page.waitForSelector('#status:has-text("next call")');
+  assert.deepEqual(writes.slice(3), [["/options?field=voice_calls", "true"]]);
+  assert(!(await page.textContent("#status")).includes("Reconnect"));
   await go("display");
   assert.equal(await page.inputValue("#dashboard_season"), "auto");
   await page.waitForSelector('#display_grid:has-text("Night · Spring")');
@@ -100,7 +105,7 @@ test("phone settings, recovery and trusted controls", async (t) => {
   await page.waitForSelector('#status:has-text("Theme applies now.")');
   await page.waitForSelector('#display_grid:has-text("Night · Winter")');
   assert.equal(await page.textContent("#status"), "Saved. Theme applies now.");
-  assert.deepEqual(writes.slice(3), [["/options?field=dashboard_season", "winter"]]);
+  assert.deepEqual(writes.slice(4), [["/options?field=dashboard_season", "winter"]]);
   await page.goto(base + "?guest#picture");
   await click("#restart_video");
   await click("#still_black");

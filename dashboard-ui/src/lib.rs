@@ -86,6 +86,7 @@ fn car_settings(ctrl: &DashboardController) -> CarSettings {
         auto_start: options.auto_start,
         pcm_music: options.pcm_music,
         pcm_calls: options.pcm_calls,
+        voice_calls: tarmac_config::voice_calls_in(&ctrl.paths.settings),
         phone_play_pause: tarmac_config::phone_play_pause_in(&ctrl.paths.settings),
         sidebar: options.sidebar.as_str().into(),
         scale_percent: options.scale_percent.to_string().into(),

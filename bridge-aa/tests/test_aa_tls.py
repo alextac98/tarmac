@@ -134,7 +134,8 @@ class AndroidAutoTLS(unittest.TestCase):
         return directory
 
     def discover(self, subaru=False, with_input=False, with_night=False, with_audio=False,
-                 with_mic=False, preroll=0, with_phone=False, diagnostic=False, with_gps=False):
+                 with_mic=False, preroll=0, with_phone=False, diagnostic=False, with_gps=False,
+                 with_speech=False):
         directory = self.credentials()
         self.start(directory, subaru, preroll, diagnostic)
 
@@ -170,6 +171,8 @@ class AndroidAutoTLS(unittest.TestCase):
         if with_audio:
             # Stereo PCM16 at 48 kHz, the Subaru's primary media offer.
             discovery += bytes.fromhex("0a12 0803 1a0e 0801 1003 1a08 0880f702 1010 1802")
+        if with_speech:
+            discovery += bytes.fromhex("0a11 0805 1a0d 0801 1001 1a07 08807d 1010 1801")
         if with_phone:
             discovery += bytes.fromhex("0a04 080c 5200")  # Optional PhoneStatusService
         if with_mic:
@@ -177,7 +180,7 @@ class AndroidAutoTLS(unittest.TestCase):
         client.write(discovery)
         self.send(outgoing.read(), flags=11)
         channels = [1, 2] if with_input else [2]
-        channels += [ch for ch, enabled in [(3, with_audio), (4, with_mic), (12, with_phone), (6, with_night or with_gps)] if enabled]
+        channels += [ch for ch, enabled in [(3, with_audio), (5, with_speech), (4, with_mic), (12, with_phone), (6, with_night or with_gps)] if enabled]
         for ch in channels:
             incoming.write(self.receive(ch, 15))
             self.assertEqual(client.read(), bytes.fromhex(f"0007 0800 10{ch:02x}"))
@@ -388,6 +391,101 @@ class AndroidAutoTLS(unittest.TestCase):
             self.assertIn("AA_VOLUME_KEYS up=0 down=0", trace)
             self.assertIn("AA_MIC_STATS rate=16000 voice=0 frames=1 dropped=0 peak=2400", trace)
             self.assertNotIn("AA_VOICE_SESSION", trace)
+            self.assertIn("AA_CALL_AUDIO sink=media hz=48000 channels=2 blocks=2 peak=1234 clipped=0", trace)
+            self.assertFalse((self.root / "video.sock.voice").exists())
+
+    def test_voice_volume_call_takes_speech_channel_then_releases_it(self):
+        client, incoming, outgoing = self.discover(
+            True, with_audio=True, with_speech=True, with_mic=True, preroll=450
+        )
+
+        def send(ch, message, flags=11):
+            client.write(bytes.fromhex(message))
+            self.send(outgoing.read(), flags, channel=ch)
+
+        def read(ch):
+            incoming.write(self.receive(ch, 11))
+            return client.read(16384)
+
+        for ch in (3, 5):
+            send(ch, "0008 0800", 15)
+            self.assertEqual(read(ch), bytes.fromhex("8000 0801"))
+        send(3, "8003 0802 1018 1800")
+        self.wait_for_event("AUDIO_READY")
+        self.assertFalse((self.root / "video.sock.voice").exists())
+        send(5, "8003 0802 1001 1800")  # only one speech packet in flight
+        send(4, "0008 0800", 15)
+        self.wait_for_event("AA_MIC_CHANNEL_READY")
+        self.assertEqual((self.root / "video.sock.guidance.fmt").read_text(), "16000 1\n")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as local:
+            def submit(queue, data):
+                if queue == "voice":
+                    data = struct.pack(">Q", time.monotonic_ns() // 1000) + data
+                local.sendto(data, str(self.root / ("video.sock." + queue)))
+
+            send(0, "0013 0801")
+            self.wait_for_event("AUDIO_FOCUS state=1 granted")
+            submit("guidance", bytes(640))
+            self.assertEqual(read(5), bytes.fromhex("8001 0801 1000"))
+            self.assertEqual(read(5)[10:], bytes(640))
+            submit("control", bytes.fromhex("35 01 01 00003e80"))
+            self.assertEqual(read(5), bytes.fromhex("8002"))
+            self.assertEqual(read(0), bytes.fromhex("0012 0802"))
+            submit("control", b"\x02")
+            self.assertEqual(read(4), bytes.fromhex("8005 0801 1001 1801 2004"))
+            send(4, "8006 0800 1007")
+            send(4, "0001 0000")
+            self.assertEqual(read(4), bytes.fromhex("8004 0807 1001"))
+            send(0, "0013 0807")  # speech-only focus is enough for this call
+            self.wait_for_event("AUDIO_FOCUS state=7 granted")
+            speech = struct.pack("<hh", -32768, 1234) * 160
+            submit("voice", speech)
+            self.assertEqual(read(5), bytes.fromhex("8001 0802 1000"))
+            first = read(5)
+            self.assertEqual(first[10:], speech)
+            submit("voice", speech)
+            send(5, "8004 0801 1001")  # stale guidance ACK
+            send(3, "8004 0802 1001")  # wrong sink
+            send(5, "800b")
+            self.wait_for_event("AUDIO_UNDERFLOW n=1 sent=1 acks=0")
+            send(5, "8004 0802 1001")
+            second = read(5)
+            self.assertEqual(second[10:], speech)
+            self.assertEqual(int.from_bytes(second[2:10], "big") - int.from_bytes(first[2:10], "big"), 20000)
+            submit("voice", speech)  # blocked on ACK at hangup
+            submit("control", b"\x34")
+            self.assertEqual(read(4), bytes.fromhex("8005 0800 1001 1801 2004"))
+            self.assertEqual(read(5), bytes.fromhex("8002"))
+            self.assertEqual(read(0), bytes.fromhex("0012 0804"))
+            self.wait_for_event("AA_CALL_AUDIO sink=voice hz=16000 channels=1 blocks=2 peak=32768 clipped=320 underflows=1 stalls=0")
+            # A fresh prompt and music both use their own sinks and clocks.
+            send(0, "0013 0801")
+            self.wait_for_event("AUDIO_FOCUS state=1 granted", 2)
+            submit("guidance", bytes(320))
+            self.assertEqual(read(5), bytes.fromhex("8001 0803 1000"))
+            self.assertEqual(read(5)[10:], bytes(320))
+            submit("audio", bytes(3840))
+            self.assertEqual(read(3), bytes.fromhex("8001 0804 1000"))
+            self.assertEqual(read(3)[10:], bytes(3840))
+            # The next call gets a media-only reply. The mono speech
+            # queue is still live, but the radio must get stereo at 48 kHz.
+            submit("control", bytes.fromhex("35 01 01 00003e80"))
+            self.assertEqual(read(3), bytes.fromhex("8002"))
+            self.assertEqual(read(5), bytes.fromhex("8002"))
+            self.assertEqual(read(0), bytes.fromhex("0012 0802"))
+            send(0, "0013 0806")
+            self.wait_for_event("AA_CALL_FALLBACK granted=1")
+            submit("voice", struct.pack("<h", -1234) * 320)
+            self.assertEqual(read(3), bytes.fromhex("8001 0805 1000"))
+            self.assertEqual(read(3)[10:], struct.pack("<hh", -1234, -1234) * 960)
+            # Keep the interpolation continuous across datagrams.
+            submit("voice", struct.pack("<h", -1174) * 320)
+            second = read(3)[10:]
+            self.assertEqual(second[:8], struct.pack("<hhhh", -1214, -1214, -1194, -1194))
+            self.assertEqual(second[8:], struct.pack("<hh", -1174, -1174) * 958)
+            submit("control", b"\x34")
+            self.assertEqual(read(3), bytes.fromhex("8002"))
+            self.wait_for_event("AA_CALL_AUDIO sink=media hz=48000 channels=2 blocks=2 peak=1234 clipped=0 underflows=0 stalls=0 fallback=1")
 
     def test_carplay_media_deadlines_through_encrypted_radio_channel(self):
         client, incoming, outgoing = self.discover(True, with_audio=True, preroll=450)

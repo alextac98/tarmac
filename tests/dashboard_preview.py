@@ -291,8 +291,11 @@ class BrowserPreviewTest(unittest.TestCase):
         original = options.read_text()
         frame("settings", [661, 202])
         frame("settings", [661, 275])
+        frame("settings", [661, 348])
         wheel = folder / "phone-play-pause.txt"
         calls = folder / "pcm-calls.txt"
+        voice = folder / "voice-calls.txt"
+        self.assertEqual(voice.read_text(), "true")
         self.assertEqual(wheel.read_text(), "false")
         self.assertEqual(calls.read_text(), "true")
         self.assertEqual(original, options.read_text())
@@ -341,7 +344,7 @@ class BrowserPreviewTest(unittest.TestCase):
             (folder / name).write_text("fixture")
         frame("reset", [314, 412])
         frame("system", [592, 431])
-        for path in [options, profile, app, wheel, calls, folder / "app-icon.txt", folder / "logo.png",
+        for path in [options, profile, app, wheel, calls, voice, folder / "app-icon.txt", folder / "logo.png",
                      folder / "dashboard-solar.txt", folder / "dashboard-season.txt", folder / "name.txt"]:
             self.assertFalse(path.exists(), path.name)
         for name in preserved:

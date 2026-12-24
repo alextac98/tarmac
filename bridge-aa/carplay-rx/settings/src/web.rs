@@ -587,6 +587,7 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
                     std::str::from_utf8(body).is_ok_and(tarmac_config::lighting::valid_season),
                 ),
                 ("/options", "field=pcm_calls") => (tarmac_config::PCM_CALLS_FILE, boolean),
+                ("/options", "field=voice_calls") => (tarmac_config::VOICE_CALLS_FILE, boolean),
                 ("/options", "field=phone_play_pause") => (PHONE_PLAY_PAUSE_FILE, boolean),
                 _ => (
                     "options.txt",

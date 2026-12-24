@@ -384,6 +384,11 @@ export component DashboardWindow inherits Window {
                         toggle: true; checked: root.car.pcm-calls;
                         clicked => { root.save-option("pcm_calls", self.checked ? "false" : "true"); }
                     }
+                    Setting {
+                        title: "Use voice volume for calls"; detail: "Pauses directions on supported radios";
+                        toggle: true; checked: root.car.voice-calls;
+                        clicked => { root.save-option("voice_calls", self.checked ? "false" : "true"); }
+                    }
                     Section { text: "CarPlay app"; }
                     Setting {
                         title: "Show app in CarPlay"; toggle: true; checked: root.car.show-app;

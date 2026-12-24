@@ -148,8 +148,8 @@ and strips the header. It obeys the radio's acknowledgement window.
 An acknowledgement confirms transport progress only.
 
 The raw `video.sock.audio` path keeps `AA_AUDIO_PREROLL` (450 ms on the Pi)
-for older builds, Siri and AirPlay. Telephony uses `video.sock.call` with
-a 40 ms cap. Guidance can share the raw path on radios without a dedicated
+for older builds, Siri and AirPlay. Telephony uses `video.sock.call` or
+`video.sock.voice` with a 40 ms cap. Guidance can share the raw path on radios without a dedicated
 sink. A shared prompt takes precedence over overlapping media samples.
 The bridge allows up to 40 ms for its next packet while prompt audio
 remains scheduled on the radio.
@@ -329,7 +329,8 @@ the encoded stream avoids adding an overlay or re-encoding the phone video.
 
 The receiver sends the primary input format to `video.sock.control` at
 stream setup, before opening a recorder. Byte 0 is 0x33 for CarPlay
-MainAudio Telephony and 0x31 for other primary streams. Byte 1 identifies
+MainAudio Telephony on media, 0x35 for telephony on the speech channel
+and 0x31 for other primary streams. Byte 1 identifies
 other (0), PCM (1), AAC-LC (2) or Opus (3). Byte 2 holds the channel
 count and bytes 3–6 hold the sample rate as a big-endian unsigned integer.
 Call and media samples use separate queues. At a switch the bridge drops
@@ -341,9 +342,10 @@ call running. Without a video connection, the bridge checks the session
 input socket once a second so a receiver crash still stops the microphone.
 The bridge ignores acknowledgments that identify an older audio session.
 
-Radios with a separate guidance channel can still play navigation prompts
-during calls. On radios that share the media channel, the receiver skips
-these prompts during a call to prevent delayed directions after hangup.
+The receiver skips navigation prompts while a call owns their channel.
+It drains the prompt ring and discards queued prompts on a switch to
+prevent delayed directions after hangup. With calls on media, a separate
+guidance channel remains available for prompts.
 
 The optional `pcm_music` setting removes MainHighAudio Media from the
 CarPlay formats and latency lists while keeping MainAudio Media at 48 kHz
@@ -356,9 +358,33 @@ Siri, guidance, music and standalone AirPlay formats unchanged. Settings
 stores it in `pcm-calls.txt` so older releases can still read the strict
 `options.txt` after a rollback.
 
-Calls use the 48 kHz stereo Android Auto media sink. The bridge caps the
-Pi's 450 ms startup buffer at 40 ms for telephony and requests focus
-during the wait. A delayed grant can still cut off early audio. The
+Calls default to the 48 kHz stereo Android Auto media sink. With
+`voice_calls` enabled in `voice-calls.txt`, the receiver checks for
+`video.sock.voice` and a valid `video.sock.guidance.fmt` at call setup.
+The bridge binds that socket only after configuring the speech sink.
+If either check fails, the receiver stays on media. The receiver converts
+caller audio directly to the selected PCM rate and channel count. This
+preference leaves the phone's codec negotiation and microphone unchanged.
+
+On the voice route the bridge stops any current prompt and requests
+transient focus. A guidance-only grant permits speech playback. If the
+radio grants only media or fails to grant speech within 500 ms, the
+bridge switches to the configured media sink for the rest of the call.
+It expands the same speech samples to 48 kHz stereo and waits for media
+focus before sending them. The receiver continues to skip prompts.
+
+Each voice datagram starts with an eight-byte big-endian monotonic
+timestamp in microseconds. To keep up with short acknowledgment windows,
+the bridge combines up to 40 ms of already queued PCM and discards blocks
+more than 150 ms old. The call uses the selected sink's acknowledgment
+window. Session IDs span both sinks so delayed prompt acknowledgments
+cannot advance the call. Hangup releases temporary focus. The next music
+stream needs a media grant. `AA_CALL_AUDIO` records playback levels and
+transport counters separately from `AA_MIC_STATS`.
+
+On either route the bridge caps the Pi's 450 ms startup buffer at 40 ms
+for telephony and requests focus by the start of that wait. A delayed
+grant can still cut off early audio. The
 receiver asks Opus to conceal gaps of up to 50 ms using the missing
 sample count. Longer gaps go through the normal bounded silence path.
 
@@ -438,10 +464,11 @@ See [remote updates](REMOTE_UPDATES.md) for the transaction and trust model.
 | `video.sock.media` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | Timed CarPlay media, prepare and stop |
 | `video.sock.audio` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 48 kHz stereo PCM16 blocks |
 | `video.sock.call` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 48 kHz stereo PCM16 call blocks |
-| `video.sock.guidance` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | 16 kHz mono PCM16 guidance blocks |
+| `video.sock.voice` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | Monotonic enqueue time and call PCM16 in the negotiated speech format |
+| `video.sock.guidance` | `SOCK_DGRAM` | `catplay-aa-rx` → `aa-phone` | Prompt PCM16 in the negotiated speech format |
 | `video.sock.mic` | `SOCK_DGRAM` | `aa-phone` → `catplay-aa-rx` | `[u32 rate][mono PCM16]` |
 | `video.sock.touch` | `SOCK_DGRAM` | `aa-phone` → `catplay-aa-rx` | Touch (`0/1`), keyframe (`0x10`), HID (`0x20..0x25`), Night (`0x26`), GPS (`0x27`), Speed (`0x28`) |
-| `video.sock.control` | `SOCK_DGRAM` | `catplay-aa-rx` / `tarmac-dashboard` / `tarmac-settings` → `aa-phone` | Shell, mic and alert events (`1..10`), display recovery (`11..15`), calibration (`16..18`), refresh picture (`19`), mapping test (`20..22`), NowPlaying metadata (`0x30`), primary audio format (`0x31`, `0x33`), phone state (`0x32`), call teardown (`0x34`) |
+| `video.sock.control` | `SOCK_DGRAM` | `catplay-aa-rx` / `tarmac-dashboard` / `tarmac-settings` → `aa-phone` | Shell, mic and alert events (`1..10`), display recovery (`11..15`), calibration (`16..18`), refresh picture (`19`), mapping test (`20..22`), NowPlaying metadata (`0x30`), primary audio format (`0x31`, `0x33`, `0x35`), phone state (`0x32`), call teardown (`0x34`) |
 | `video.sock.display` | File | `aa-phone` → receiver, dashboard, settings | `width height margin_w margin_h touch_w touch_h`, with `0 0` for an unknown grid |
 | `video.sock.resumable` | Marker | `aa-phone` → dashboard | The current peer has delivered video |
 | `video.sock.moving` | Marker | `aa-phone` → dashboard | Radio speed or fresh GPS reports movement |

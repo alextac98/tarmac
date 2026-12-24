@@ -119,8 +119,13 @@ mod tests {
             );
             assert!(image < 12.0, "{input} -> {output}: {image}");
         }
-        let data = tone(48000, 16000, 12000);
-        assert!(amplitude(&data, 16000, 4000) < 12.0);
+        // A mono speech sink can run below the phone's call sample rate.
+        for input in [24000, 32000, 48000] {
+            let data = tone(input, 16000, 3000);
+            assert!((amplitude(&data, 16000, 3000) - 12000.0).abs() < 120.0);
+            let data = tone(input, 16000, 11000);
+            assert!(amplitude(&data, 16000, 5000) < 12.0);
+        }
     }
 
     #[test]

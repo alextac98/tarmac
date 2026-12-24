@@ -50,6 +50,13 @@ pub fn dir() -> PathBuf {
 // Like dashboard-solar.txt, keep new preferences out of options.txt.
 // A single unknown key invalidates the entire file on older OS versions.
 pub const PHONE_PLAY_PAUSE_FILE: &str = "phone-play-pause.txt";
+pub const VOICE_CALLS_FILE: &str = "voice-calls.txt";
+
+// The radio playback route is independent of the iPhone's codec offer.
+pub fn voice_calls_in(folder: &Path) -> bool {
+    std::fs::read_to_string(folder.join(VOICE_CALLS_FILE))
+        .is_ok_and(|s| s.trim() == "true")
+}
 
 pub fn phone_play_pause() -> bool {
     phone_play_pause_in(&dir())
@@ -326,7 +333,7 @@ pub fn reset_in(folder: &Path, geometry: Option<display::DisplayGeometry>) -> st
         return Ok(());
     }
     let preferences = ["logo.png", ICON_CHOICE, "name.txt", "app-name.txt", "options.txt",
-        lighting::SOLAR_FILE, lighting::SEASON_FILE, PCM_CALLS_FILE, PHONE_PLAY_PAUSE_FILE];
+        lighting::SOLAR_FILE, lighting::SEASON_FILE, PCM_CALLS_FILE, VOICE_CALLS_FILE, PHONE_PLAY_PAUSE_FILE];
     let profile = geometry.map(layout_name);
     for name in preferences.into_iter().chain(profile.as_deref()) {
         match fs::remove_file(folder.join(name)) {
@@ -346,7 +353,7 @@ pub fn options_json(geometry: Option<display::DisplayGeometry>) -> String {
         .map(|name| format!(r#","layout_id":"{name}""#))
         .unwrap_or_default();
     format!(
-        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"dashboard_season":"{}","assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{},"pcm_calls":{},"phone_play_pause":{}{}}}"#,
+        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"dashboard_season":"{}","assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{},"pcm_calls":{},"voice_calls":{},"phone_play_pause":{}{}}}"#,
         o.sidebar.as_str(),
         o.return_button,
         o.fps,
@@ -362,6 +369,7 @@ pub fn options_json(geometry: Option<display::DisplayGeometry>) -> String {
         o.auto_start,
         o.pcm_music,
         o.pcm_calls,
+        voice_calls_in(&dir()),
         phone_play_pause(),
         profile
     )
