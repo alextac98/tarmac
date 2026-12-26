@@ -193,12 +193,19 @@ preference, and display diagnostics report the active season.
 
 Automatic mode takes the month from the phone's local clock, then GPS UTC,
 then the Pi's UTC clock. A plausible but unsynchronized Pi clock can show
-the wrong season until a better time source arrives. Without a date in
-range, Tarmac shows the summer landscape. Seasons start on
-December 1, March 1, June 1 and September 1 respectively. Fresh coordinates
-south of the equator shift this calendar by six months. The same five-minute
-freshness limit applies as for sunset mode, but the phone date and coordinates
-are enough to choose the season even without UTC.
+the wrong season until a better time source arrives. In automatic mode
+the dashboard saves the calendar date and hemisphere used for the scene
+in `dashboard-season-date.txt` only when either changes. Without a usable
+date, the seasonal background uses this record or defaults to summer if
+it is missing or invalid. A settings reset clears the record. The saved
+date never sets the system clock, supplies a time to Home or drives sunset
+mode.
+
+Winter starts on December 1, spring on March 1, summer on June 1 and fall
+on September 1. Fresh coordinates south of the equator shift this calendar
+by six months. As in sunset mode, coordinates expire after five minutes.
+The phone date and fresh coordinates are enough to choose the season
+even without UTC.
 The season selects static day and night artwork and accents
 independently of the CarPlay request. A season change refreshes the current
 page and cached pairing frame.

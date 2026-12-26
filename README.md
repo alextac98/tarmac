@@ -173,7 +173,12 @@ controls backlight brightness.
 automatically. The same road winds up to a cabin through snow and Christmas
 lights in December, spring blossoms in March, a green meadow in June and
 fall colors in September. A recent GPS fix south of the equator shifts
-the schedule by six months. Without a fix, Tarmac uses the northern schedule.
+the schedule by six months. With a current date and no GPS fix, Tarmac
+uses the northern schedule.
+
+If Tarmac starts without a date, it uses the last known date and hemisphere
+for the background. With no saved date, it starts in summer. Home shows
+**Welcome** until your phone supplies local time.
 
 Tap a scene to keep it all year, or turn on **Follow the seasons** to
 restore automatic changes. You can also choose a background from your

@@ -333,7 +333,8 @@ pub fn reset_in(folder: &Path, geometry: Option<display::DisplayGeometry>) -> st
         return Ok(());
     }
     let preferences = ["logo.png", ICON_CHOICE, "name.txt", "app-name.txt", "options.txt",
-        lighting::SOLAR_FILE, lighting::SEASON_FILE, PCM_CALLS_FILE, VOICE_CALLS_FILE, PHONE_PLAY_PAUSE_FILE];
+        lighting::SOLAR_FILE, lighting::SEASON_FILE, lighting::SEASON_DATE_FILE,
+        PCM_CALLS_FILE, VOICE_CALLS_FILE, PHONE_PLAY_PAUSE_FILE];
     let profile = geometry.map(layout_name);
     for name in preferences.into_iter().chain(profile.as_deref()) {
         match fs::remove_file(folder.join(name)) {
