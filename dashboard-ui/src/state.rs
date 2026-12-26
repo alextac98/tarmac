@@ -9,14 +9,14 @@ use std::{
     os::unix::{fs::MetadataExt, net::{UnixDatagram, UnixStream}},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 mod recovery;
 mod station;
 
 pub use tarmac_config::display::DisplayGeometry;
-use tarmac_config::lighting::{Lighting, SOLAR_FILE, SEASON_FILE};
+use tarmac_config::lighting::{Lighting, SEASON_DATE_FILE, SEASON_FILE, SOLAR_FILE};
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -1525,8 +1525,22 @@ impl DashboardController {
     }
 
     pub fn lighting(&self) -> (String, Lighting) {
+        self.lighting_at(SystemTime::now())
+    }
+
+    fn lighting_at(&self, now: SystemTime) -> (String, Lighting) {
         let theme = self.options().theme;
-        let lighting = Lighting::read_at(&self.paths.bridge, &self.paths.settings, &theme, self.local_time());
+        let lighting = Lighting::read_at(
+            &self.paths.bridge, &self.paths.settings, &theme, self.local_time(), now,
+        );
+        // Only the live dashboard saves a calendar reading. This runs every
+        // second, so avoid rewriting the same date to the SD card.
+        if !self.dry_run && let Some(date) = &lighting.season_date {
+            let path = self.paths.settings.join(SEASON_DATE_FILE);
+            if Self::read_trimmed(&path).as_ref() != Some(date) {
+                let _ = atomic_write(&path, date.as_bytes(), true);
+            }
+        }
         (theme, lighting)
     }
 
@@ -1777,6 +1791,10 @@ pub fn atomic_write(path: &Path, data: &[u8], durable: bool) -> std::io::Result<
         }
     }
     fs::rename(&tmp, path)?;
+    if durable {
+        // Persist the new directory entry too, in case the car cuts power.
+        fs::File::open(parent)?.sync_all()?;
+    }
     Ok(())
 }
 
@@ -2121,6 +2139,75 @@ mod tests {
         // A wall-clock correction after boot must not age out phone time.
         fs::File::open(clock).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
         assert_eq!(ctrl.clock().0, "7:42");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn saved_date_restores_only_the_background_until_the_phone_syncs() {
+        let dir = std::env::temp_dir().join(format!("tarmac-season-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let boot = || DashboardController::new(Paths {
+            settings: dir.clone(), bridge: dir.clone(), ..Paths::default()
+        }, false);
+        let saved = dir.join(SEASON_DATE_FILE);
+        let choice = dir.join(SEASON_FILE);
+        let clock = dir.join("video.sock.clock");
+        let gps = dir.join("video.sock.gps.json");
+        let unset = SystemTime::UNIX_EPOCH;
+        let ctrl = boot();
+        assert_eq!(ctrl.lighting_at(unset).1.season, "summer");
+        assert!(!saved.exists());
+        for bad in [
+            "broken", "1970-01-01 north", "2023-11-13 north", "2100-01-02 north",
+            "2026-02-30 north", "2026-12-17 invalid",
+        ] {
+            fs::write(&saved, bad).unwrap();
+            assert_eq!(ctrl.lighting_at(unset).1.season, "summer", "{bad}");
+        }
+        for (date, season) in [("2023-11-14 north", "fall"), ("2100-01-01 north", "winter")] {
+            fs::write(&saved, date).unwrap();
+            assert_eq!(ctrl.lighting_at(unset).1.season, season, "{date}");
+        }
+
+        // A valid system date can choose a scene without a local clock.
+        let december = unset + Duration::from_secs(1_797_536_520);
+        assert_eq!(ctrl.lighting_at(december).1.season, "winter");
+        assert_eq!(fs::read_to_string(&saved).unwrap(), "2026-12-17 north");
+        let original = fs::File::open(&saved).unwrap();
+        ctrl.lighting_at(december + Duration::from_secs(60));
+        assert_eq!(original.metadata().unwrap().ino(), fs::metadata(&saved).unwrap().ino());
+        assert!(!choice.exists());
+
+        let ctrl = boot();
+        let restored = ctrl.lighting_at(unset).1;
+        assert!(restored.auto_season);
+        assert_eq!(restored.season, "winter");
+        assert!(restored.season_date.is_none());
+        assert!(ctrl.clock().0.is_empty());
+        fs::write(&choice, "fall").unwrap();
+        assert_eq!(ctrl.lighting_at(unset).1.season, "fall");
+        fs::write(&choice, "auto").unwrap();
+        assert_eq!(ctrl.lighting_at(unset).1.season, "winter");
+
+        // GPS alone can update the season. Only the phone supplies local time.
+        fs::write(&gps, r#"{"ts":0,"lat":-34,"lon":151,"gps_utc":1773572880}"#).unwrap();
+        assert_eq!(ctrl.lighting_at(unset).1.season, "fall");
+        assert!(ctrl.clock().0.is_empty());
+        fs::remove_file(gps).unwrap();
+        let ctrl = boot();
+        assert_eq!(ctrl.lighting_at(unset).1.season, "fall");
+        assert!(ctrl.clock().0.is_empty());
+        let uptime = tarmac_config::uptime_secs().unwrap();
+        fs::write(&clock, format!("1773572880 {uptime}")).unwrap();
+        assert_eq!(ctrl.lighting_at(unset).1.season, "spring");
+        assert!(!ctrl.clock().0.is_empty());
+        assert_eq!(fs::read_to_string(&choice).unwrap(), "auto");
+        fs::remove_file(clock).unwrap();
+        let ctrl = boot();
+        assert_eq!(ctrl.lighting_at(unset).1.season, "spring");
+        assert!(ctrl.clock().0.is_empty());
+        tarmac_config::reset_in(&dir, None).unwrap();
+        assert!(!saved.exists());
         fs::remove_dir_all(dir).unwrap();
     }
 

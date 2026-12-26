@@ -572,6 +572,7 @@ class BrowserPreviewTest(unittest.TestCase):
             choice.write_text("auto")
         self.assertEqual(options.read_bytes(), saved)
         self.assertFalse((folder / "dashboard-solar.txt").exists())
+        self.assertFalse((folder / "dashboard-season-date.txt").exists())
 
     def test_sunset_switch_preserves_carplay_and_updates_pairing(self):
         self.frame("home", start=True)

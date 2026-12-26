@@ -1,5 +1,5 @@
 //! Dashboard appearance and the corresponding diagnostics snapshot.
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use std::{
     f64::consts::{PI, TAU},
     fs,
@@ -11,6 +11,11 @@ use std::{
 // the entire file if it contains an unknown key.
 pub const SOLAR_FILE: &str = "dashboard-solar.txt";
 pub const SEASON_FILE: &str = "dashboard-season.txt";
+pub const SEASON_DATE_FILE: &str = "dashboard-season-date.txt";
+
+// Same valid epoch range as the bridge's GPS clock synchronization.
+const MIN_EPOCH: i64 = 1_700_000_000;
+const MAX_EPOCH: i64 = 4_102_444_800;
 
 pub fn solar_enabled(settings: &Path) -> bool {
     fs::read_to_string(settings.join(SOLAR_FILE)).is_ok_and(|s| s.trim() == "true")
@@ -35,7 +40,7 @@ pub fn phone_time(bridge: &Path) -> Option<DateTime<Utc>> {
     let (local, received) = text.trim().split_once(' ')?;
     let epoch = local.parse::<i64>().ok()?;
     let age = crate::uptime_secs()?.checked_sub(received.parse().ok()?)?;
-    if age >= 86400 || !(1_700_000_000..4_102_444_800).contains(&epoch) {
+    if age >= 86400 || !(MIN_EPOCH..MAX_EPOCH).contains(&epoch) {
         return None;
     }
     DateTime::from_timestamp(epoch + age as i64, 0)
@@ -53,32 +58,64 @@ impl Fix {
     }
 }
 
-// Same valid epoch range as the bridge's GPS clock synchronization.
 fn valid_utc(utc: u64) -> Option<u64> {
-    (1_700_000_000..=4_102_444_800)
+    (MIN_EPOCH as u64..=MAX_EPOCH as u64)
         .contains(&utc)
         .then_some(utc)
 }
 
-fn automatic_season(local: Option<DateTime<Utc>>, fix: Option<&Fix>, now: u64) -> &'static str {
-    let date = local.or_else(|| {
-        let utc = fix.and_then(|fix| fix.utc).or_else(|| valid_utc(now))?;
-        DateTime::from_timestamp(utc as i64, 0)
-    });
-    // Use summer until the Pi has a usable date.
-    let Some(date) = date else {
-        return "summer";
-    };
-    let offset = if fix.is_some_and(|f| f.lat < 0.0) {
-        6
-    } else {
-        0
-    };
-    match (date.month() + offset) % 12 {
-        0..=2 => "winter",
-        3..=5 => "spring",
-        6..=8 => "summer",
-        _ => "fall",
+#[derive(Clone, Copy)]
+struct SeasonDate {
+    date: NaiveDate,
+    south: bool,
+}
+
+impl SeasonDate {
+    fn current(local: Option<DateTime<Utc>>, fix: Option<&Fix>, now: u64) -> Option<Self> {
+        let time = local.or_else(|| {
+            let utc = fix.and_then(|fix| fix.utc).or_else(|| valid_utc(now))?;
+            DateTime::from_timestamp(utc as i64, 0)
+        })?;
+        Some(Self {
+            date: time.date_naive(),
+            south: fix.is_some_and(|f| f.lat < 0.0),
+        })
+    }
+
+    // Restore the date and hemisphere together until a current date arrives.
+    fn saved(settings: &Path) -> Option<Self> {
+        let text = fs::read_to_string(settings.join(SEASON_DATE_FILE)).ok()?;
+        let (date, hemisphere) = text.trim().split_once(' ')?;
+        let date = date.parse::<NaiveDate>().ok()?;
+        let first = DateTime::from_timestamp(MIN_EPOCH, 0)?.date_naive();
+        let last = DateTime::from_timestamp(MAX_EPOCH, 0)?.date_naive();
+        if !(first..=last).contains(&date) {
+            return None;
+        }
+        let south = match hemisphere {
+            "north" => false,
+            "south" => true,
+            _ => return None,
+        };
+        Some(Self { date, south })
+    }
+
+    fn encode(self) -> String {
+        format!(
+            "{} {}",
+            self.date,
+            if self.south { "south" } else { "north" }
+        )
+    }
+
+    fn season(self) -> &'static str {
+        let offset = if self.south { 6 } else { 0 };
+        match (self.date.month() + offset) % 12 {
+            0..=2 => "winter",
+            3..=5 => "spring",
+            6..=8 => "summer",
+            _ => "fall",
+        }
     }
 }
 
@@ -89,11 +126,19 @@ pub struct Lighting {
     pub solar: &'static str,
     pub auto_season: bool,
     pub season: String,
+    /// Only a current calendar reading can replace the saved background date.
+    pub season_date: Option<String>,
 }
 
 impl Lighting {
     pub fn read(bridge: &Path, settings: &Path, theme: &str) -> Self {
-        Self::read_at(bridge, settings, theme, phone_time(bridge))
+        Self::read_at(
+            bridge,
+            settings,
+            theme,
+            phone_time(bridge),
+            SystemTime::now(),
+        )
     }
 
     pub fn read_at(
@@ -101,16 +146,14 @@ impl Lighting {
         settings: &Path,
         theme: &str,
         local: Option<DateTime<Utc>>,
+        now: SystemTime,
     ) -> Self {
         let radio = crate::radio_night(bridge.join("video.sock.night"));
         let requested = crate::effective_night_mode(theme, radio);
         let mut season = season_setting(settings);
         let auto_season = season == "auto";
         let use_solar = solar_enabled(settings);
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         let fix = if auto_season || use_solar {
             fs::read(bridge.join("video.sock.gps.json"))
                 .ok()
@@ -118,8 +161,14 @@ impl Lighting {
         } else {
             None
         };
+        let mut season_date = None;
         if auto_season {
-            season = automatic_season(local, fix.as_ref(), now).into();
+            let current = SeasonDate::current(local, fix.as_ref(), now);
+            season_date = current.map(SeasonDate::encode);
+            season = current
+                .or_else(|| SeasonDate::saved(settings))
+                .map_or("summer", SeasonDate::season)
+                .into();
         }
         let (dashboard, solar) = if !use_solar {
             (requested, "off")
@@ -134,6 +183,7 @@ impl Lighting {
             dashboard,
             solar,
             auto_season,
+            season_date,
             season,
         }
     }
@@ -192,6 +242,14 @@ fn is_night(utc: u64, lat: f64, lon: f64) -> bool {
 mod tests {
     use super::*;
 
+    fn automatic_season(
+        local: Option<DateTime<Utc>>,
+        fix: Option<&Fix>,
+        now: u64,
+    ) -> Option<&'static str> {
+        SeasonDate::current(local, fix, now).map(SeasonDate::season)
+    }
+
     #[test]
     fn automatic_seasons_follow_the_local_calendar_and_hemisphere() {
         let south = Fix {
@@ -203,18 +261,18 @@ mod tests {
         for month in 1..=12 {
             let date = format!("2026-{month:02}-01T00:00:00Z").parse().unwrap();
             let index = month % 12 / 3;
-            assert_eq!(automatic_season(Some(date), None, 0), seasons[index]);
+            assert_eq!(automatic_season(Some(date), None, 0), Some(seasons[index]));
             assert_eq!(
                 automatic_season(Some(date), Some(&south), 0),
-                seasons[(index + 2) % 4]
+                Some(seasons[(index + 2) % 4])
             );
         }
-        // Without the phone, use GPS before system time. A clockless Pi
-        // shows summer, even on January 1, 1970.
+        // Without the phone, use GPS before system time. An unset clock
+        // must leave the saved date intact.
         let june = 1_782_043_920;
-        assert_eq!(automatic_season(None, Some(&south), june), "summer");
-        assert_eq!(automatic_season(None, None, 1_797_536_520), "winter");
-        assert_eq!(automatic_season(None, None, 0), "summer");
+        assert_eq!(automatic_season(None, Some(&south), june), Some("summer"));
+        assert_eq!(automatic_season(None, None, 1_797_536_520), Some("winter"));
+        assert_eq!(automatic_season(None, None, 0), None);
     }
 
     #[test]
@@ -222,10 +280,13 @@ mod tests {
         let december = DateTime::from_timestamp(1_797_536_520, 0);
         let sydney = br#"{"lat":-33.87,"lon":151.21,"ts":40}"#;
         let fix = from_fix(sydney, 40);
-        assert_eq!(automatic_season(december, fix.as_ref(), 40), "summer");
+        assert_eq!(automatic_season(december, fix.as_ref(), 40), Some("summer"));
         assert_eq!(fix.as_ref().and_then(Fix::night), None);
         let stale = from_fix(sydney, 341);
-        assert_eq!(automatic_season(december, stale.as_ref(), 341), "winter");
+        assert_eq!(
+            automatic_season(december, stale.as_ref(), 341),
+            Some("winter")
+        );
     }
 
     #[test]
