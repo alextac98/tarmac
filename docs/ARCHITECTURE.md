@@ -55,16 +55,18 @@ device tree, supervisor, recovery page and factory application set.
   sends `0x21 0x82` for an explicit long press and `0x21 0x83` for its
   release. The receiver defers idle taps until release and uses a 600 ms
   threshold for long presses. Until it sees the first release, it treats
-  a press with no further event after 1.5 seconds as a tap. A call
-  reported by iAP2 or CarPlay, an open telephony stream, a pending
+  a press with no further event after 1.5 seconds as a tap. Once a
+  release arrives, the receiver waits for key-up between gestures.
+  A call reported by iAP2 or CarPlay, an open telephony stream, a pending
   disconnect or an unknown iAP2 status blocks both shortcuts.
   Settings stores the playback preference in
   `phone-play-pause.txt` so older releases can still parse `options.txt`
   after rollback. The receiver checks for an idle phone again before
   acting on a pending press.
   Cluster call actions use `0x21 0x81` and always stay on the phone path.
-  The phone button sends HID Hook Switch while ringing. Only ENDCALL
-  (`0x21 0x03`) sends HID Drop to decline or hang up.
+  The phone button sends HID Hook Switch while ringing. Taps while
+  dialing or disconnecting do nothing. Only ENDCALL (`0x21 0x03`)
+  sends HID Drop to decline or hang up.
   For a single active call, a tap requests `HoldStatusUpdate` over iAP2
   when the iPhone reports `HoldAvailable`. For a held call, a tap requests
   resume even if hold is unavailable. Both use the call UUID when supplied.

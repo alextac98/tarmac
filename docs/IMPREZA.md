@@ -287,10 +287,11 @@ button with the iPhone idle, then have someone call you twice.
   again. If the radio shows call status, confirm it clears on disconnect
   and that no caller name or number appeared on the cluster.
 
-The playback shortcut is on by default. To turn it off, change
-**Settings → CarPlay → Phone calls → Play/pause between calls** and
-reconnect CarPlay. Holding the phone button still opens Phone between
-calls. Both shortcuts require an idle signal from the iPhone.
+The playback shortcut is on by default. To turn it off, open
+**Settings → CarPlay → Phone calls** on the dashboard, switch off
+**Play/pause between calls** and reconnect CarPlay. Holding the phone
+button still opens Phone between calls. Both shortcuts require an idle
+signal from the iPhone.
 
 The recorded Subaru input offer lists the shared phone key
 (`TEL`, 0x10004) without separate answer and end codes. If the radio

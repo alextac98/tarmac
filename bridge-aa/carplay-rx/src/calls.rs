@@ -186,9 +186,11 @@ impl CallButton {
         match key {
             0 | LONG_UP | LONG_PRESS | TAP_TIMEOUT => {
                 let previous = std::mem::take(&mut self.phone_key);
-                if key == LONG_PRESS {
+                if matches!(key, LONG_PRESS | TAP_TIMEOUT) {
+                    // A timeout decides the tap but a late release still
+                    // tells us the radio supports key-up on future presses.
                     self.phone_key = PhoneKey::Handled(now);
-                } else if key != TAP_TIMEOUT && !matches!(previous, PhoneKey::Up) {
+                } else if !matches!(previous, PhoneKey::Up) {
                     self.saw_release = true;
                 }
                 if let PhoneKey::Pending(start) = previous {
@@ -207,17 +209,22 @@ impl CallButton {
                 if key != LONG_PRESS {
                     return (key != TAP_TIMEOUT).then_some(Phone(TelephonyButton::Up));
                 }
-                // A down followed by a hold is still one press, even if
-                // the call changed from ringing to active in between.
+                // Only idle presses can open Phone. A delayed long report
+                // must never answer or hold a call that started meanwhile.
+                if !phone.idle() {
+                    return None;
+                }
                 if let PhoneKey::Handled(last) = previous
-                    && now.duration_since(last) < MISSING_UP
+                    && (self.saw_release || now.duration_since(last) < MISSING_UP)
                 {
                     return None;
                 }
             }
             SHARED | ANSWER => {
+                // After a real release, require one between gestures. On
+                // down-only radios a pause between repeats starts a new tap.
                 if let PhoneKey::Handled(last) = self.phone_key
-                    && now.duration_since(last) < MISSING_UP
+                    && (self.saw_release || now.duration_since(last) < LONG_PRESS_TIME)
                 {
                     self.phone_key = PhoneKey::Handled(now);
                     return None;
@@ -251,11 +258,14 @@ impl CallButton {
         self.last_call_key = Some((key, now));
         Some(match key {
             END => Phone(TelephonyButton::Drop),
-            LONG_PRESS if phone.idle() => OpenPhone,
+            LONG_PRESS => OpenPhone,
             // Flash can end the call. Only the dedicated end key may do that.
             _ => match phone.call {
                 Some(CallState::Active) => SetHold(true),
                 Some(CallState::Held) => SetHold(false),
+                Some(CallState::Connecting | CallState::Disconnecting | CallState::Unknown) => {
+                    return None;
+                }
                 _ => Phone(TelephonyButton::HookSwitch),
             },
         })
@@ -373,7 +383,7 @@ mod tests {
     #[tokio::test]
     async fn down_only_radios_still_toggle_and_releases_enable_timed_holds() {
         let mut button = CallButton::default();
-        let now = Instant::now() - Duration::from_secs(3);
+        let now = Instant::now() - Duration::from_secs(5);
         assert_eq!(button.press(SHARED, IDLE, true, now - MISSING_UP), None);
         let timeout = button.wait_for_decision().await;
         assert_eq!(timeout, TAP_TIMEOUT);
@@ -384,8 +394,15 @@ mod tests {
         let next = now + Duration::from_secs(1);
         assert_eq!(button.press(SHARED, IDLE, true, next), None);
         assert_eq!(
-            button.press(0, IDLE, true, next),
+            button.press(TAP_TIMEOUT, IDLE, true, next + MISSING_UP),
             Some(Media(MediaButton::PlayPause))
+        );
+        let next = next + MISSING_UP;
+        // Even a radio that releases after the tap timeout can teach us
+        // to recognize the next long press while the key is still down.
+        assert_eq!(
+            button.press(LONG_UP, IDLE, true, next),
+            Some(Phone(TelephonyButton::Up))
         );
         let next = next + Duration::from_secs(1);
         assert_eq!(button.press(SHARED, IDLE, true, next), None);
@@ -449,17 +466,100 @@ mod tests {
     }
 
     #[test]
-    fn uncertain_state_never_authorizes_a_toggle_or_a_drop() {
+    fn down_only_radio_can_hold_with_a_second_tap_after_answering() {
+        let mut button = CallButton::default();
+        let now = Instant::now();
+        let ring = PhoneStatus {
+            call: Some(CallState::Ringing),
+            ..IDLE
+        };
+        let active = PhoneStatus {
+            call: Some(CallState::Active),
+            ..IDLE
+        };
+        assert_eq!(
+            button.press(SHARED, ring, true, now),
+            Some(Phone(TelephonyButton::HookSwitch))
+        );
+        assert_eq!(
+            button.press(SHARED, active, true, now + Duration::from_secs(1)),
+            Some(SetHold(true))
+        );
+    }
+
+    #[test]
+    fn late_long_report_cannot_answer_after_an_idle_timeout() {
+        let mut button = CallButton::default();
+        let now = Instant::now();
+        let ring = PhoneStatus {
+            call: Some(CallState::Ringing),
+            ..IDLE
+        };
+        assert_eq!(button.press(SHARED, IDLE, true, now), None);
+        assert_eq!(
+            button.press(TAP_TIMEOUT, ring, true, now + MISSING_UP),
+            None
+        );
+        let late = now + Duration::from_secs(2);
+        assert_eq!(button.press(LONG_PRESS, ring, true, late), None);
+        button.press(LONG_UP, ring, true, late);
+        assert!(button.saw_release);
+    }
+
+    #[test]
+    fn repeats_cannot_hold_an_answered_call_until_the_key_is_released() {
+        let mut button = CallButton::default();
+        let now = Instant::now();
+        let ring = PhoneStatus {
+            call: Some(CallState::Ringing),
+            ..IDLE
+        };
+        let active = PhoneStatus {
+            call: Some(CallState::Active),
+            ..IDLE
+        };
+        button.press(SHARED, IDLE, true, now);
+        button.press(0, IDLE, true, now);
+        let answer = now + Duration::from_secs(1);
+        assert_eq!(
+            button.press(SHARED, ring, true, answer),
+            Some(Phone(TelephonyButton::HookSwitch))
+        );
+        let late = answer + Duration::from_secs(2);
+        assert_eq!(button.press(SHARED, active, true, late), None);
+        assert_eq!(
+            button.press(LONG_PRESS, active, true, late + MISSING_UP),
+            None
+        );
+        button.press(0, active, true, late + MISSING_UP);
+        assert_eq!(
+            button.press(SHARED, active, true, late + Duration::from_secs(2)),
+            Some(SetHold(true))
+        );
+    }
+
+    #[test]
+    fn calls_in_transition_only_accept_the_end_key() {
         let mut calls = Calls::default();
-        for status in [Status::Disconnecting, Status::Unknown, Status::Ringing] {
+        for status in [
+            Status::Sending,
+            Status::Connecting,
+            Status::Disconnecting,
+            Status::Unknown,
+        ] {
             let mut phone = PhoneStatus {
                 call: Some(calls.update(&update("a", status))),
                 in_call_mode: Some(false),
             };
-            assert_eq!(
-                CallButton::default().press(0x80, phone, true, Instant::now()),
-                Some(Phone(TelephonyButton::HookSwitch))
-            );
+            for key in [SHARED, ANSWER, LONG_PRESS, CLUSTER] {
+                let mut button = CallButton::default();
+                let now = Instant::now();
+                assert_eq!(button.press(key, phone, true, now), None);
+                assert_eq!(
+                    button.press(END, phone, true, now),
+                    Some(Phone(TelephonyButton::Drop))
+                );
+            }
             phone.end_subscription();
             assert!(!phone.idle());
             assert_eq!(phone.radio_state(), 0);
@@ -552,7 +652,7 @@ mod tests {
             (Active, SetHold(true)),
             (Held, SetHold(false)),
         ] {
-            for key in [ANSWER, SHARED, LONG_PRESS] {
+            for key in [ANSWER, SHARED] {
                 let mut button = CallButton::default();
                 let phone = PhoneStatus {
                     call: Some(state),
