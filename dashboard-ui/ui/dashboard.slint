@@ -375,7 +375,7 @@ export component DashboardWindow inherits Window {
                     }
                     Section { text: "Phone calls"; }
                     Setting {
-                        title: "Play/pause between calls"; detail: "Use the steering-wheel phone button";
+                        title: "Play/pause between calls"; detail: "Tap the phone button · Hold for Phone";
                         toggle: true; checked: root.car.phone-play-pause;
                         clicked => { root.save-option("phone_play_pause", self.checked ? "false" : "true"); }
                     }
@@ -383,11 +383,6 @@ export component DashboardWindow inherits Window {
                         title: "Uncompressed calls (PCM)"; detail: "Leave off to let your iPhone choose";
                         toggle: true; checked: root.car.pcm-calls;
                         clicked => { root.save-option("pcm_calls", self.checked ? "false" : "true"); }
-                    }
-                    Setting {
-                        title: "Use voice volume for calls"; detail: "Pauses directions on supported radios";
-                        toggle: true; checked: root.car.voice-calls;
-                        clicked => { root.save-option("voice_calls", self.checked ? "false" : "true"); }
                     }
                     Section { text: "CarPlay app"; }
                     Setting {

@@ -10,6 +10,8 @@ mod microphone;
 mod voice;
 mod gps_iap2;
 mod calls;
+#[cfg(test)]
+mod test_phone;
 use std::{io::{Error,ErrorKind,IoSlice},sync::Arc,time::{Duration,Instant}};
 use async_trait::async_trait;
 use catplay_carplay::{carplay_rx::{AirPlayReceiverProfile,AirPlayReceiverSink,sink::{AirPlayServer,AirPlayServerShared}},
@@ -551,6 +553,7 @@ impl AirPlayReceiverSink for Receiver {
     let n=tokio::select! {
      result=input.recv(&mut packet)=>match result {Ok(n)=>n,Err(_)=>break},
      _=media_key.wait_for_release()=>{packet[..2].copy_from_slice(&[0x20,0]);2},
+     key=call_button.wait_for_decision()=>{packet[..2].copy_from_slice(&[0x21,key]);2},
      _=phone_status.changed()=>0,
      _=refresh.tick()=>0,
     };
@@ -558,7 +561,7 @@ impl AirPlayReceiverSink for Receiver {
     if n==0 || (n==2 && packet[0]==0x26) {
      // Refresh a live call in case the AA bridge restarted. The bridge
      // filters duplicates. Retry clearing until the local send succeeds.
-     let state=phone_status.borrow_and_update().radio_state();
+     let state=phone_status.borrow_and_update().status.radio_state();
      if state!=0 || !call_cleared {
       call_cleared=input.try_send_to(&[0x32,state],&control_path).is_ok() && state==0;
      }
@@ -590,8 +593,21 @@ impl AirPlayReceiverSink for Receiver {
        media_key.report(state,|button|handle.send_hid_report(Instant::now(),&media_hid,&[button]));
       }
       0x21 => {
-       let current=phone_status.borrow().with_audio(call_audio.lock().unwrap().sink.is_some());
+       let phone=phone_status.borrow();
+       let current=phone.status.with_audio(call_audio.lock().unwrap().sink.is_some());
        let key=match call_button.press(state,current,phone_play_pause,now){
+        Some(calls::Button::SetHold(hold))=>{
+         let sent=phone.set_hold(hold);
+         eprintln!("CP_CALL_HOLD hold={} sent={}",u8::from(hold),u8::from(sent));
+         continue;
+        }
+        Some(calls::Button::OpenPhone)=>{
+         // Resume the existing projection if the dashboard is in front.
+         let _=input.try_send_to(&[5],&control_path);
+         handle.request_ui("mobilephone:");
+         eprintln!("CP_CALL_OPEN_PHONE");
+         continue;
+        }
         Some(calls::Button::Media(key))=>{
          if key==catplay_hid::MediaButton::PlayPause{eprintln!("CP_CALL_PLAY_PAUSE");}
          media_key.report(u8::from(key),|button|handle.send_hid_report(Instant::now(),&media_hid,&[button]));
@@ -601,7 +617,7 @@ impl AirPlayReceiverSink for Receiver {
         None=>continue,
        };
        let button=u8::from(key);
-       if matches!(button,1|3){
+       if matches!(button,1..=3){
         eprintln!("CP_CALL_HID button={button} tracked={}",u8::from(current.radio_state()!=0));
        }
        if let Some(t)=tel_release.take(){t.abort();}
@@ -687,7 +703,7 @@ impl AirPlayReceiverSink for Receiver {
     use catplay_carplay::modes::{AppStateEnum,EntityEnum};
     let modes=update.0.app_states.iter().filter(|app|app.app_state_id==AppStateEnum::PhoneCall);
     if let Some(busy)=modes.map(|mode|mode.entity!=EntityEnum::None).reduce(|a,b|a||b){
-     self.gps.call_state.send_modify(|phone|phone.in_call_mode=Some(busy));
+     self.gps.call_state.send_modify(|phone|phone.status.in_call_mode=Some(busy));
     }
    }
    if let catplay_carplay::msg::Command::RequestUI(request)=command {
@@ -744,9 +760,6 @@ impl AirPlayReceiverSink for Receiver {
  async fn open_microphone(&mut self,_:catplay_carplay::msg::StreamType,_:catplay_carplay::msg::AudioType,_:catplay_carplay::audio::AudioStreamBasicDescription)->RtspResult<catplay_carplay::audio::AudioRecorderBox<i16>>{
   Ok(Box::new(microphone::Microphone::new(&self.socket)?))
  }
- async fn open_audio(&mut self,latency:Duration,stream_type:catplay_carplay::msg::StreamType,kind:catplay_carplay::msg::AudioType,codec:catplay_carplay::msg::AudioFormat,format:catplay_carplay::audio::AudioStreamBasicDescription,_:bool)->RtspResult<catplay_carplay::audio::AudioPlayerBox<i16>>{
-  self.audio_player(latency,stream_type,kind,codec,format,&config::dir())
- }
  async fn open_screen(&mut self,_:Duration)->RtspResult<ScreenReceiverSinkBox>{
   let pipe=UnixStream::connect(&self.socket).await.map_err(|e|{
    eprintln!("SCREEN_ERR bridge connection failed errno={}",e.raw_os_error().unwrap_or(0));
@@ -761,9 +774,7 @@ impl AirPlayReceiverSink for Receiver {
   if !self.is_airplay{eprintln!("CP_SCREEN_OPEN");}
   Ok(Box::new(Screen{first_frame:self.projection.first_frame.clone(),pipe,start:Instant::now(),config:None,last_slow:None,airplay_control,frames:0}))
  }
-}
-impl Receiver {
- fn audio_player(&self,latency:Duration,stream_type:catplay_carplay::msg::StreamType,kind:catplay_carplay::msg::AudioType,codec:catplay_carplay::msg::AudioFormat,format:catplay_carplay::audio::AudioStreamBasicDescription,settings:&std::path::Path)->RtspResult<catplay_carplay::audio::AudioPlayerBox<i16>>{
+ async fn open_audio(&mut self,latency:Duration,stream_type:catplay_carplay::msg::StreamType,kind:catplay_carplay::msg::AudioType,codec:catplay_carplay::msg::AudioFormat,format:catplay_carplay::audio::AudioStreamBasicDescription,_:bool)->RtspResult<catplay_carplay::audio::AudioPlayerBox<i16>>{
   use catplay_carplay::msg::{AudioType,StreamType};
   let call=!self.is_airplay && stream_type==StreamType::MainAudio && kind==AudioType::Telephony;
   let socket=std::os::unix::net::UnixDatagram::unbound().map_err(|_|RtspError::Closed)?;
@@ -774,7 +785,7 @@ impl Receiver {
   let mut route=AudioRoute::Standard;
   // Only a bridge with a configured speech sink binds .voice. Never put
   // native speech PCM on the fixed 48 kHz stereo .call queue.
-  let voice_output=if call && config::voice_calls_in(settings) {
+  let voice_output=if call {
    guidance_format(&self.socket).filter(|_|socket.connect(format!("{}.voice",self.socket)).is_ok())
   }else{None};
   let (out_rate,out_channels)=if let Some(output)=voice_output {
@@ -1037,7 +1048,7 @@ async fn run()->Result<(),Box<dyn std::error::Error>>{
   let mut receiver=Receiver{call_state:Default::default(),projection:display::Projection::default(),session:None,socket:String::new(),
    input_task:None,touch_generation:None,handle:None,session_active:false,mfi:None,gps:gps_iap2::GpsHub::new(),is_airplay:false};
   let status=receiver.gps.call_state.subscribe();
-  assert_eq!(status.borrow().in_call_mode,None);
+  assert_eq!(status.borrow().status.in_call_mode,None);
   for (app_state_id,entity,expected) in [
    (AppStateEnum::PhoneCall,EntityEnum::None,false),
    (AppStateEnum::PhoneCall,EntityEnum::Controller,true),
@@ -1048,7 +1059,7 @@ async fn run()->Result<(),Box<dyn std::error::Error>>{
     app_states:vec![AppStateChanged{app_state_id,entity,speech_mode:None}],..Default::default()
    }));
    receiver.on_command_raw(&command).await.unwrap();
-   assert_eq!(status.borrow().in_call_mode,Some(expected));
+   assert_eq!(status.borrow().status.in_call_mode,Some(expected));
   }
  }
  #[test]fn old_receiver_cannot_remove_new_touch_socket(){
@@ -1179,32 +1190,29 @@ mod audio_gap_tests {
   let prompts=bind("guidance");
   let fmt=format!("{base}.guidance.fmt");
   std::fs::write(&fmt,"16000 1\n").unwrap();
-  let receiver=Receiver{call_state:Default::default(),projection:display::Projection::default(),session:None,socket:base.clone(),
+  let mut receiver=Receiver{call_state:Default::default(),projection:display::Projection::default(),session:None,socket:base.clone(),
    input_task:None,touch_generation:None,handle:None,session_active:false,mfi:None,gps:gps_iap2::GpsHub::new(),is_airplay:false};
-  let open=|stream,kind,codec,format|receiver.audio_player(Duration::from_millis(60),stream,kind,codec,format,&dir).unwrap();
   let stereo=Pcm::fill_pcm(48000,16,16,2,false);
-  let mut prompt=open(StreamType::AltAudio,AudioType::Default,AudioFormat::PCM_48000_STEREO,stereo);
+  let mut prompt=receiver.open_audio(Duration::ZERO,StreamType::AltAudio,AudioType::Default,AudioFormat::PCM_48000_STEREO,stereo,false).await.unwrap();
   let (mut nav,ring)=RingBuffer::<i16>::spsc(8192);
   prompt.init(ring,stereo).unwrap();
   let mut voice=None;
-  for (enabled,advertised,ready,tag,frames,channels) in [
-   (true,"16000 1",false,0x33,960,2), // older bridge
-   (true,"bad 16000 1",true,0x33,960,2),
-   (false,"16000 1",true,0x33,960,2),
-   (true,"16000 1",true,0x35,320,1),
-   (true,"48000 2",true,0x35,960,2),
+  for (advertised,ready,codec,id,tag,frames,channels) in [
+   ("16000 1",false,AudioFormat::OPUS_24000_MONO,3,0x33,960,2), // older bridge
+   ("bad 16000 1",true,AudioFormat::OPUS_24000_MONO,3,0x33,960,2),
+   ("16000 1",true,AudioFormat::OPUS_24000_MONO,3,0x35,320,1),
+   ("48000 2",true,AudioFormat::PCM_24000_MONO,1,0x35,960,2),
   ] {
    if ready && voice.is_none(){voice=Some(bind("voice"));}
    std::fs::write(&fmt,advertised).unwrap();
-   std::fs::write(dir.join(config::VOICE_CALLS_FILE),enabled.to_string()).unwrap();
    // Leave a blocked prompt in the receiver. Only calls taking the
    // dedicated sink should invalidate it, even without a prompt callback.
    let mut blocked=blocked_prompt(&receiver,true);
    let mono=Pcm::fill_pcm(24000,16,16,1,false);
-   let mut call=open(StreamType::MainAudio,AudioType::Telephony,AudioFormat::OPUS_24000_MONO,mono);
+   let mut call=receiver.open_audio(Duration::from_millis(60),StreamType::MainAudio,AudioType::Telephony,codec,mono,true).await.unwrap();
    let mut buf=[0;8192];
    assert_eq!(control.recv(&mut buf).unwrap(),7);
-   assert_eq!(&buf[..7],&[tag,3,1,0,0,0x5d,0xc0]);
+   assert_eq!(&buf[..7],&[tag,id,1,0,0,0x5d,0xc0]);
    let (mut input,ring)=RingBuffer::<i16>::spsc(8192);
    call.init(ring,mono).unwrap();
    input.write(&[1234;480]);

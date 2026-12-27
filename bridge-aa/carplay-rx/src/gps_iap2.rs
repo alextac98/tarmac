@@ -14,13 +14,14 @@ use async_trait::async_trait;
 use catplay_csm::{
     decoder::{CsmFlag, CsmPacketBox, CsmPacketId},
     msg::{
-        CallStateUpdate, DeviceInformationUpdate, DeviceTimeUpdate, DeviceUUIDUpdate, EngineTypes,
-        IdentificationInformation, LocationInformation, LocationInformationComponent,
-        NowPlayingUpdate, PlaybackStatus, PowerProvidingCapability, SetNowPlayingInformation,
-        StartCallStateUpdates, StartLocationInformation, StartNowPlayingUpdates,
+        CallStateUpdate, CommunicationsUpdate, DeviceInformationUpdate, DeviceTimeUpdate,
+        DeviceUUIDUpdate, EngineTypes, HoldStatusUpdate, IdentificationInformation,
+        LocationInformation, LocationInformationComponent, NowPlayingUpdate, PlaybackStatus,
+        PowerProvidingCapability, SetNowPlayingInformation, StartCallStateUpdates,
+        StartCommunicationsUpdates, StartLocationInformation, StartNowPlayingUpdates,
         StartNowPlayingUpdatesMediaItemAttributes, StartNowPlayingUpdatesPlaybackAttributes,
-        StopCallStateUpdates, StopLocationInformation, StopNowPlayingUpdates,
-        VehicleInformationComponent, WirelessCarPlayTransportComponent,
+        StopCallStateUpdates, StopCommunicationsUpdates, StopLocationInformation,
+        StopNowPlayingUpdates, VehicleInformationComponent, WirelessCarPlayTransportComponent,
     },
 };
 use catplay_iap2_client::{
@@ -205,10 +206,44 @@ struct GpsHubInner {
     tx_count: u64,
 }
 
+/// Keep the button decision and its call target in the same watch snapshot.
+/// The iPhone can provide call controls without subscribing to location.
+#[derive(Default)]
+pub struct PhoneSession {
+    pub status: PhoneStatus,
+    calls: Calls,
+    handle: Option<CsmClientHandleRef>,
+    hold_available: bool,
+}
+
+impl PhoneSession {
+    pub fn set_hold(&self, hold: bool) -> bool {
+        // Availability limits placing a call on hold, never resuming it.
+        // Wait for CallStateUpdate to confirm the change before toggling back.
+        if hold && !self.hold_available {
+            return false;
+        }
+        let Some(handle) = &self.handle else {
+            return false;
+        };
+        self.calls
+            .hold_request(hold)
+            .is_some_and(|request| handle.send(&request).is_ok())
+    }
+
+    fn end_subscription(&mut self) {
+        self.status.end_subscription();
+        *self = Self {
+            status: self.status,
+            ..Default::default()
+        };
+    }
+}
+
 #[derive(Clone)]
 pub struct GpsHub {
     inner: Arc<Mutex<GpsHubInner>>,
-    pub call_state: tokio::sync::watch::Sender<PhoneStatus>,
+    pub call_state: tokio::sync::watch::Sender<PhoneSession>,
 }
 
 impl Default for GpsHub {
@@ -220,7 +255,7 @@ impl Default for GpsHub {
 impl GpsHub {
     pub fn new() -> Self {
         Self {
-            call_state: tokio::sync::watch::Sender::new(PhoneStatus::default()),
+            call_state: tokio::sync::watch::Sender::new(PhoneSession::default()),
             inner: Arc::new(Mutex::new(GpsHubInner {
                 handle: None,
                 status_path: None,
@@ -454,7 +489,6 @@ pub struct GpsIap2Session {
     mfi: Option<MfiDeficeRef>,
     id: IdentificationInformation,
     hub: GpsHub,
-    calls: Calls,
     socket: String,
     now_playing: Option<NowPlayingUpdate>,
     last_meta_packet: Vec<u8>,
@@ -469,7 +503,7 @@ impl Drop for GpsIap2Session {
         self.session_alive.store(false, Ordering::SeqCst);
         self.hub
             .call_state
-            .send_modify(PhoneStatus::end_subscription);
+            .send_modify(PhoneSession::end_subscription);
         self.hub.clear_handle();
         eprintln!("CP_IAP2_DROPPED");
     }
@@ -483,7 +517,6 @@ impl GpsIap2Session {
             mfi,
             id,
             hub,
-            calls: Calls::default(),
             socket,
             now_playing: None,
             last_meta_packet: Vec::new(),
@@ -503,10 +536,9 @@ impl GpsIap2Session {
     }
 
     fn update_call(&mut self, call: &CallStateUpdate) {
-        let state = self.calls.update(call);
-        self.hub
-            .call_state
-            .send_modify(|phone| phone.call = Some(state));
+        self.hub.call_state.send_modify(|phone| {
+            phone.status.call = Some(phone.calls.update(call));
+        });
     }
 
     fn start_now_playing_request() -> StartNowPlayingUpdates {
@@ -599,6 +631,9 @@ impl GpsIap2Session {
             SetNowPlayingInformation::PACKET_ID,
             StartCallStateUpdates::PACKET_ID,
             StopCallStateUpdates::PACKET_ID,
+            StartCommunicationsUpdates::PACKET_ID,
+            StopCommunicationsUpdates::PACKET_ID,
+            HoldStatusUpdate::PACKET_ID,
         ]);
         id.messages_received_from_device = IdentificationInformation::pack_ids(&[
             StartLocationInformation::PACKET_ID,
@@ -608,6 +643,7 @@ impl GpsIap2Session {
             DeviceTimeUpdate::PACKET_ID,
             NowPlayingUpdate::PACKET_ID,
             CallStateUpdate::PACKET_ID,
+            CommunicationsUpdate::PACKET_ID,
         ]);
         id.power_providing_capability = PowerProvidingCapability::None;
         id.maximum_current_drawn_from_device = 0;
@@ -683,6 +719,14 @@ impl CsmSession for GpsIap2Session {
             self.update_call(call);
             return Ok(());
         }
+        if let Some(update) = packet.cast::<CommunicationsUpdate>() {
+            if let Some(available) = update.hold_available {
+                self.hub
+                    .call_state
+                    .send_modify(|phone| phone.hold_available = available);
+            }
+            return Ok(());
+        }
         if let Some(np) = packet.cast::<NowPlayingUpdate>() {
             self.forward_now_playing(np.clone());
             return Ok(());
@@ -706,7 +750,20 @@ impl CsmSession for GpsIap2Session {
                 if !self.subscriptions_started {
                     self.subscriptions_started = true;
                     let subscribed = handle.send(&Self::call_request()).is_ok();
-                    eprintln!("CP_CALL_SUBSCRIBE sent={}", u8::from(subscribed));
+                    let controls = handle
+                        .send(&StartCommunicationsUpdates {
+                            hold_available: CsmFlag::Yes,
+                            ..Default::default()
+                        })
+                        .is_ok();
+                    self.hub
+                        .call_state
+                        .send_modify(|phone| phone.handle = Some(handle.clone()));
+                    eprintln!(
+                        "CP_CALL_SUBSCRIBE sent={} controls={}",
+                        u8::from(subscribed),
+                        u8::from(controls)
+                    );
                     match handle.send(&Self::start_now_playing_request()) {
                         Ok(()) => eprintln!("CP_NOW_PLAYING_SUBSCRIBED"),
                         Err(err) => eprintln!("CP_NOW_PLAYING_SUBSCRIBE failed: {err:?}"),
@@ -846,11 +903,80 @@ mod tests {
         let mut session = GpsIap2Session::new(None, "Tarmac".into(), hub.clone(), socket);
         session.update_call(packet.cast::<CallStateUpdate>().unwrap());
         assert_eq!(
-            hub.call_state.borrow().call,
+            hub.call_state.borrow().status.call,
             Some(crate::calls::CallState::Active)
         );
         drop(session);
-        assert_eq!(hub.call_state.borrow().call, None);
+        assert_eq!(hub.call_state.borrow().status.call, None);
+    }
+
+    #[tokio::test]
+    async fn hold_and_resume_use_the_identified_phone_without_a_gps_subscription() {
+        use catplay_csm::decoder::CsmPacketRegistry;
+        use catplay_csm::msg::IdentificationAccepted;
+        use catplay_iap2_client::CsmRemote;
+
+        let hub = GpsHub::new();
+        let socket = format!("/tmp/hold-test-{}", std::process::id());
+        let mut session = GpsIap2Session::new(None, "Tarmac".into(), hub.clone(), socket);
+        assert!(session.id.wants_tx(StartCommunicationsUpdates::PACKET_ID));
+        assert!(session.id.wants_tx(StopCommunicationsUpdates::PACKET_ID));
+        assert!(session.id.wants_rx(CommunicationsUpdate::PACKET_ID));
+        assert!(session.id.wants_tx(HoldStatusUpdate::PACKET_ID));
+
+        let phone = crate::test_phone::Phone::new(CsmRemote::airplay());
+        session
+            .respond(IdentificationAccepted::default().into(), phone.clone())
+            .await
+            .unwrap();
+        // Request only field 17, HoldAvailable.
+        let subscriptions = phone.take_replies();
+        assert!(
+            subscriptions
+                .iter()
+                .any(|data| data == &[0x40, 0x40, 0, 10, 0x41, 0x57, 0, 4, 0, 17])
+        );
+
+        let registry = CsmPacketRegistry::static_registry();
+        let available = |value| {
+            registry
+                .decode(&[0x40, 0x40, 0, 11, 0x41, 0x58, 0, 5, 0, 17, value])
+                .unwrap()
+        };
+        let call = |state| {
+            registry
+                .decode(&[
+                    0x40, 0x40, 0, 17, 0x41, 0x55, 0, 5, 0, 2, state, 0, 6, 0, 4, b'A', 0,
+                ])
+                .unwrap()
+        };
+        let request = |hold| {
+            vec![
+                0x40, 0x40, 0, 17, 0x41, 0x5f, 0, 5, 0, 0, hold, 0, 6, 0, 1, b'A', 0,
+            ]
+        };
+        session.respond(call(4), phone.clone()).await.unwrap(); // active
+        assert!(!hub.call_state.borrow().set_hold(true));
+        session.respond(available(0), phone.clone()).await.unwrap();
+        assert!(!hub.call_state.borrow().set_hold(true));
+        assert!(phone.take_replies().is_empty());
+
+        session.respond(available(1), phone.clone()).await.unwrap();
+        session
+            .respond(CommunicationsUpdate::default().into(), phone.clone())
+            .await
+            .unwrap();
+        assert!(hub.call_state.borrow().set_hold(true));
+        assert!(!hub.call_state.borrow().set_hold(false)); // no confirmation yet
+        assert_eq!(phone.take_replies(), [request(1)]);
+
+        session.respond(call(5), phone.clone()).await.unwrap(); // held
+        session.respond(available(0), phone.clone()).await.unwrap();
+        assert!(hub.call_state.borrow().set_hold(false));
+        assert_eq!(phone.take_replies(), [request(0)]);
+        drop(session);
+        assert!(!hub.call_state.borrow().set_hold(false));
+        assert!(phone.take_replies().is_empty());
     }
 
     #[test]

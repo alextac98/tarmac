@@ -219,6 +219,15 @@ int main(void){
  expect_report(receiver,0x21,0x80);
  const unsigned char tel_long[]={34,10,10,8,8,0x84,0x80,4,16,1,32,1};
  forward_car_controls(tel_long,sizeof tel_long);
+ expect_report(receiver,0x21,0x82);
+ const unsigned char hook_long[]={34,16,10,6,8,0x4f,16,1,32,1,10,6,8,0x4f,16,0,32,1};
+ forward_car_controls(hook_long,sizeof hook_long);
+ expect_report(receiver,0x21,0x82);
+ expect_report(receiver,0x21,0x83);
+ /* Holding the phone button opens Phone. A held end button stays end. */
+ const unsigned char separate[]={34,16,10,6,8,5,16,1,32,1,10,6,8,6,16,1,32,1};
+ forward_car_controls(separate,sizeof separate);
+ expect_report(receiver,0x21,0x82);
  expect_report(receiver,0x21,3);
  /* No side effects from malformed input, even with a valid key prefix. */
  const unsigned char duplicate[]={34,8,10,6,8,5,16,1,8,6};
