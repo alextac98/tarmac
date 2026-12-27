@@ -270,67 +270,66 @@ during a connection, startup or maintenance.
 
 ### Steering-wheel calls
 
-While parked, start a track in CarPlay. With no call in progress, tap the
-shared phone button once to pause and again to resume. This is on by
-default. For phone controls only, turn off **Settings → CarPlay → Phone calls → Use the
-phone button for play/pause between calls**, save and reconnect CarPlay.
-The shortcut requires an idle signal from the iPhone. If call status is
-unknown, the key keeps its phone function.
+While parked, start a track in CarPlay. Try the steering-wheel phone
+button with the iPhone idle, then have someone call you twice.
 
-While parked with CarPlay open, have someone call you. Try a short press
-to answer, then press the end button once the call connects. If the car
-sends one shared phone key, use a short press for both. Avoid holding
-the button to decline a call. Some radios send a short press before the
-long press, which could answer and then hang up. Between calls that
-first press could toggle playback. Check the on-screen CarPlay controls
-as well if a wheel button fails.
+- **Between calls**, tap once to pause and again to resume. Press and
+  hold for about a second to open Phone. Check that the music keeps
+  playing and the phone doesn't dial a number.
+- **While ringing**, use the hang-up button to decline the first call.
+  On the second call, tap the phone button to answer.
+- **During a call**, tap the phone button to put the call on hold.
+  Wait for the iPhone to show the call is on hold, then tap again to
+  resume. The iPhone must report that hold is available. When more than
+  one call is present, use CarPlay to choose the call.
+- **To end the call**, press the hang-up button. Check that music
+  stayed paused during the call and that the playback shortcut works
+  again. If the radio shows call status, confirm it clears on disconnect
+  and that no caller name or number appeared on the cluster.
 
-Confirm a single press answers without immediately hanging up. Check
-that music stays paused while the call rings, connects or is on hold.
-Once the call has ended, try the playback shortcut again. If the radio
-shows a call, check that it clears on disconnect and that Tarmac sends
-no caller name or number to the cluster.
+The playback shortcut is on by default. To turn it off, open
+**Settings → CarPlay → Phone calls** on the dashboard, switch off
+**Play/pause between calls** and reconnect CarPlay. Holding the phone
+button still opens Phone between calls. Both shortcuts require an idle
+signal from the iPhone.
 
-The Subaru input offer recorded here includes the shared phone key
-(`TEL`, 0x10004) without separate answer and end codes. The offer alone
-cannot tell us which physical buttons the radio passes through. Download
-the connection report soon after testing and note which button you tried.
+The recorded Subaru input offer lists the shared phone key
+(`TEL`, 0x10004) without separate answer and end codes. If the radio
+sends the same signal for both buttons or handles hang-up itself, use
+CarPlay's on-screen control to decline or end the call. Download the
+connection report soon after testing to check what reached Tarmac.
 
 - `AA_CALL_OFFER` lists the available inputs. `cluster=1` means the radio
   also offers a phone status channel. Check for `AA_CALL_CHANNEL ready=1`.
-- `AA_CALL_KEY` records a press the bridge received. `forwarded=1` means
-  it reached the local receiver socket. If no press appears, the radio
-  may be handling that button itself.
-- `CP_CALL_SUBSCRIBE sent=1` means Tarmac requested call updates.
-  `CP_CALL_PLAY_PAUSE` records a playback toggle. `CP_CALL_HID` records
-  a phone command. Button 1 is the hook switch and 3 is hang-up.
-  `tracked=1` means the iPhone supplied details about a current call.
-  Look for `tracked=1` on the press that answers a ringing call. Check
-  the phone to confirm the action took effect.
+- `AA_CALL_KEY` records a press the bridge received. Look for `key=tel`
+  or `key=answer` on the phone button and `key=end` on hang-up.
+  `forwarded=1` means the press reached the local receiver socket.
+- `CP_CALL_SUBSCRIBE sent=1 controls=1` means Tarmac requested call
+  status and hold availability. `CP_CALL_PLAY_PAUSE` records a playback
+  toggle and `CP_CALL_OPEN_PHONE` records a request to show Phone.
+- `CP_CALL_HID button=1` requests an answer. Button 3 declines or ends
+  a call. `tracked=1` means the iPhone supplied call details.
+- `CP_CALL_HOLD hold=1` requests hold and `hold=0` requests resume.
+  `sent=1` means Tarmac queued the request. Check the iPhone to confirm
+  it took effect.
 
 ### Checking call audio and volume
 
-While parked, start with **Use voice volume for calls** and **Offer only
-uncompressed call audio (PCM)** off under **Settings → CarPlay → Phone
-calls**. Use direct CarPlay as a reference if needed. Keep
-the caller, phone, fan speed and seating position the same. Take turns
-speaking, then talk over each other briefly. Check for echo, missing
-syllables, delay or distortion on each end. While the other person
-speaks, start low and turn the radio knob up a few steps and back down.
-Try the steering-wheel buttons separately. Note whether the radio shows
-phone, assistant or media volume. Return the knob to a low level before
-hanging up and check the level when music resumes. Note any brief
-switch to the radio's own audio source.
+While parked, leave **Offer only uncompressed call audio (PCM)** off
+under **Settings → CarPlay → Phone calls** for the first call. Use direct
+CarPlay as a reference if needed. Keep the caller, phone, fan speed and
+seating position the same. Take turns speaking, then talk over each other
+briefly. Check for echo, missing syllables, delay or distortion on each end.
 
-If the speaking face appears and the caller's level barely changes,
-turn on **Use voice volume for calls**. Save and repeat the call without
-changing the PCM setting. Start low because the radio may remember a
-different level for voice. Listen for an actual change in the caller's
-volume, even if the icon stays the same. On radios with a separate speech
-channel, Tarmac skips spoken directions during these calls. A 16 kHz
-speech channel may sound less clear than the media channel. Turn the
-option off for the next call if you lose audio or prefer the original
-sound. Check that directions and music work again after hangup.
+Tarmac automatically uses the radio's voice channel when available.
+Start low because the radio may remember a separate voice level. While
+the other person speaks, turn the knob up a few steps and back down.
+Try the steering-wheel buttons separately. Listen for a change in the
+caller's volume and note whether the radio shows phone, assistant or
+media volume. Tarmac skips spoken directions while the call uses the
+voice channel. Return the knob to a low level before hanging up. Check
+that directions and music resume at the expected volume and note any
+brief switch to the radio's own audio source.
 
 On a trusted phone, use **Diagnostics → Download report** soon after
 hanging up. The connection report includes counters and levels without
@@ -341,9 +340,9 @@ voice samples or caller details.
   Other parts of the connection add delay too.
 - `AA_CALL_AUDIO` describes the caller's audio going **to the speakers**.
   Check this first. `sink=voice` with a nonzero block count confirms
-  speech playback. `sink=media` means the option was off, the speech
-  channel wasn't ready or the radio didn't grant speech focus. In that
-  last case the report also shows `fallback=1`. Check `hz` and
+  speech playback. `sink=media` means the speech channel wasn't ready
+  or the radio didn't grant speech focus. In the latter case the report
+  also shows `fallback=1`. Check `hz` and
   `channels` for the radio format. `blocks` counts packets sent, `peak`
   is the highest sample magnitude and `clipped` counts samples at the
   16-bit limits. `underflows` counts radio reports of running out of

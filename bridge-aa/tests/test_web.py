@@ -69,11 +69,6 @@ def test_oem_info(command):
  restored,_=read_info()
  assert restored['audioFormats']==previous['audioFormats']
  assert restored['firmwareRevision']==previous['firmwareRevision']
- assert req('PUT','/options?field=voice_calls','true')[0]==200
- voice,_=read_info()
- assert voice['audioFormats']==previous['audioFormats']
- assert voice['firmwareRevision']==previous['firmwareRevision']
- assert req('PUT','/options?field=voice_calls','false')[0]==200
  print('CarPlay binary /info limits PCM to both call directions independently of music')
  assert req('PUT','/logo.png',uploaded)[0]==200
  assert req('GET','/logo.png')==(200,uploaded)
@@ -238,7 +233,7 @@ try:
    assert bridge.recv(128)==bytes([15,100+trim])
  control.unlink()
  assert 'Tarmac · Live OBD-II Simulator'.encode() in req('GET','/sim')[1]
- defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','dashboard_solar':False,'dashboard_season':'auto','assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False,'pcm_calls':False,'voice_calls':False,'phone_play_pause':True,'motion_lock':True}
+ defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','dashboard_solar':False,'dashboard_season':'auto','assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False,'pcm_calls':False,'phone_play_pause':True,'motion_lock':True}
  assert json.loads(req('GET','/options')[1])==defaults
  # Separate layouts must not leak into global defaults or a different touch grid.
  layout=Path(folder,'layout-v1-800-480-0-32-800-450.txt')
@@ -331,12 +326,12 @@ try:
  assert req('PUT',calls_path,'yes')[0]==400
  assert req('PUT','/options','pcm_calls=true')[0]==400
  assert not Path(folder,'pcm-calls.txt').exists()
- voice_path='/options?field=voice_calls'
- assert b'id="voice_calls"' in page and voice_path.encode() in page
- assert req('PUT',voice_path,'true',{'Origin':'http://other.invalid'})[0]==403
- assert req('PUT',voice_path,'yes')[0]==400
- assert req('PUT','/options','voice_calls=true')[0]==400
- assert not Path(folder,'voice-calls.txt').exists()
+ # Calls now use voice volume automatically, even after an upgrade from "off".
+ Path(folder,'voice-calls.txt').write_text('false')
+ assert b'voice_calls' not in page
+ assert req('PUT','/options?field=voice_calls','false')[0]==400
+ assert req('PUT','/options','voice_calls=false')[0]==400
+ assert 'voice_calls' not in json.loads(req('GET','/options')[1])
  season_path='/options?field=dashboard_season'
  assert b'id="dashboard_season"' in page and season_path.encode() in page
  for bad in ('yes','true','autumn','winter\n','spring\nfoo=bar'):
@@ -352,9 +347,6 @@ try:
   assert Path(folder,'options.txt').read_bytes()==profile.read_bytes()
   assert json.loads(req('GET','/options')[1])['dashboard_season']==season
  for enabled in ('true','false','true'):
-  assert req('PUT',voice_path,enabled)[0]==200
-  assert Path(folder,'voice-calls.txt').read_text()==enabled
-  assert json.loads(req('GET','/options')[1])['voice_calls']==(enabled=='true')
   assert req('PUT','/dashboard-solar',enabled)[0]==200
   assert req('PUT',calls_path,enabled)[0]==200
   assert Path(folder,'options.txt').read_bytes()==profile.read_bytes()
@@ -369,7 +361,7 @@ try:
   assert json.loads(req('GET','/options')[1])['phone_play_pause']==(enabled=='true')
  assert req('PUT','/options','sidebar=right\nreturn_button=false\ntouch=false\nfps=15\ntheme=night\nassist_buttons=false\nmax_resolution=480\nscale_percent=125\ninset_top=0\ninset_bottom=40\nh264_poc2=0\nauto_start=false\npcm_music=true')[0]==200
  assert req('PUT',lock,'false')[0]==200
- chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','dashboard_solar':True,'dashboard_season':'fall','assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True,'pcm_calls':True,'voice_calls':True,'phone_play_pause':False,'motion_lock':False}
+ chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','dashboard_solar':True,'dashboard_season':'fall','assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True,'pcm_calls':True,'phone_play_pause':False,'motion_lock':False}
  assert json.loads(req('GET','/options')[1])==chosen
  assert b'id="phone_play_pause"' in page and b'/options?field=phone_play_pause' in page
  assert b'phone_play_pause=' not in page
@@ -440,7 +432,7 @@ try:
   return data
  report=connection()
  assert b'pcm_music=true pcm_calls=true' in report
- assert b'voice_calls=true' in report
+ assert b'voice_calls=' not in report
  assert b'Appearance radio=night theme=night requested=night' in report
  assert b'phone_play_pause=false' in report
  assert b'No Android Auto bulk traffic' in report and b'aoa_completed=6' in report
@@ -504,7 +496,6 @@ try:
  assert not Path(folder,'dashboard-solar.txt').exists()
  assert not Path(folder,'dashboard-season.txt').exists()
  assert not Path(folder,'pcm-calls.txt').exists()
- assert not Path(folder,'voice-calls.txt').exists()
  assert not Path(folder,'phone-play-pause.txt').exists()
  assert not lock_file.exists()
  assert req('GET','/name')==(200,b'Tarmac')

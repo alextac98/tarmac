@@ -48,21 +48,35 @@ device tree, supervisor, recovery page and factory application set.
 - **`gps_iap2.rs`**: iAP2-over-AirPlay session (`GpsIap2Session` + `GpsHub`) converting car GPS & speed into NMEA 0183 (`$GPGGA`, `$GPRMC`, `$PASCD`), syncing UTC clock from `DeviceTimeUpdate`, and subscribing to `NowPlayingUpdate`.
 - [Call controls](../bridge-aa/carplay-rx/src/calls.rs) use iAP2 call
   status and a per-call identifier held in memory. A waiting call takes
-  priority over an active call. The local input report `0x21 0x80` denotes
-  a shared TEL or headset button. By default it toggles media playback
-  when iAP2 or CarPlay reports an idle phone. A call reported by either
-  source, an open telephony stream, a pending disconnect or an unknown
-  iAP2 status blocks the shortcut. Settings stores this preference in
+  priority over an active call. The local reports `0x21 0x80` (TEL or
+  headset) and `0x21 0x01` (CALL) both represent the phone button.
+  Between calls, a tap toggles playback by default. A long press requests
+  the CarPlay Phone app with `requestUI` and `mobilephone:`. The bridge
+  sends `0x21 0x82` for an explicit long press and `0x21 0x83` for its
+  release. The receiver defers idle taps until release and uses a 600 ms
+  threshold for long presses. Until it sees the first release, it treats
+  a press with no further event after 1.5 seconds as a tap. Once a phone
+  release arrives, the receiver waits for key-up between gestures. After
+  five seconds of silence a fresh press can recover from a lost release.
+  Hang-up and mute releases use `0x21 0x85` so they cannot finish a phone tap.
+  A call reported by iAP2 or CarPlay, an open telephony stream, a pending
+  disconnect or an unknown iAP2 status blocks both shortcuts.
+  Settings stores the playback preference in
   `phone-play-pause.txt` so older releases can still parse `options.txt`
-  after rollback. The receiver releases the same HID device even if a
-  call arrives mid-press.
+  after rollback. The receiver checks for an idle phone again before
+  acting on a pending press.
   Cluster call actions use `0x21 0x81` and always stay on the phone path.
-  For shared phone actions the receiver sends HID Drop for an active or
-  outgoing call and Hook Switch otherwise. Dedicated keys carry their HID
-  indices directly. The receiver sends only the foreground state to
-  `video.sock.control` as `0x32` followed by clear (0),
-  active (1), held (2) or incoming (4). The bridge accepts the cluster
-  CALL action only with a call present and never forwards caller details.
+  The phone button sends HID Hook Switch while ringing. Taps while
+  dialing or disconnecting do nothing. Only ENDCALL (`0x21 0x03`)
+  sends HID Drop to decline or hang up.
+  For a single active call, a tap requests `HoldStatusUpdate` over iAP2
+  when the iPhone reports `HoldAvailable`. For a held call, a tap requests
+  resume even if hold is unavailable. Both use the call UUID when supplied.
+  The receiver waits for `CallStateUpdate` to confirm a change. It sends
+  only the foreground state to `video.sock.control` as `0x32` followed
+  by clear (0), active (1), held (2) or incoming (4). The bridge accepts
+  the cluster CALL action only with a call present and never forwards
+  caller details.
   In diagnostic mode the bridge excludes the phone channel from frame
   captures. It disables raw USB capture when a live receiver is configured
   because the USB reader cannot identify individual channels.
@@ -375,13 +389,13 @@ Siri, guidance, music and standalone AirPlay formats unchanged. Settings
 stores it in `pcm-calls.txt` so older releases can still read the strict
 `options.txt` after a rollback.
 
-Calls default to the 48 kHz stereo Android Auto media sink. With
-`voice_calls` enabled in `voice-calls.txt`, the receiver checks for
-`video.sock.voice` and a valid `video.sock.guidance.fmt` at call setup.
+At the start of every CarPlay call, the receiver checks for a valid
+`video.sock.guidance.fmt` and tries to connect to `video.sock.voice`.
 The bridge binds that socket only after configuring the speech sink.
-If either check fails, the receiver stays on media. The receiver converts
-caller audio directly to the selected PCM rate and channel count. This
-preference leaves the phone's codec negotiation and microphone unchanged.
+If either check fails, the receiver uses the 48 kHz stereo Android Auto
+media sink. It converts caller audio directly to the selected PCM rate
+and channel count. The route does not affect the phone's codec negotiation
+or microphone.
 
 On the voice route the bridge stops any current prompt and requests
 transient focus. A guidance-only grant permits speech playback. If the

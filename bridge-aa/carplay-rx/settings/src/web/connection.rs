@@ -78,9 +78,10 @@ fn event(line: &str, phone: bool) -> Option<String> {
         (false, "AUDIO_FOCUS") => &["state"],
         (false, "AA_CALL_VOICE_UNAVAILABLE") => &[],
         (false, "AA_CALL_KEY") => &["key", "long", "forwarded"],
-        (true, "CP_CALL_SUBSCRIBE") => &["sent"],
+        (true, "CP_CALL_SUBSCRIBE") => &["sent", "controls"],
+        (true, "CP_CALL_HOLD") => &["hold", "sent"],
         (true, "CP_CALL_HID") => &["button", "tracked"],
-        (true, "CP_CALL_PLAY_PAUSE") => &[],
+        (true, "CP_CALL_PLAY_PAUSE" | "CP_CALL_OPEN_PHONE") => &[],
         (false, "AA_TOUCH") => &["action", "target", "valid", "sent", "map", "result"],
         (false, "AA_CALIBRATION") => &["state", "saved"],
         (false, "AA_TOUCH_MAP") => &["mode", "detected", "shift"],
@@ -167,10 +168,10 @@ fn event(line: &str, phone: bool) -> Option<String> {
             "source" | "target" | "screen" => matches!(*value, "menu" | "waiting" | "phone"),
             "night" | "forwarded" | "up" | "down" | "call" | "open" | "voice"
             | "answer" | "end" | "hook" | "tel" | "cluster" | "long"
-            | "ready" | "tracked" => matches!(*value, "0" | "1"),
-            "sent" if name == "CP_CALL_SUBSCRIBE" => matches!(*value, "0" | "1"),
+            | "ready" | "tracked" | "controls" | "hold" => matches!(*value, "0" | "1"),
+            "sent" if matches!(name, "CP_CALL_SUBSCRIBE" | "CP_CALL_HOLD") => matches!(*value, "0" | "1"),
             "key" => matches!(*value, "answer" | "end" | "hook" | "tel" | "cluster"),
-            "button" => matches!(*value, "1" | "3"),
+            "button" => matches!(*value, "1" | "2" | "3"),
             "theme" => matches!(*value, "auto" | "day" | "night"),
             "phase" => matches!(*value, "info" | "live"),
             "mode" if name == "CP_NIGHT_MODE" => matches!(*value, "day" | "night" | "unknown"),
@@ -337,7 +338,8 @@ fn summarize(log: &str, phone: bool) -> String {
         }
         let (queue, limit) = if row.contains("ms AA_CALL_KEY")
             || row.starts_with("CP_CALL_HID")
-            || row == "CP_CALL_PLAY_PAUSE"
+            || row.starts_with("CP_CALL_HOLD")
+            || matches!(row.as_str(), "CP_CALL_PLAY_PAUSE" | "CP_CALL_OPEN_PHONE")
         {
             (&mut calls, 8)
         } else if row.contains("ms AA_MIC_STATS ") {
@@ -482,11 +484,10 @@ fn capture() -> Snapshot {
     let theme = options.theme;
     let _ = writeln!(
         details,
-        "Saved preferences max_fps={} pcm_music={} pcm_calls={} voice_calls={} phone_play_pause={}",
+        "Saved preferences max_fps={} pcm_music={} pcm_calls={} phone_play_pause={}",
         options.fps,
         options.pcm_music,
         options.pcm_calls,
-        tarmac_config::voice_calls_in(&tarmac_config::dir()),
         tarmac_config::phone_play_pause()
     );
     let lighting = tarmac_config::lighting::Lighting::read(&bridge, &tarmac_config::dir(), &theme);
@@ -857,10 +858,14 @@ mod tests {
         assert!(report.contains("sent=905"));
         assert_eq!(report.matches("AA_CALL_KEY").count(), 8);
         let cp = summarize(
-            "CP_CALL_SUBSCRIBE sent=1\nCP_CALL_HID button=3 name=PRIVATE\nCP_CALL_HID button=999\nCP_CALL_PLAY_PAUSE title=PRIVATE\nCP_AUDIO route=music",
+            "CP_CALL_SUBSCRIBE sent=1 controls=1\nCP_CALL_HOLD hold=1 sent=1 id=PRIVATE\nCP_CALL_HOLD hold=999 sent=999\nCP_CALL_HID button=3 name=PRIVATE\nCP_CALL_HID button=999\nCP_CALL_PLAY_PAUSE title=PRIVATE\nCP_CALL_HID button=2\nCP_CALL_OPEN_PHONE url=PRIVATE\nCP_AUDIO route=music",
             true,
         );
         assert!(cp.lines().any(|line| line == "CP_CALL_PLAY_PAUSE"));
+        assert!(cp.lines().any(|line| line == "CP_CALL_OPEN_PHONE"));
+        assert!(cp.contains("CP_CALL_SUBSCRIBE sent=1 controls=1"));
+        assert!(cp.contains("CP_CALL_HOLD hold=1 sent=1"));
+        assert!(cp.contains("CP_CALL_HID button=2"));
         assert!(cp.contains("CP_CALL_HID button=3"));
         for text in [report, cp] {
             assert!(!text.contains("PRIVATE") && !text.contains("999"));

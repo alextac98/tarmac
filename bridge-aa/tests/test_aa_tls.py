@@ -135,7 +135,7 @@ class AndroidAutoTLS(unittest.TestCase):
 
     def discover(self, subaru=False, with_input=False, with_night=False, with_audio=False,
                  with_mic=False, preroll=0, with_phone=False, diagnostic=False, with_gps=False,
-                 with_speech=False):
+                 with_speech=False, separate_keys=False):
         directory = self.credentials()
         self.start(directory, subaru, preroll, diagnostic)
 
@@ -165,7 +165,9 @@ class AndroidAutoTLS(unittest.TestCase):
         self.video_channel = 1 if with_input else 2
         discovery = bytes.fromhex(f"0006 0a1a 08{self.video_channel:02x} 1a16 0803 2207 0803 1002 189e07 2205 0801 18b801 2202 0802")
         if with_input:
-            discovery += bytes.fromhex("0a1d 0802 2219 0a0b 5457587e7f818004848004 120a 08a006 10c203 1801 2000")
+            # A synthetic CALL/ENDCALL pair or the recorded Subaru offer with TEL alone.
+            keys = "0a14 0802 2210 0a02 0506" if separate_keys else "0a1d 0802 2219 0a0b 5457587e7f818004848004"
+            discovery += bytes.fromhex(keys + " 120a 08a006 10c203 1801 2000")
         if with_night or with_gps:
             discovery += bytes.fromhex("0a08 0806 1204 0a02 " + ("0801" if with_gps else "080a"))
         if with_audio:
@@ -188,8 +190,8 @@ class AndroidAutoTLS(unittest.TestCase):
             client.write(bytes.fromhex("0008 0800"))
             self.send(outgoing.read(), 15, channel=2)
             incoming.write(self.receive(2, 11))
-            # The recorded Subaru offer has TEL but no separate CALL or ENDCALL.
-            self.assertEqual(client.read(), bytes.fromhex("8002 0854 0857 0858 087e 087f 08848004"))
+            expected = "8002 0805 0806" if separate_keys else "8002 0854 0857 0858 087e 087f 08848004"
+            self.assertEqual(client.read(), bytes.fromhex(expected))
             client.write(bytes.fromhex("8003 0800"))
             self.send(outgoing.read(), 11, channel=2)
         if with_night or with_gps:
@@ -209,6 +211,25 @@ class AndroidAutoTLS(unittest.TestCase):
             self.send(outgoing.read(), 11, channel=2)
             self.assertEqual(phone.recv(16), b"\x21\x80")
             self.assertEqual(phone.recv(16), b"\x21\x00")
+            # Some radios send down first, then mark the hold and release.
+            client.write(bytes.fromhex("8001 2222 0a08 08848004 1001 1800 0a0a 08848004 1001 1800 2001 0a0a 08848004 1000 1800 2001"))
+            self.send(outgoing.read(), 11, channel=2)
+            self.assertEqual(phone.recv(16), b"\x21\x80")
+            self.assertEqual(phone.recv(16), b"\x21\x82")
+            self.assertEqual(phone.recv(16), b"\x21\x83")
+
+    def test_separate_phone_and_end_buttons(self):
+        client, _, outgoing = self.discover(with_input=True, separate_keys=True)
+        self.wait_for_event("AA_CALL_OFFER answer=1 end=1 hook=0 tel=0 cluster=0")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as phone:
+            phone.bind(str(self.root / "video.sock.touch"))
+            phone.settimeout(2)
+            for code, button, release, name in [(5, 1, 0, "answer"), (6, 3, 0x85, "end")]:
+                client.write(bytes.fromhex(f"8001 2210 0a06 08{code:02x} 1001 1800 0a06 08{code:02x} 1000 1800"))
+                self.send(outgoing.read(), 11, channel=2)
+                self.assertEqual(phone.recv(16), bytes([0x21, button]))
+                self.assertEqual(phone.recv(16), bytes([0x21, release]))
+                self.wait_for_event(f"AA_CALL_KEY key={name} long=0 forwarded=1")
 
     def test_phone_packets_are_private_in_diagnostic_mode(self):
         client, incoming, outgoing = self.discover(True, with_phone=True, diagnostic=True)
@@ -241,7 +262,7 @@ class AndroidAutoTLS(unittest.TestCase):
             phone.bind(str(self.root / "video.sock.touch"))
             phone.settimeout(2)
             send(2, "8001 220c 0a0a 08848004 1001 1800 2001")
-            self.assertEqual(phone.recv(16), b"\x21\x03")
+            self.assertEqual(phone.recv(16), b"\x21\x82")
             send(12, "0008 0800", 15)
             self.wait_for_event("AA_CALL_CHANNEL ready=1")
             send(12, "8002 0a02 0807")  # idle, no redial

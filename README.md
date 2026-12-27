@@ -224,13 +224,13 @@ The phone hotspot stays up. **Enter manually** saves a network for later.
 On the Pi, Tarmac connects only during maintenance. On older OS images
 without this menu, use a trusted browser to set up the network.
 
-If the volume bar moves but the caller stays at the same level, try
-**Settings → CarPlay → Phone calls → Use voice volume for calls** while
-parked. Start low on the next call. On supported radios this uses the
-voice channel and skips spoken directions during the call. For muffled
-speech, [compare the call formats](docs/IMPREZA.md#checking-call-audio-and-volume)
-separately. Changing the uncompressed audio setting requires a CarPlay
-reconnect.
+CarPlay calls automatically use the radio’s voice volume when available.
+Tarmac pauses spoken directions while calls use the voice channel and
+falls back to media if the radio can't play the call there. Start low
+on your first call because the radio may remember a separate voice level.
+If the caller sounds muffled or the volume controls have little effect,
+[check the call audio and volume](docs/IMPREZA.md#checking-call-audio-and-volume)
+while parked.
 
 ## Signed updates from your phone
 

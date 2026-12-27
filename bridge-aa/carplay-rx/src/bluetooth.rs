@@ -128,15 +128,13 @@ impl Discovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_phone::Phone;
     use catplay_carplay_rx_gadget::{CarPlayServerSession, CarPlaySessionIdentity};
-    use catplay_csm::decoder::{AsCsmPacket, CsmPacketBox};
+    use catplay_csm::decoder::CsmPacketRegistry;
     use catplay_csm::msg::{
         AccessoryWiFiConfigurationInformation, RequestAccessoryWiFiConfigurationInformation,
     };
-    use catplay_iap2_client::{
-        CsmClientHandle, CsmRemote, CsmSession, CsmSessionResult, CsmSessionStatus,
-    };
-    use std::sync::{Arc, Mutex};
+    use catplay_iap2_client::{CsmRemote, CsmSession};
 
     #[test]
     fn discovery_requires_services_but_never_a_display() {
@@ -155,61 +153,10 @@ mod tests {
         assert_eq!(Setup::for_state(true, false, false, true), Setup::Pairing);
     }
 
-    struct Phone {
-        remote: CsmRemote,
-        replies: Mutex<Vec<AccessoryWiFiConfigurationInformation>>,
-    }
-
-    impl CsmClientHandle for Phone {
-        fn disconnect(&self) {
-            unreachable!()
-        }
-        fn is_server(&self) -> bool {
-            false
-        }
-        fn is_closed(&self) -> bool {
-            false
-        }
-        fn is_downgrade(&self) -> bool {
-            false
-        }
-        fn is_writable(&self) -> bool {
-            true
-        }
-        fn remote(&self) -> &CsmRemote {
-            &self.remote
-        }
-        fn status(&self) -> CsmSessionStatus {
-            CsmSessionStatus::Writable
-        }
-        fn send(&self, packet: &dyn AsCsmPacket) -> CsmSessionResult<()> {
-            self.replies.lock().unwrap().push(
-                packet
-                    .as_csm()
-                    .cast::<AccessoryWiFiConfigurationInformation>()
-                    .unwrap()
-                    .clone(),
-            );
-            Ok(())
-        }
-        fn send_all(&self, _: &[CsmPacketBox]) -> CsmSessionResult<()> {
-            unreachable!()
-        }
-        fn send_file_reserve(&self) -> Option<u8> {
-            None
-        }
-        fn send_file(&self, _: u8, _: u16, _: &[u8], _: Vec<u8>) {
-            unreachable!()
-        }
-    }
-
     #[tokio::test]
     async fn bluetooth_wifi_reply_is_phone_initiated_without_projection() {
         let local = MacAddr6::new(2, 0, 0, 0, 0, 1);
-        let phone = Arc::new(Phone {
-            remote: CsmRemote::bluetooth(MacAddr6::new(2, 0, 0, 0, 0, 2), local),
-            replies: Mutex::default(),
-        });
+        let phone = Phone::new(CsmRemote::bluetooth(MacAddr6::new(2, 0, 0, 0, 0, 2), local));
         let identity = CarPlaySessionIdentity {
             bt_mac: Some(local),
             wifi_ssid: Some("Test AP".into()),
@@ -220,7 +167,7 @@ mod tests {
         };
         let (mut session, _, _) = CarPlayServerSession::new(None, identity);
         session.start(phone.clone()).await.unwrap();
-        assert!(phone.replies.lock().unwrap().is_empty());
+        assert!(phone.take_replies().is_empty());
         session
             .respond(
                 RequestAccessoryWiFiConfigurationInformation::default().into(),
@@ -228,10 +175,16 @@ mod tests {
             )
             .await
             .unwrap();
-        let replies = phone.replies.lock().unwrap();
+        let replies = phone.take_replies();
         assert_eq!(replies.len(), 1);
-        assert_eq!(replies[0].wifi_ssid, "Test AP");
-        assert_eq!(replies[0].passphrase.as_deref(), Some("test-only"));
-        assert_eq!(replies[0].channel, Some(36));
+        let packet = CsmPacketRegistry::static_registry()
+            .decode(&replies[0])
+            .unwrap();
+        let reply = packet
+            .cast::<AccessoryWiFiConfigurationInformation>()
+            .unwrap();
+        assert_eq!(reply.wifi_ssid, "Test AP");
+        assert_eq!(reply.passphrase.as_deref(), Some("test-only"));
+        assert_eq!(reply.channel, Some(36));
     }
 }
