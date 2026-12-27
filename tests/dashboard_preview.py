@@ -208,6 +208,42 @@ class BrowserPreviewTest(unittest.TestCase):
         frame("settings", [669, 432])
         return frame
 
+    def test_motion_lock_controls_setup_trips_and_vehicle_tabs(self):
+        frame = self.open_settings()
+        folder = self.server.directory
+        lock = folder / "motion-lock.txt"
+        marker = folder / "video.sock.moving"
+        frame("system", [94, 428])
+        frame("system", scroll=3000)
+        frame("system", [666, 226])
+        self.assertEqual(lock.read_text(), "false")
+        self.assertEqual((folder / "options.txt").read_text(), "auto_start=false\n")
+
+        marker.touch()
+        frame("system")
+        frame("settings", [94, 113])
+        frame("settings", [650, 115])
+        self.assertIn("auto_start=true", (folder / "options.txt").read_text())
+        frame("home", [52, 44])
+        frame("trip", [111, 431])
+        frame("trip", [185, 427])
+        self.assertTrue((folder / "private-drive").exists())
+        frame("home", [52, 44])
+        (folder / "obd.json").write_text('{"connected":true,"speed_kmh":45}')
+        frame("home")
+        frame("perf", [400, 430])
+        frame("perf", [470, 108])
+        frame("perf", [208, 430])
+        self.assertEqual((folder / "fuel-type.txt").read_text().strip(), "diesel")
+        frame("home", [52, 44])
+        frame("settings", [669, 432])
+        frame("system", [94, 428])
+        frame("system", scroll=3000)
+        frame("home", [666, 226])  # Re-enabling takes effect on this tap.
+        self.assertEqual(lock.read_text(), "true")
+        self.assertTrue(marker.exists())
+        frame("home", [669, 432])
+
     def test_inline_controls_and_device_summary(self):
         frame = self.open_settings()
         folder = self.server.directory

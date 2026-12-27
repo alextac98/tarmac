@@ -202,6 +202,7 @@ def launch():
         request(path, expected=401)
     request("/api/obd/dtc/clear", "POST", expected=401)
     request("/api/names", "PUT", "wifi=Guest", expected=401)
+    request("/api/motion-lock", "PUT", "false", expected=401)
     request("/api/update/network", "DELETE", expected=401)
     for action in ("development", "restore", "wifi/test", "wifi/scan"):
         request("/api/update/" + action, "POST", expected=401)
@@ -248,6 +249,9 @@ def launch():
         assert COOKIE != first
     assert "gps" in json.loads(request("/diag"))
     assert request("/api/parking") == b"null"
+    request("/api/motion-lock", "PUT", "false")
+    assert json.loads(request("/options"))["motion_lock"] is False
+    request("/api/motion-lock", "PUT", "true")
     request("/api/names", "PUT", "bluetooth=My Radio")
     assert json.loads(request("/api/names"))["bluetooth"] == "My Radio"
     # A request from the IP origin may not sign out the hostname's session.

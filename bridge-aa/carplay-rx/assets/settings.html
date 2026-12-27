@@ -552,9 +552,17 @@
           <div class="grid" id="diag_grid"></div>
           <div class="actions"><button id="diag_refresh" type="button">Refresh</button></div>
         </section>
+        <section id="motion_controls" hidden>
+          <h2>Dashboard controls</h2>
+          <label class="check">
+            <input id="motion_lock" type="checkbox" />
+            Motion lock
+          </label>
+          <small>Limit settings, trip controls, diagnostics, touch setup and the OBD simulator when Tarmac detects movement. If you turn this off, leave these controls to a passenger while driving.</small>
+        </section>
         <section>
           <h2>Restore defaults</h2>
-          <small>Reset the app name, logo, theme, CarPlay settings and this screen’s saved layout. Other saved screens and trip history stay on the adapter.</small>
+          <small>Turn on Motion lock and reset the app name, logo, theme, CarPlay settings and this screen’s saved layout. Other saved screens and trip history stay on the adapter.</small>
           <div class="actions"><button id="reset">Reset settings</button></div>
         </section>
       </div>
@@ -591,9 +599,14 @@
         el("logout").textContent = remembered ? "Forget this browser" : "Sign out";
         el("pair").hidden = authorized;
         el("logs").hidden = el("sim").hidden = el("private_access").hidden = !authorized;
+        el("motion_controls").hidden = !authorized;
         el("private_hint").hidden = el("rename_hint").hidden = authorized;
         document.querySelector(".maintenance").hidden = el("update_help").hidden = local;
         if (!authorized) {
+          if (baseline) {
+            el("motion_lock").checked = baseline.motion_lock;
+            showSave();
+          }
           accessEpoch++;
           logRequest++;
           el("names").open = false;
@@ -671,6 +684,7 @@
         pcm_calls: "/options?field=pcm_calls",
         voice_calls: "/options?field=voice_calls",
         phone_play_pause: "/options?field=phone_play_pause",
+        motion_lock: "/api/motion-lock",
       };
       const optionKeys = ["sidebar", "theme", "fps", "max_resolution", "scale_percent", "inset_top",
         "inset_bottom", "return_button", "assist_buttons", "h264_poc2", "auto_start", "pcm_music"];
@@ -814,8 +828,9 @@
           if (edits.some(key => appearance.includes(key))) feedback.push("Theme applies now.");
           if (edits.includes("auto_start")) feedback.push("Startup changes on the next radio connection.");
           if (edits.includes("voice_calls")) feedback.push("Voice volume applies to the next call.");
+          if (edits.includes("motion_lock")) feedback.push("Motion lock applies now.");
           if (edits.some(key => ["max_resolution", "h264_poc2"].includes(key))) feedback.push("Restart the adapter.");
-          else if (appChanged || edits.some(key => !appearance.includes(key) && !["auto_start", "voice_calls"].includes(key)))
+          else if (appChanged || edits.some(key => !appearance.includes(key) && !["auto_start", "voice_calls", "motion_lock"].includes(key)))
             feedback.push("Reconnect CarPlay to apply.");
           status.textContent = feedback.join(" ");
           if (page === "display") loadDiag();
@@ -828,7 +843,7 @@
         }
       };
       el("reset").onclick = async () => {
-        if (!confirm("Reset the app name, logo, theme, CarPlay settings and this screen’s saved layout?")) return;
+        if (!confirm("Turn on Motion lock and reset the app name, logo, theme, CarPlay settings and this screen’s saved layout?")) return;
         try {
           await request("/reset", { method: "POST" });
           await load();

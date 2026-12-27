@@ -84,6 +84,7 @@ fn car_settings(ctrl: &DashboardController) -> CarSettings {
     let options = ctrl.options();
     CarSettings {
         auto_start: options.auto_start,
+        motion_lock: tarmac_config::motion_lock_enabled(&ctrl.paths.settings),
         pcm_music: options.pcm_music,
         pcm_calls: options.pcm_calls,
         voice_calls: tarmac_config::voice_calls_in(&ctrl.paths.settings),
@@ -126,7 +127,7 @@ fn sync_ui(ui: &DashboardWindow, ctrl: &DashboardController, waiting: bool) {
     ui.set_page_title(ctrl.page_title().into());
     ui.set_resumable(ctrl.resumable());
     ui.set_pending_start(ctrl.pending_start());
-    ui.set_moving(ctrl.moving());
+    ui.set_motion_locked(ctrl.motion_locked());
     let mut car = car_settings(ctrl);
     // The --logo preview flag supplies an image without a settings file.
     if ctrl.dry_run && ui.get_has_car_logo() {
@@ -411,7 +412,7 @@ fn wire_callbacks(
         ui.on_wait_help(move || change(&|c| {
             c.shell_action(8);
             c.navigate("home");
-            if !c.moving() { c.navigate("connection"); }
+            if !c.motion_locked() { c.navigate("connection"); }
         }));
     }
     {
@@ -475,13 +476,13 @@ fn wire_callbacks(
             }
         });
     }
-    // Recheck at release as well as when drawing the parked tabs. A new
+    // Recheck at release as well as when drawing the tabs. A new
     // speed sample or disconnect can arrive while a finger is down.
-    let parked_vehicle_action = {
+    let vehicle_action = {
         let change = change.clone();
         move |action: &dyn Fn(&mut DashboardController)| change(&|c| {
             c.leave_disconnected_obd();
-            if c.active_page == "perf" && !c.moving() {
+            if c.active_page == "perf" && !c.motion_locked() {
                 action(c);
             } else {
                 c.restrict_setup();
@@ -489,32 +490,32 @@ fn wire_callbacks(
         })
     };
     {
-        let parked = parked_vehicle_action.clone();
-        ui.on_reset_perf(move || parked(&|c| c.reset_perf()));
+        let action = vehicle_action.clone();
+        ui.on_reset_perf(move || action(&|c| c.reset_perf()));
     }
     {
-        let parked = parked_vehicle_action.clone();
-        ui.on_toggle_fuel_type(move || parked(&|c| c.toggle_fuel_type()));
+        let action = vehicle_action.clone();
+        ui.on_toggle_fuel_type(move || action(&|c| c.toggle_fuel_type()));
     }
     {
-        let parked = parked_vehicle_action.clone();
-        ui.on_set_perf_tab(move |tab| parked(&|c| {
+        let action = vehicle_action.clone();
+        ui.on_set_perf_tab(move |tab| action(&|c| {
             c.perf_tab = tab.to_string();
             c.dtc_clear_armed = false;
             c.diag_feedback.clear();
         }));
     }
     {
-        let parked = parked_vehicle_action.clone();
-        ui.on_diag_read_dtcs(move || parked(&|c| {
+        let action = vehicle_action.clone();
+        ui.on_diag_read_dtcs(move || action(&|c| {
             if !c.diagnostics_available() { return; }
             c.dtc_clear_armed = false;
             c.request_obd_post("/api/obd/dtc/read", "Requested ECU trouble codes…");
         }));
     }
     {
-        let parked = parked_vehicle_action.clone();
-        ui.on_diag_clear_dtcs(move || parked(&|c| {
+        let action = vehicle_action.clone();
+        ui.on_diag_clear_dtcs(move || action(&|c| {
             if !c.diagnostics_available() { return; }
             if !c.dtc_clear_armed {
                 c.dtc_clear_armed = true;
@@ -529,7 +530,7 @@ fn wire_callbacks(
         let change = change.clone();
         ui.on_dismiss_alert(move || change(&|c| c.dismiss_alert_flash()));
     }
-    ui.on_test_alert_flash(move || parked_vehicle_action(&|c| c.trigger_test_flash()));
+    ui.on_test_alert_flash(move || vehicle_action(&|c| c.trigger_test_flash()));
     {
         let ctrl = ctrl.clone();
         let dirty = dirty.clone();
@@ -1401,7 +1402,7 @@ fn serve_dashboard(controller: DashboardController) -> Result<(), String> {
                 || c.radio_name("bluetooth") != ui.get_bluetooth_name().as_str()
                 || (c.active_page == "home" && c.clock().0 != ui.get_clock_time().as_str())
                 || c.resumable() != ui.get_resumable()
-                || c.moving() != ui.get_moving()
+                || c.motion_locked() != ui.get_motion_locked()
                 || c.obd_connected() != ui.get_obd_connected()
                 || (c.active_page == "trip" && c.gps_available() != (ui.get_gps_status() == "Vehicle fix"))
                 || car_settings(&c) != ui.get_car()
@@ -1573,7 +1574,7 @@ pub fn render_screenshots(out_dir: &Path, logo_path: Option<&Path>) -> Result<()
             ui.set_obd_status("OBD-II connected".into());
             let diesel = filename == "52_gauges_day.png";
             if filename == "53_gauges_moving.png" {
-                ui.set_moving(true);
+                ui.set_motion_locked(true);
                 ui.set_perf_trip_active(true);
                 ui.set_perf_trip_dist("18.4 mi".into());
                 ui.set_perf_trip_dur("32 min".into());

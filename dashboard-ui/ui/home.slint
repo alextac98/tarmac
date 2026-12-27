@@ -83,7 +83,7 @@ component DockButton inherits Rectangle {
 
 export component Home inherits Rectangle {
     in property <bool> day;
-    in property <bool> moving;
+    in property <bool> motion-locked;
     in property <string> status;
     in property <string> action;
     in property <string> action-icon;
@@ -169,10 +169,10 @@ export component Home inherits Rectangle {
             icon: root.obd-connected ? Symbols.gauge : Palette.winter-mode ? Symbols.snowflake : root.day ? Symbols.sun : Symbols.moon;
             title: root.obd-connected ? "Gauges" : "Display";
             detail: root.obd-connected ? "OBD-II connected" : root.appearance;
-            locked: root.moving && !root.obd-connected;
+            locked: root.motion-locked && !root.obd-connected;
             clicked => { root.open(root.obd-connected ? "perf" : "display"); }
         }
-        DockButton { icon: Symbols.gear; title: "Settings"; detail: "Device & help"; locked: root.moving; clicked => { root.open("settings"); } }
+        DockButton { icon: Symbols.gear; title: "Settings"; detail: "Device & help"; locked: root.motion-locked; clicked => { root.open("settings"); } }
     }
     Rectangle { y: hero.height; height: 1px; background: Palette.border; }
     for index in 2: Rectangle {

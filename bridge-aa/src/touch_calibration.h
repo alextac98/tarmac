@@ -67,16 +67,22 @@ static int calibrated_touch(struct display_geometry g,struct touch_transform t,u
  return 1;
 }
 
-/* Store only the fitted endpoints. File names include the full negotiated
- * geometry so changing resolution never reuses or destroys another fit. */
-static int calibration_path(struct display_geometry g,char *path,size_t capacity){
+static int settings_path(const char *name,char *path,size_t capacity){
  const char *settings=getenv("AA_SETTINGS_FILE");
  if(!settings)settings="/persist/aa-settings/options.txt";
  const char *slash=strrchr(settings,'/');
  int prefix=slash?(int)(slash-settings+1):0;
- int n=snprintf(path,capacity,"%.*stouch-v1-%ux%u-%ux%u-%ux%u.txt",prefix,settings,
-                g.width,g.height,g.margin_w,g.margin_h,g.touch_w,g.touch_h);
+ int n=snprintf(path,capacity,"%.*s%s",prefix,settings,name);
  return n>0&&(size_t)n<capacity;
+}
+
+/* Store only the fitted endpoints. File names include the full negotiated
+ * geometry so changing resolution never reuses or destroys another fit. */
+static int calibration_path(struct display_geometry g,char *path,size_t capacity){
+ char name[96];
+ snprintf(name,sizeof name,"touch-v1-%ux%u-%ux%u-%ux%u.txt",
+          g.width,g.height,g.margin_w,g.margin_h,g.touch_w,g.touch_h);
+ return settings_path(name,path,capacity);
 }
 
 static int load_touch(struct display_geometry g,struct touch_transform *out){

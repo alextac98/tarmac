@@ -269,19 +269,28 @@ acceleration timing and skips the comparison used to score harsh driving.
 Gear is estimated from speed and RPM. The receiver's
 low-speed neutral fallback displays as a dash. The G-force plot uses reported
 acceleration when present and otherwise derives longitudinal acceleration
-from successive speed readings. The instruments stay available during motion,
-which also exits the parked tabs and cancels trouble-code confirmation.
+from successive speed readings. The instruments stay available during motion.
 Disconnecting the adapter or losing fresh readings returns to the preceding
 screen. A break reminder is tied to the current trip ID and stays in Tarmac.
 The recorder can end a GPS-only trip after 20 seconds of inactivity,
 including at a long stop.
-Positive vehicle or connected OBD speed, or GPS at 2 km/h or more, closes
-dashboard setup, cancels touch recovery and drops a pending trust session.
+
+**Motion lock** defaults to on. Positive vehicle or connected OBD speed,
+or GPS at 2 km/h or more, closes dashboard setup, cancels touch recovery,
+drops a pending trust session, hides trip controls, returns vehicle tabs
+to the dials, cancels trouble-code confirmation and stops the OBD simulator.
 The bridge checks radio speed and fresh location reports directly, so
 Bluetooth discovery cannot interrupt the GPS motion check. GPS movement
 expires after 12 seconds without a new fix. A positive radio speed holds
 until the radio reports a stop or the session ends. Zero or missing speed
 cannot establish that the car is in Park.
+
+The dashboard, settings worker and bridge check the same device-wide
+`motion-lock.txt` beside `options.txt`. Only the exact bytes `false` disable
+these restrictions. Reset removes the file. Motion reports, speed readings
+and trip recording remain independent of the preference. The phone reads
+`motion_lock` with the other options and writes it through the private
+`PUT /api/motion-lock` route. Update admission and browser trust still apply.
 The Python dashboard in the Pi OS tooling remains a separate legacy fallback.
 
 **Private drive** sets a volatile marker for this boot. The recorder drops
@@ -314,7 +323,8 @@ while the helper uses a temporary client. Network keys stay private and
 scan results stay out of the update journal. All writes use the same
 validation and key derivation as the trusted phone form. Only the phone
 form can reveal a password. The dashboard always masks it before encoding
-frames and discards the draft on exit, motion or loss of the display.
+frames and discards the draft on exit, when Motion lock engages or on
+loss of the display.
 Update checks and installs still require the trusted browser and
 disconnected USB data.
 
@@ -422,7 +432,8 @@ The dashboard requests a temporary mapping with three bytes. The first
 is 20, followed by the mode (0 automatic, 1 radio grid, 2 video pixels,
 3 visible area) and the biased horizontal adjustment. The bridge retains
 the previous mode and trim until Keep (21), Undo (22) or a 15-second
-deadline. Motion or loss of the active menu restores the previous values.
+deadline. Engaging Motion lock or losing the active menu restores the
+previous values.
 A phone override supersedes a trial. A kept override lasts until Android
 Auto reconnects. A drag keeps the transform captured on its initial press.
 
@@ -479,7 +490,7 @@ See [remote updates](REMOTE_UPDATES.md) for the transaction and trust model.
 | `video.sock.display` | File | `aa-phone` → receiver, dashboard, settings | `width height margin_w margin_h touch_w touch_h`, with `0 0` for an unknown grid |
 | `video.sock.resumable` | Marker | `aa-phone` → dashboard | The current peer has delivered video |
 | `video.sock.moving` | Marker | `aa-phone` → dashboard | Radio speed or fresh GPS reports movement |
-| `video.sock.vehicle-moving` | Marker | settings → `aa-phone` | OBD or GPS motion, refreshed with `obd.json` and valid for 12 seconds |
+| `video.sock.vehicle-moving` | Marker | settings → dashboard and `aa-phone` | Live or simulated motion, refreshed with `obd.json` and valid for 12 seconds even when the simulator shows a stop |
 | `video.sock.clock` | File | receiver → dashboard | Local wall time and Pi uptime in seconds at receipt |
 | `private-drive` | Marker | dashboard → settings worker | Pause trip recording for this boot |
 | `video.sock.touch-map` | File | `aa-phone` → dashboard | Mode, signed trim and trial flag for the active radio session |

@@ -425,7 +425,7 @@ impl DashboardController {
     }
 
     pub fn set_private_drive(&mut self, enabled: bool) {
-        if self.moving() { return; }
+        if self.motion_locked() { return; }
         let marker = self.paths.bridge.join("private-drive");
         let result = if enabled {
             atomic_write(&marker, b"1", false)
@@ -440,12 +440,17 @@ impl DashboardController {
         }
     }
 
+    fn fresh_vehicle_data(meta: &fs::Metadata) -> bool {
+        meta.modified().ok().and_then(|time| time.elapsed().ok())
+            .is_some_and(|age| age <= Duration::from_secs(12))
+    }
+
     fn read_snapshot(&self) -> Option<(fs::Metadata, serde_json::Value)> {
         // The worker replaces obd.json atomically. Read the timestamp and
         // values from the same open file even if the next sample arrives.
         let file = fs::File::open(self.paths.bridge.join("obd.json")).ok()?;
         let meta = file.metadata().ok()?;
-        if meta.modified().ok()?.elapsed().ok()? > Duration::from_secs(12) {
+        if !Self::fresh_vehicle_data(&meta) {
             return None;
         }
         let sample = serde_json::from_str(&std::io::read_to_string(file).ok()?).ok()?;
@@ -478,18 +483,29 @@ impl DashboardController {
             return true;
         }
         // The preview's simulated gauges are for inspection while parked.
-        !self.dry_run && self.snapshot().is_some_and(|s| {
+        if self.dry_run { return false; }
+        // A stationary simulator can cover live OBD speed in obd.json.
+        // Re-lock immediately even before the next live sample arrives.
+        if fs::metadata(self.paths.bridge.join("video.sock.vehicle-moving"))
+            .is_ok_and(|meta| Self::fresh_vehicle_data(&meta))
+        {
+            return true;
+        }
+        self.snapshot().is_some_and(|s| {
             tarmac_config::vehicle_moving(
                 s["connected"] == true, s["speed_kmh"].as_f64(), s["gps"]["speed_kmh"].as_f64(),
             )
         })
     }
 
+    pub fn motion_locked(&self) -> bool {
+        self.moving() && tarmac_config::motion_lock_enabled(&self.paths.settings)
+    }
+
     pub fn restrict_setup(&mut self) -> bool {
-        // The live instruments are read-only. Leave all other vehicle tools
-        // as soon as the radio, GPS or OBD reports movement.
+        // The read-only instruments stay available with the lock engaged.
         if self.active_page == "perf" {
-            if self.perf_tab != "voyage" && self.moving() {
+            if self.perf_tab != "voyage" && self.motion_locked() {
                 self.perf_tab = "voyage".into();
                 self.dtc_clear_armed = false;
                 self.diag_feedback.clear();
@@ -499,7 +515,7 @@ impl DashboardController {
         }
         let editing_network = self.active_page == "keyboard"
             && matches!(self.edit_target.as_str(), "ssid" | "password");
-        if (!matches!(self.active_page.as_str(), "home" | "trip") && self.moving())
+        if (!matches!(self.active_page.as_str(), "home" | "trip") && self.motion_locked())
             || (editing_network && !self.dry_run && (!self.paths.bridge.join("video.sock.display").exists()
                 || self.maintenance_active()))
         {
@@ -511,7 +527,7 @@ impl DashboardController {
     }
 
     pub fn set_break(&mut self, minutes: u32) {
-        if minutes != 0 && (self.moving() || self.private_drive()) { return; }
+        if minutes != 0 && (self.motion_locked() || self.private_drive()) { return; }
         self.break_minutes = minutes;
         self.break_trip = None;
         self.update_break();
@@ -1325,7 +1341,7 @@ impl DashboardController {
     }
 
     fn can_edit(&mut self) -> bool {
-        if self.restrict_setup() || self.moving() {
+        if self.restrict_setup() || self.motion_locked() {
             return false;
         }
         if self.maintenance_active() {
@@ -1433,6 +1449,9 @@ impl DashboardController {
     }
 
     pub fn set_option(&mut self, key: &str, value: &str) {
+        if key == "motion_lock" && matches!(value, "true" | "false") {
+            return self.save_preference(tarmac_config::MOTION_LOCK_FILE, value, "Motion lock saved.");
+        }
         if key == "voice_calls" && matches!(value, "true" | "false") {
             return self.save_preference(tarmac_config::VOICE_CALLS_FILE, value, "Saved. Applies to the next call.");
         }
@@ -2091,6 +2110,76 @@ mod tests {
         connect();
         ctrl.maybe_auto_start();
         assert!(ctrl.pending_start());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn restoring_motion_lock_during_a_simulated_stop_uses_fresh_vehicle_motion() {
+        let dir = std::env::temp_dir().join(format!("tarmac-sim-motion-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let mut ctrl = DashboardController::new(Paths {
+            settings: dir.clone(), supervisor: dir.clone(), bridge: dir.clone(), ..Paths::default()
+        }, false);
+        let lock = dir.join(tarmac_config::MOTION_LOCK_FILE);
+        let marker = dir.join("video.sock.vehicle-moving");
+        fs::write(&lock, "false").unwrap();
+        fs::write(dir.join("obd.json"), r#"{"connected":true,"transport":"sim","speed_kmh":0}"#).unwrap();
+        fs::write(&marker, "").unwrap();
+        ctrl.navigate("system");
+        assert!(!ctrl.restrict_setup());
+
+        // The phone restores the lock before the worker publishes live gauges again.
+        fs::write(&lock, "true").unwrap();
+        assert!(ctrl.restrict_setup());
+        assert_eq!(ctrl.active_page, "home");
+        ctrl.set_private_drive(true);
+        assert!(!ctrl.private_drive());
+        fs::File::open(marker).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        assert!(!ctrl.motion_locked());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn motion_lock_only_overrides_motion_and_is_restored_by_reset() {
+        let dir = std::env::temp_dir().join(format!("tarmac-motion-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let paths = Paths {
+            settings: dir.clone(), supervisor: dir.clone(), bridge: dir.clone(), ..Paths::default()
+        };
+        let lock = dir.join(tarmac_config::MOTION_LOCK_FILE);
+        let mut ctrl = DashboardController::new(paths.clone(), false);
+        ctrl.set_option("motion_lock", "off");
+        assert!(!lock.exists());
+        ctrl.set_option("motion_lock", "false");
+        let mut ctrl = DashboardController::new(paths, false);
+        let sample = dir.join("obd.json");
+        fs::write(&sample, r#"{"gps":{"speed_kmh":30}}"#).unwrap();
+        assert!(ctrl.moving() && !ctrl.motion_locked());
+        ctrl.navigate("system");
+        assert!(!ctrl.restrict_setup());
+        ctrl.set_break(90);
+        assert_eq!(ctrl.break_minutes, 90);
+        fs::write(dir.join("maintenance"), "").unwrap();
+        ctrl.set_option("theme", "day");
+        assert_eq!(ctrl.options().theme, "auto");
+        fs::remove_file(dir.join("maintenance")).unwrap();
+        ctrl.set_option("theme", "day");
+        assert_eq!(ctrl.options().theme, "day");
+
+        fs::write(&sample, r#"{"connected":true,"speed_kmh":12}"#).unwrap();
+        assert!(ctrl.moving() && !ctrl.motion_locked());
+        ctrl.navigate("perf");
+        ctrl.perf_tab = "sante".into();
+        ctrl.dtc_clear_armed = true;
+        assert!(!ctrl.restrict_setup());
+        assert!(ctrl.dtc_clear_armed);
+        fs::write(&lock, "false!").unwrap();
+        assert!(ctrl.restrict_setup());
+        assert!(!ctrl.dtc_clear_armed);
+        fs::write(&lock, "false").unwrap();
+        ctrl.navigate("reset");
+        ctrl.reset_settings();
+        assert!(!lock.exists() && ctrl.motion_locked());
         fs::remove_dir_all(dir).unwrap();
     }
 
