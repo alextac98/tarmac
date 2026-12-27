@@ -55,8 +55,10 @@ device tree, supervisor, recovery page and factory application set.
   sends `0x21 0x82` for an explicit long press and `0x21 0x83` for its
   release. The receiver defers idle taps until release and uses a 600 ms
   threshold for long presses. Until it sees the first release, it treats
-  a press with no further event after 1.5 seconds as a tap. Once a
-  release arrives, the receiver waits for key-up between gestures.
+  a press with no further event after 1.5 seconds as a tap. Once a phone
+  release arrives, the receiver waits for key-up between gestures. After
+  five seconds of silence a fresh press can recover from a lost release.
+  Hang-up and mute releases use `0x21 0x85` so they cannot finish a phone tap.
   A call reported by iAP2 or CarPlay, an open telephony stream, a pending
   disconnect or an unknown iAP2 status blocks both shortcuts.
   Settings stores the playback preference in

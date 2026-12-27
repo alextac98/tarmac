@@ -224,11 +224,11 @@ class AndroidAutoTLS(unittest.TestCase):
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as phone:
             phone.bind(str(self.root / "video.sock.touch"))
             phone.settimeout(2)
-            for code, button, name in [(5, 1, "answer"), (6, 3, "end")]:
+            for code, button, release, name in [(5, 1, 0, "answer"), (6, 3, 0x85, "end")]:
                 client.write(bytes.fromhex(f"8001 2210 0a06 08{code:02x} 1001 1800 0a06 08{code:02x} 1000 1800"))
                 self.send(outgoing.read(), 11, channel=2)
                 self.assertEqual(phone.recv(16), bytes([0x21, button]))
-                self.assertEqual(phone.recv(16), b"\x21\x00")
+                self.assertEqual(phone.recv(16), bytes([0x21, release]))
                 self.wait_for_event(f"AA_CALL_KEY key={name} long=0 forwarded=1")
 
     def test_phone_packets_are_private_in_diagnostic_mode(self):

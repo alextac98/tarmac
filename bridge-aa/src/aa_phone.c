@@ -1196,7 +1196,7 @@ static int forward_input_report(const unsigned char *report,size_t len){
 
 /* Only the receiver knows the iPhone's call state. Preserve a phone
  * button long press even on radios that flag it only on the release. */
-enum { CALL_SHARED=0x80, CALL_CLUSTER=0x81, CALL_LONG_PRESS=0x82, CALL_LONG_UP=0x83 };
+enum { CALL_SHARED=0x80, CALL_CLUSTER=0x81, CALL_LONG_PRESS=0x82, CALL_LONG_UP=0x83, CALL_OTHER_UP=0x85 };
 static void phone_status_input(const unsigned char *p,size_t n){
  if(!phone_status_ready||!phone_state)return;
  /* PhoneStatusInput.input.action = CALL. Ignore cluster navigation and
@@ -1413,6 +1413,8 @@ static void forward_car_controls(const unsigned char *p,size_t n){
     unsigned char val=state?input_bindings[i].button:0;
     if(long_press&&(code==0x05||input_bindings[i].button==CALL_SHARED))
      val=state?CALL_LONG_PRESS:CALL_LONG_UP;
+    /* End and mute can send releases even when the phone button never does. */
+    if(!state&&(code==0x06||code==0x5b))val=CALL_OTHER_UP;
     /* Uconnect VP2 reports VR long-press without a matching release; signal tap (2). */
     if(input_bindings[i].type==0x22&&state&&long_press)val=2;
     unsigned char report[]={input_bindings[i].type,val};

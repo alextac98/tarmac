@@ -129,11 +129,13 @@ const SHARED: u8 = 0x80;
 const CLUSTER: u8 = 0x81;
 const LONG_PRESS: u8 = 0x82;
 const LONG_UP: u8 = 0x83;
+const OTHER_UP: u8 = 0x85;
 // Local timer only. Unlike a physical release this does not imply the
 // radio supports key-up events.
 const TAP_TIMEOUT: u8 = 0x84;
 const LONG_PRESS_TIME: Duration = Duration::from_millis(600);
 const MISSING_UP: Duration = Duration::from_millis(1500);
+const STALE_PRESS: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Button {
@@ -184,6 +186,8 @@ impl CallButton {
     ) -> Option<Button> {
         use Button::{Media, OpenPhone, Phone, SetHold};
         match key {
+            // End and mute releases clear HID without completing a phone tap.
+            OTHER_UP => return Some(Phone(TelephonyButton::Up)),
             0 | LONG_UP | LONG_PRESS | TAP_TIMEOUT => {
                 let previous = std::mem::take(&mut self.phone_key);
                 if matches!(key, LONG_PRESS | TAP_TIMEOUT) {
@@ -221,10 +225,15 @@ impl CallButton {
                 }
             }
             SHARED | ANSWER => {
-                // After a real release, require one between gestures. On
-                // down-only radios a pause between repeats starts a new tap.
+                // Recover from a lost key-up after a quiet interval. Down-only
+                // radios need a shorter gap between deliberate taps.
+                let repeat_window = if self.saw_release {
+                    STALE_PRESS
+                } else {
+                    LONG_PRESS_TIME
+                };
                 if let PhoneKey::Handled(last) = self.phone_key
-                    && (self.saw_release || now.duration_since(last) < LONG_PRESS_TIME)
+                    && now.duration_since(last) < repeat_window
                 {
                     self.phone_key = PhoneKey::Handled(now);
                     return None;
@@ -462,6 +471,60 @@ mod tests {
         assert_eq!(
             button.press(SHARED, active, true, now + Duration::from_secs(1)),
             Some(SetHold(true))
+        );
+    }
+
+    #[test]
+    fn end_and_mute_releases_do_not_complete_or_change_phone_taps() {
+        let mut button = CallButton::default();
+        let now = Instant::now();
+        let ring = PhoneStatus {
+            call: Some(CallState::Ringing),
+            ..IDLE
+        };
+        let active = PhoneStatus {
+            call: Some(CallState::Active),
+            ..IDLE
+        };
+        let mut press =
+            |ms, key, phone| button.press(key, phone, true, now + Duration::from_millis(ms));
+        assert_eq!(
+            press(0, SHARED, ring),
+            Some(Phone(TelephonyButton::HookSwitch))
+        );
+        assert_eq!(press(1000, END, active), Some(Phone(TelephonyButton::Drop)));
+        assert_eq!(
+            press(1100, OTHER_UP, active),
+            Some(Phone(TelephonyButton::Up))
+        );
+        assert_eq!(press(2000, SHARED, IDLE), None);
+        assert_eq!(press(2100, 4, IDLE), Some(Phone(TelephonyButton::Mute)));
+        assert_eq!(
+            press(2200, OTHER_UP, IDLE),
+            Some(Phone(TelephonyButton::Up))
+        );
+        assert_eq!(
+            press(3500, TAP_TIMEOUT, IDLE),
+            Some(Media(MediaButton::PlayPause))
+        );
+        assert!(!button.saw_release);
+    }
+
+    #[test]
+    fn a_lost_release_does_not_block_the_next_call() {
+        let mut button = CallButton::default();
+        let now = Instant::now();
+        button.press(SHARED, IDLE, true, now);
+        button.press(0, IDLE, true, now);
+        let start = now + Duration::from_secs(1);
+        assert_eq!(button.press(LONG_PRESS, IDLE, true, start), Some(OpenPhone));
+        let ring = PhoneStatus {
+            call: Some(CallState::Ringing),
+            ..IDLE
+        };
+        assert_eq!(
+            button.press(SHARED, ring, true, start + STALE_PRESS),
+            Some(Phone(TelephonyButton::HookSwitch))
         );
     }
 

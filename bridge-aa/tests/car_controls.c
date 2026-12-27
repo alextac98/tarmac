@@ -183,7 +183,11 @@ int main(void){
  const unsigned char calls[]={34,12,10,4,8,6,16,1,10,4,8,6,16,0};
  forward_car_controls(calls,sizeof calls);
  expect_report(receiver,0x21,3);
- expect_report(receiver,0x21,0);
+ expect_report(receiver,0x21,0x85);
+ const unsigned char mute[]={34,12,10,4,8,0x5b,16,1,10,4,8,0x5b,16,0};
+ forward_car_controls(mute,sizeof mute);
+ expect_report(receiver,0x21,4);
+ expect_report(receiver,0x21,0x85);
  /* Other radios can advertise both volume controls. Bind only offered keys. */
  const unsigned char volume_offer[]={10,2,0x18,0x19};
  const unsigned char volume_bindings[]={8,0x18,8,0x19};
