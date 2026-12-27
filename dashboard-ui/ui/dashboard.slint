@@ -217,7 +217,7 @@ export component DashboardWindow inherits Window {
     in property <string> requested-mode;
     in property <bool> resumable;
     in property <bool> pending-start;
-    in property <bool> moving;
+    in property <bool> motion-locked;
     in property <bool> private-drive;
     in property <bool> remembered;
     callback remember(bool);
@@ -283,7 +283,7 @@ export component DashboardWindow inherits Window {
             day: root.day-mode;
             logo: root.car.icon == "day" ? Icons.day : root.car.icon == "night" ? Icons.night : root.car-logo;
             custom-logo: root.car.icon == "day" || root.car.icon == "night" || (root.car.icon == "upload" && root.has-car-logo);
-            moving: root.moving;
+            motion-locked: root.motion-locked;
             obd-connected: root.obd-connected;
             status: root.maintenance-active ? "Maintenance" : root.pending-start ? "Opening CarPlay soon"
                 : root.resumable ? "iPhone connected" : "Wireless CarPlay";
@@ -522,6 +522,11 @@ export component DashboardWindow inherits Window {
                         Reading { label: "Vehicle GPS"; value: root.gps-status; }
                         Reading { label: "CPU temperature"; value: root.cpu-temp; }
                     }
+                    Setting {
+                        title: "Motion lock"; toggle: true; checked: root.car.motion-lock;
+                        detail: self.checked ? "Limit controls while moving" : "Controls stay available while moving";
+                        clicked => { root.save-option("motion_lock", self.checked ? "false" : "true"); }
+                    }
                     if !root.maintenance-active && root.station-available: Setting {
                         title: "Maintenance Wi-Fi"; detail: root.station-status;
                         clicked => { root.navigate("station"); }
@@ -709,7 +714,7 @@ export component DashboardWindow inherits Window {
             }
             if root.active-page == "reset": VerticalLayout {
                 spacing: 12px;
-                Feature { icon: Symbols.reset; title: "Restore default settings?"; detail: "Reset CarPlay, theme, app name, uploaded icon and this screen’s layout. Keep other screens, calibration, device names, pairings and trips."; }
+                Feature { icon: Symbols.reset; title: "Restore default settings?"; detail: "Turn on Motion lock and reset CarPlay, theme, app name, icon and this screen’s layout. Keep other screens, calibration, device names, pairings and trips."; }
                 if root.notice != "": Hint { text: root.notice; }
                 HorizontalLayout {
                     height: 64px; spacing: 10px;
@@ -742,7 +747,7 @@ export component DashboardWindow inherits Window {
                         Label { text: root.private-drive ? "Until restart or manual resume" : root.perf-trip-active ? root.perf-trip-dur + root.trip-speed : root.obd-connected || root.gps-status == "Vehicle fix" ? "Waiting for movement" : "Waiting for vehicle GPS"; font-size: 19px; }
                     }
                 }
-                if !root.moving: HorizontalLayout {
+                if !root.motion-locked: HorizontalLayout {
                     height: 68px; spacing: 12px;
                     Setting {
                         title: "Private drive"; toggle: true; checked: root.private-drive;
@@ -765,12 +770,12 @@ export component DashboardWindow inherits Window {
                 if root.notice != "" || root.private-drive: Hint {
                     text: root.notice != "" ? root.notice : "Earlier trips stay saved. GPS, CarPlay and diagnostic logs remain active.";
                 }
-                if !root.moving && root.obd-connected: Item { title: "Vehicle gauges"; detail: "Live readings & diagnostics"; icon: Symbols.gauge; height: root.tall ? 115px : 66px; clicked => { root.navigate("perf"); } }
-                if root.moving && !root.private-drive: Hint { text: root.reminder == "Break due" ? "Time for a break when safe." : "Park to change trip options."; }
+                if !root.motion-locked && root.obd-connected: Item { title: "Vehicle gauges"; detail: "Live readings & diagnostics"; icon: Symbols.gauge; height: root.tall ? 115px : 66px; clicked => { root.navigate("perf"); } }
+                if root.motion-locked && !root.private-drive: Hint { text: root.reminder == "Break due" ? "Time for a break when safe." : "Park to change trip options."; }
             }
             if root.active-page == "perf": VerticalLayout {
                 spacing: 7px;
-                if !root.moving: HorizontalLayout {
+                if !root.motion-locked: HorizontalLayout {
                     height: 56px; spacing: 7px;
                     Action { label: "Gauges"; primary: root.perf-tab == "voyage"; clicked => { root.set-perf-tab("voyage"); } }
                     Action { label: "Estimates"; primary: root.perf-tab == "estimates"; clicked => { root.set-perf-tab("estimates"); } }
@@ -778,7 +783,7 @@ export component DashboardWindow inherits Window {
                     Action { label: "Diagnostics"; primary: root.perf-tab == "sante"; clicked => { root.set-perf-tab("sante"); } }
                 }
                 // Reserve the tab row while moving so the dials stay in place at stops.
-                if root.moving: HorizontalLayout {
+                if root.motion-locked: HorizontalLayout {
                     height: 56px; spacing: 12px;
                     Glyph { commands: root.private-drive ? Symbols.lock : Symbols.route; y: (parent.height - self.height)/2; }
                     Label { text: root.trip-summary; horizontal-stretch: 1; }

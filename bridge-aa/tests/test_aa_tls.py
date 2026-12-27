@@ -927,6 +927,17 @@ class AndroidAutoTLS(unittest.TestCase):
             control(16)
             self.wait_for_event("AA_CALIBRATION state=moving saved=0")
             self.assertEqual(mapping.read_text().strip(), "0 0 0")
+            lock = self.root / "motion-lock.txt"
+            lock.write_text("false")
+            ui.sendto(bytes([20, 2, 100]), str(self.root / "video.sock.control"))
+            self.wait_for_event("AA_TOUCH_TRIAL mode=video")
+            control(21)
+            self.wait_for_event("AA_TOUCH_TRIAL kept=1", count=2)
+            self.assertEqual(mapping.read_text().strip(), "2 0 0")
+            self.assertTrue(motion.exists())
+            control(12)
+            self.wait_for_event("AA_TOUCH_MAP mode=auto detected=0", count=2)
+            lock.unlink()
             motion.unlink()
             # First tap, without calibration, even inside the reported 800x450 grid.
             touch(52, 410)
@@ -950,6 +961,9 @@ class AndroidAutoTLS(unittest.TestCase):
                 for pressed in (1, 1, 0):
                     self.assertEqual(phone.recv(16), struct.pack("<BHH", pressed, x + 463, y))
             for outcome in ("saved", "invalid", "cancelled", "moving"):
+                if outcome in ("saved", "moving"):
+                    lock.write_text("false")
+                    motion.touch()
                 control(16)
                 for step, (x, y) in enumerate([(587, 180), (1332, 180), (960, 899)], 1):
                     self.assertEqual(ui.recv(32), struct.pack("<BB4H", 192, step, 1920, 1080, x, y))
@@ -957,7 +971,7 @@ class AndroidAutoTLS(unittest.TestCase):
                         control(17)
                         break
                     if outcome == "moving":
-                        motion.touch()
+                        lock.unlink()  # Restoring the lock cancels a running calibration.
                         break
                     (self.root / f"calibration-{step}-1920x1080.h264").write_bytes(fixture)
                     send("8004 0801 1001")
@@ -965,6 +979,7 @@ class AndroidAutoTLS(unittest.TestCase):
                     # A deliberately different origin proves a saved fit takes priority.
                     touch(x - 443 if outcome == "saved" else 400, y)
                 self.wait_for_event(f"AA_CALIBRATION state={outcome} saved=1")
+                lock.unlink(missing_ok=True)
                 motion.unlink(missing_ok=True)
                 self.assertEqual(path.read_text(), "144 889 360 1798\n")
                 self.assertFalse(select.select([ui], [], [], 0)[0])

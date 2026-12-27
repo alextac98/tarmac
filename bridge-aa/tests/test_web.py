@@ -238,7 +238,7 @@ try:
    assert bridge.recv(128)==bytes([15,100+trim])
  control.unlink()
  assert 'Tarmac · Live OBD-II Simulator'.encode() in req('GET','/sim')[1]
- defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','dashboard_solar':False,'dashboard_season':'auto','assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False,'pcm_calls':False,'voice_calls':False,'phone_play_pause':True}
+ defaults={'sidebar':'left','return_button':True,'touch':True,'fps':30,'theme':'auto','dashboard_solar':False,'dashboard_season':'auto','assist_buttons':True,'max_resolution':0,'scale_percent':100,'inset_top':'auto','inset_bottom':'auto','h264_poc2':True,'auto_start':True,'pcm_music':False,'pcm_calls':False,'voice_calls':False,'phone_play_pause':True,'motion_lock':True}
  assert json.loads(req('GET','/options')[1])==defaults
  # Separate layouts must not leak into global defaults or a different touch grid.
  layout=Path(folder,'layout-v1-800-480-0-32-800-450.txt')
@@ -303,6 +303,21 @@ try:
  gps.write_text(json.dumps(dict(lat=47.61,lon=-122.33,speed_kmh=2,gps_age_s=0)))
  wait_snapshot(lambda s:s['transport']!='sim' and motion.exists())
  assert req('POST',sim,'{"speed_kmh":0}')[0]==400
+ lock='/api/motion-lock'
+ lock_file=Path(folder,'motion-lock.txt')
+ assert b'id="motion_lock"' in page and lock.encode() in page
+ assert req('PUT','/options','motion_lock=false')[0]==400
+ assert req('PUT','/options?field=motion_lock','false')[0]==400
+ assert req('PUT',lock,'false',{'Origin':'http://other.invalid'})[0]==403
+ for bad in ('0','off','false\n',''):
+  assert req('PUT',lock,bad)[0]==400
+ assert not lock_file.exists()
+ assert req('PUT',lock,'false')[0]==200
+ assert lock_file.read_text()=='false'
+ assert req('POST',sim,'{"speed_kmh":0}')[0]==200
+ wait_snapshot(lambda s:s['transport']=='sim' and motion.exists())
+ assert req('PUT',lock,'true')[0]==200
+ wait_snapshot(lambda s:s['transport']!='sim' and motion.exists())
  gps.unlink()
  wait_snapshot(lambda s:not motion.exists())
  marker.unlink()
@@ -353,7 +368,8 @@ try:
   assert Path(folder,'phone-play-pause.txt').read_text()==enabled
   assert json.loads(req('GET','/options')[1])['phone_play_pause']==(enabled=='true')
  assert req('PUT','/options','sidebar=right\nreturn_button=false\ntouch=false\nfps=15\ntheme=night\nassist_buttons=false\nmax_resolution=480\nscale_percent=125\ninset_top=0\ninset_bottom=40\nh264_poc2=0\nauto_start=false\npcm_music=true')[0]==200
- chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','dashboard_solar':True,'dashboard_season':'fall','assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True,'pcm_calls':True,'voice_calls':True,'phone_play_pause':False}
+ assert req('PUT',lock,'false')[0]==200
+ chosen={'sidebar':'right','return_button':False,'touch':True,'fps':15,'theme':'night','dashboard_solar':True,'dashboard_season':'fall','assist_buttons':False,'max_resolution':480,'scale_percent':125,'inset_top':'0','inset_bottom':'40','h264_poc2':False,'auto_start':False,'pcm_music':True,'pcm_calls':True,'voice_calls':True,'phone_play_pause':False,'motion_lock':False}
  assert json.loads(req('GET','/options')[1])==chosen
  assert b'id="phone_play_pause"' in page and b'/options?field=phone_play_pause' in page
  assert b'phone_play_pause=' not in page
@@ -490,6 +506,7 @@ try:
  assert not Path(folder,'pcm-calls.txt').exists()
  assert not Path(folder,'voice-calls.txt').exists()
  assert not Path(folder,'phone-play-pause.txt').exists()
+ assert not lock_file.exists()
  assert req('GET','/name')==(200,b'Tarmac')
  if os.environ.get('AA_OEM_INFO_TEST_COMMAND'):
   result=subprocess.run(shlex.split(os.environ['AA_OEM_INFO_TEST_COMMAND']),env=web_env,capture_output=True,check=True)

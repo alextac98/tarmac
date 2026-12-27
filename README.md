@@ -120,8 +120,20 @@ or hide the shortcut. **Use your own image** opens phone setup. Choosing
 a built-in icon keeps your upload. If you hide the shortcut, restore it
 from the phone's CarPlay settings and reconnect.
 
+**Motion lock** is on by default. When Tarmac detects movement, it closes
+Settings and limits trip controls, vehicle tabs, touch setup and the OBD
+simulator. Tarmac uses speed readings and cannot verify that the car is in Park.
+
+To keep those controls available for a passenger, turn off **Settings →
+Device → Motion lock** while parked. If a speed reading keeps Settings
+locked, open **About & updates → Motion lock** in a trusted phone browser
+and tap **Save changes**. The choice applies immediately and survives
+restarts. Leave setup to a passenger while driving. The simulator replaces
+live gauges with test readings, so use it only while parked.
+
 **Restore defaults.** Under **Settings → Device → Reset settings**, confirm
-to reset CarPlay, theme, app name, artwork and this display's saved layout.
+to turn Motion lock back on and reset CarPlay, theme, app name, artwork
+and this display's saved layout.
 Pairings, trusted browsers, network names, maintenance Wi-Fi, calibration,
 other display profiles and trips stay saved.
 
@@ -132,8 +144,6 @@ If you change the hotspot name, rejoin it with your existing password.
 
 **Use This trip.** Time, distance and average speed work with usable vehicle
 GPS and speed. **Break reminder** shows a quiet reminder in Tarmac only.
-Park before changing settings. Tarmac closes setup when it detects motion.
-A missing or zero speed reading does not verify that the car is parked.
 
 **Open the gauges.** When an OBD-II adapter connects, **Gauges** replaces
 **Display** in the middle of Home. Tap it for the speedometer, tachometer
@@ -148,8 +158,8 @@ gear. The cluster also shows G-force, estimated power and torque, throttle,
 fuel, coolant and battery voltage. If oil temperature is unavailable,
 **Intake** appears when the adapter reports it.
 
-While moving, the dials stay visible and the tabs give way to the trip
-summary and clock. While parked, **Records** has peak speed and G-force,
+With Motion lock on, the dials stay visible while moving and the tabs
+give way to the trip summary and clock. **Records** has peak speed and G-force,
 acceleration times, the engine type selector and performance reset. These
 records update in memory even during Private drive. They clear when you
 reset performance or restart Tarmac.

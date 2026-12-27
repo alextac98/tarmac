@@ -18,7 +18,7 @@ test("phone settings, recovery and trusted controls", async (t) => {
     sidebar: "left", return_button: true, touch: true, fps: 30, theme: "auto",
     dashboard_solar: false, dashboard_season: "auto", assist_buttons: true, max_resolution: 0, scale_percent: 100,
     inset_top: "17", inset_bottom: "auto", h264_poc2: true, auto_start: true, pcm_music: false,
-    pcm_calls: false, voice_calls: false, phone_play_pause: true,
+    pcm_calls: false, voice_calls: false, phone_play_pause: true, motion_lock: true,
   };
   const data = {
     "/name": "Tarmac",
@@ -58,6 +58,9 @@ test("phone settings, recovery and trusted controls", async (t) => {
   };
   await page.goto(base);
   await page.waitForFunction(() => baseline);
+  await go("updates");
+  assert(await page.isHidden("#motion_lock"));
+  await click("#back");
   await click('a[href="#access"]');
   assert(await page.isHidden("#private_access"));
   assert(!reads.some((key) => ["/api/trips", "/api/names", "/api/parking", "/diag"].includes(key)));
@@ -121,6 +124,13 @@ test("phone settings, recovery and trusted controls", async (t) => {
   await page.waitForSelector("#trusted");
   await page.waitForFunction(() => document.getElementById("update_status").textContent
     .includes("Testing PR #42 · abababababab"));
+  await go("updates");
+  assert(await page.isChecked("#motion_lock"));
+  await click("#motion_lock");
+  await click("#save");
+  await page.waitForSelector('#status:has-text("Motion lock applies now.")');
+  assert.deepEqual(writes.at(-1), ["/api/motion-lock", "false"]);
+  assert(!(await page.textContent("#status")).includes("Reconnect"));
   await go("access");
   await click("#names summary");
   await page.selectOption("#radio_kind", "bluetooth");

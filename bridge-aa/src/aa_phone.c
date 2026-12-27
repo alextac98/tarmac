@@ -1997,6 +1997,18 @@ static int vehicle_moving(void){
  return radio_moving(now_us())||
         (vehicle_moving_path[0]&&!stat(vehicle_moving_path,&st)&&difftime(time(NULL),st.st_mtime)<=12);
 }
+/* Match tarmac_config::motion_lock_enabled. Recheck during a trial so
+ * restoring the lock from a phone also stops an in-progress calibration. */
+static int motion_locked(void){
+ if(!vehicle_moving())return 0;
+ char path[4096],value[6];
+ if(!settings_path("motion-lock.txt",path,sizeof path))return 1;
+ int f=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+ if(f<0)return 1;
+ ssize_t n=read(f,value,sizeof value);
+ close(f);
+ return n!=5||memcmp(value,"false",5);
+}
 static void end_touch_trial(int keep){
  if(!touch_trial.deadline)return;
  if(keep)set_touch_map(touch_override,touch_trim,0);
@@ -2004,10 +2016,10 @@ static void end_touch_trial(int keep){
  session_trace("AA_TOUCH_TRIAL kept=%d",keep);
 }
 static void check_touch_trial(uint64_t now,int active){
- if(touch_trial.deadline&&(!active||now>=touch_trial.deadline||vehicle_moving()))end_touch_trial(0);
+ if(touch_trial.deadline&&(!active||now>=touch_trial.deadline||motion_locked()))end_touch_trial(0);
 }
 static void test_touch_map(enum touch_map mode,int trim,uint64_t now){
- if(touch_trial.deadline||calibration.step||vehicle_moving())return;
+ if(touch_trial.deadline||calibration.step||motion_locked())return;
  touch_trial.mode=touch_override;touch_trial.trim=touch_trim;
  set_touch_map(mode,mode==TOUCH_VISIBLE?trim:0,now+15000000);
  session_trace("AA_TOUCH_TRIAL mode=%s trim=%d",touch_names[mode],touch_trim);
@@ -2064,7 +2076,7 @@ static void calibration_begin_step(unsigned step){
  calibration_status("preparing");
 }
 static void calibration_input(unsigned action,unsigned x,unsigned y){
- if(!calibration.shown||vehicle_moving()||now_us()>=calibration.deadline)return;
+ if(!calibration.shown||motion_locked()||now_us()>=calibration.deadline)return;
  if(action==0&&!calibration.pressed){
   calibration.taps[calibration.step-1]=(struct point){x,y};
   calibration.pressed=1;
@@ -2566,13 +2578,13 @@ int main(int argc,char **argv){
    }else if(cn==3&&ctrl[0]==20&&ctrl[1]<=TOUCH_VISIBLE&&ctrl[2]<=200){
     if(mapping_active)test_touch_map((enum touch_map)ctrl[1],(int)ctrl[2]-100,now_us());
    }else if(cn==1&&(ctrl[0]==21||ctrl[0]==22)){
-    end_touch_trial(ctrl[0]==21&&!vehicle_moving());
+    end_touch_trial(ctrl[0]==21&&!motion_locked());
    }else if(cn==1&&ctrl[0]==16){
     end_touch_trial(0);
     if(!calibration.step){
      if(!dashboard_enabled||input_channel<0||!running||!focused||play.stopped||alert_flash_return)
       calibration_status("inactive");
-     else if(vehicle_moving())calibration_status("moving");
+     else if(motion_locked())calibration_status("moving");
      else calibration_begin_step(1);
     }
    }else if(cn==1&&ctrl[0]==17){
@@ -2657,7 +2669,7 @@ int main(int argc,char **argv){
   int video_active=running&&focused&&!play.stopped;
   if(calibration.step){
    if(!video_active||alert_flash_return)calibration_finish("cancelled");
-   else if(vehicle_moving())calibration_finish("moving");
+   else if(motion_locked())calibration_finish("moving");
    else if(now_us()>=calibration.deadline)calibration_finish("timeout");
   }
   if(calibration.restore==RESTORE_REQUESTED){

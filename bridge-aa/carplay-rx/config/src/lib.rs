@@ -51,6 +51,13 @@ pub fn dir() -> PathBuf {
 // A single unknown key invalidates the entire file on older OS versions.
 pub const PHONE_PLAY_PAUSE_FILE: &str = "phone-play-pause.txt";
 pub const VOICE_CALLS_FILE: &str = "voice-calls.txt";
+pub const MOTION_LOCK_FILE: &str = "motion-lock.txt";
+
+/// Only an explicit opt-out unlocks controls. Keep the byte comparison in
+/// sync with the touch calibration and mapping checks in aa_phone.c.
+pub fn motion_lock_enabled(folder: &Path) -> bool {
+    !std::fs::read(folder.join(MOTION_LOCK_FILE)).is_ok_and(|value| value == b"false")
+}
 
 // The radio playback route is independent of the iPhone's codec offer.
 pub fn voice_calls_in(folder: &Path) -> bool {
@@ -334,7 +341,7 @@ pub fn reset_in(folder: &Path, geometry: Option<display::DisplayGeometry>) -> st
     }
     let preferences = ["logo.png", ICON_CHOICE, "name.txt", "app-name.txt", "options.txt",
         lighting::SOLAR_FILE, lighting::SEASON_FILE, lighting::SEASON_DATE_FILE,
-        PCM_CALLS_FILE, VOICE_CALLS_FILE, PHONE_PLAY_PAUSE_FILE];
+        PCM_CALLS_FILE, VOICE_CALLS_FILE, PHONE_PLAY_PAUSE_FILE, MOTION_LOCK_FILE];
     let profile = geometry.map(layout_name);
     for name in preferences.into_iter().chain(profile.as_deref()) {
         match fs::remove_file(folder.join(name)) {
@@ -354,7 +361,7 @@ pub fn options_json(geometry: Option<display::DisplayGeometry>) -> String {
         .map(|name| format!(r#","layout_id":"{name}""#))
         .unwrap_or_default();
     format!(
-        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"dashboard_season":"{}","assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{},"pcm_calls":{},"voice_calls":{},"phone_play_pause":{}{}}}"#,
+        r#"{{"sidebar":"{}","return_button":{},"touch":true,"fps":{},"theme":"{}","dashboard_solar":{},"dashboard_season":"{}","assist_buttons":{},"max_resolution":{},"scale_percent":{},"inset_top":"{}","inset_bottom":"{}","h264_poc2":{},"auto_start":{},"pcm_music":{},"pcm_calls":{},"voice_calls":{},"phone_play_pause":{},"motion_lock":{}{}}}"#,
         o.sidebar.as_str(),
         o.return_button,
         o.fps,
@@ -372,6 +379,7 @@ pub fn options_json(geometry: Option<display::DisplayGeometry>) -> String {
         o.pcm_calls,
         voice_calls_in(&dir()),
         phone_play_pause(),
+        motion_lock_enabled(&dir()),
         profile
     )
 }

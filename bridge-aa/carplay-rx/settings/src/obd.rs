@@ -335,6 +335,11 @@ impl ObdLiveSnapshot {
             self.connected, self.speed_kmh, self.gps.as_ref().and_then(|g| g.speed_kmh),
         )
     }
+
+    fn motion_locked(&self) -> bool {
+        (self.moving() || bridge_dir().join("video.sock.moving").exists())
+            && tarmac_config::motion_lock_enabled(&settings_dir())
+    }
 }
 
 impl ObdService {
@@ -348,10 +353,10 @@ impl ObdService {
 
     fn publish(&self, live: &ObdLiveSnapshot) {
         let mut sim = self.simulation();
-        if sim.is_some() && (live.moving() || bridge_dir().join("video.sock.moving").exists()) {
+        if sim.is_some() && live.motion_locked() {
             *sim = None;
         }
-        write_dashboard_obd_snapshot(sim.as_ref().map_or(live, |s| &s.sample));
+        write_dashboard_obd_snapshot(live, sim.as_ref().map(|s| &s.sample));
     }
 }
 
@@ -965,22 +970,22 @@ pub(super) fn read_car_gps() -> Option<GpsFix> {
     Some(fix)
 }
 
-fn write_dashboard_obd_snapshot(live: &ObdLiveSnapshot) {
+fn write_dashboard_obd_snapshot(live: &ObdLiveSnapshot, simulated: Option<&ObdLiveSnapshot>) {
     let dir = bridge_dir();
     if !dir.is_dir() {
         return;
     }
     // The AA bridge owns touch trials and calibration even when no
-    // dashboard is running. Keep its motion guard in sync with the dials.
+    // dashboard is running. A simulated stop must not hide actual motion.
     let marker = dir.join("video.sock.vehicle-moving");
-    if live.moving() {
+    if live.moving() || simulated.is_some_and(ObdLiveSnapshot::moving) {
         let _ = fs::write(marker, b"");
     } else {
         let _ = fs::remove_file(marker);
     }
     let tmp = dir.join("obd.json.tmp");
     let dst = dir.join("obd.json");
-    if let Ok(json) = serde_json::to_string(live) {
+    if let Ok(json) = serde_json::to_string(simulated.unwrap_or(live)) {
         if fs::write(&tmp, json).is_ok() {
             let _ = fs::rename(&tmp, &dst);
         }
@@ -1486,7 +1491,7 @@ pub fn apply_simulated_json(body: &[u8]) -> Result<String, String> {
     let sim: SimPayload = serde_json::from_slice(body).map_err(|e| format!("Invalid JSON · {e}"))?;
     let svc = service();
     let real = svc.live.lock().unwrap();
-    if real.moving() || bridge_dir().join("video.sock.moving").exists() {
+    if real.motion_locked() {
         return Err("Park before using the simulator.".into());
     }
     let mut overlay = svc.simulation();
@@ -1532,7 +1537,7 @@ pub fn apply_simulated_json(body: &[u8]) -> Result<String, String> {
     if sim.dist_since_clear_km.is_some() { live.dist_since_clear_km = sim.dist_since_clear_km; }
     if sim.warmups_since_clear.is_some() { live.warmups_since_clear = sim.warmups_since_clear; }
     live.updated_at = now_unix_secs();
-    write_dashboard_obd_snapshot(live);
+    write_dashboard_obd_snapshot(&real, Some(live));
     serde_json::to_string(live).map_err(|e| e.to_string())
 }
 
@@ -1540,7 +1545,7 @@ pub fn stop_simulation() -> String {
     let svc = service();
     let live = svc.live.lock().unwrap();
     *svc.simulation() = None;
-    write_dashboard_obd_snapshot(&live);
+    write_dashboard_obd_snapshot(&live, None);
     serde_json::to_string(&*live).unwrap_or_else(|_| "{}".into())
 }
 

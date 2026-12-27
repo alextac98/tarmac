@@ -578,9 +578,12 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
                 );
             }
         }
-        ("PUT", "/options" | "/dashboard-solar") => {
+        ("PUT", "/options" | "/dashboard-solar" | "/api/motion-lock") => {
             let boolean = matches!(body, b"true" | b"false");
             let (file, valid) = match (path, query) {
+                // The supervisor allows guest writes to /options, including
+                // its query string. Keep this opt-out on a private route.
+                ("/api/motion-lock", _) => (tarmac_config::MOTION_LOCK_FILE, boolean),
                 ("/dashboard-solar", _) => (SOLAR_FILE, boolean),
                 ("/options", "field=dashboard_season") => (
                     SEASON_FILE,
